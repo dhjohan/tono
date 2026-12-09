@@ -1,0 +1,309 @@
+# Membrane roadmap
+
+- Status: Approved roadmap
+- Date: 2026-12-09
+- Foundational evidence: `docs/adr/0001-trust-bootstrap.md`, `docs/bootstrap-verification-contract.md`, `docs/pi-canary-harness.md`
+
+This roadmap is the final strengthened version of the original Membrane plan. It preserves the bootstrap-first ordering and adds the production capability membrane required to protect guests after they execute.
+
+Nothing in this roadmap claims capability-membrane support until its implementation gate and evidence pass. Protected launch proof for pi is already established at the bootstrap layer only.
+
+---
+
+# 1. Master objective
+
+For every supported host launch, Membrane must establish:
+
+1. No untrusted native extension executes before trusted adapter initialization.
+2. Invalid managed launches fail before host spawn.
+3. A loaded guest cannot read host secrets, escape CPU/memory confinement, mutate host tool arguments silently, shadow tools, flood the host UI, inject terminal escapes, or retain host resources after reload/crash/termination.
+4. Tier 0/Tier 1 logic/UI plugins and Tier 2 native-bound plugins have separate, explicit confinement contracts.
+5. Support claims require target-specific executable evidence and never inherit between host, Node.js, OS, architecture, or launch surface.
+
+---
+
+# 2. Existing foundation
+
+Already implemented and proven at the bootstrap layer:
+
+```text
+Repository hardening
+Trusted-launch policy
+Strict trace schema
+Direct pi canary baselines
+Protected pi startup with zero external canaries
+Protected rejection before host_spawn
+pi lifecycle invariants
+```
+
+Current lifecycle evidence covers:
+
+```text
+PI-LIFECYCLE-NEW
+PI-LIFECYCLE-RESUME
+PI-LIFECYCLE-IMPORT
+PI-LIFECYCLE-FORK
+PI-LIFECYCLE-RELOAD
+```
+
+Current limitations:
+
+- No host capability policy is enforced after adapter readiness.
+- No guest SDK exists.
+- No isolation kernel exists.
+- No Tier 0/1/2 implementation exists.
+- No real guests are loaded.
+- DSH/Cordis remain excluded until runtime composition is proven.
+- `dsh-Go` is a separate uninvestigated target.
+- macOS remains excluded.
+- pi TUI and DSH Web/TUI surfaces are not claimed.
+
+---
+
+# 3. Final architecture
+
+```text
+Host process
+  ├── Unpatched host core
+  ├── Membrane host adapter
+  ├── Host Controller
+  │   ├── Capability Policy Engine
+  │   ├── Tool Namespace Guard
+  │   ├── Disposer Arena
+  │   ├── Phantom Secret Proxy
+  │   ├── Egress Firewall
+  │   ├── UI Frame Sanitizer
+  │   └── Circuit Breaker
+  └── Trusted Membrane adapter
+        │
+        │ capability RPC
+        ├── Tier 0/1 guest
+        └── Tier 2 external OS sandbox
+```
+
+Security-critical rule:
+
+> A guest never receives a real Node.js object, native object, host secret, host filesystem handle, host socket, host timer reference, or raw UI writer.
+
+Tier semantics:
+
+| Tier   | Purpose                                            | Kernel                                         | Status                       |
+| ------ | -------------------------------------------------- | ---------------------------------------------- | ---------------------------- |
+| Tier 0 | Logic, tools, hooks, routers, declarative settings | Capability membrane                            | Planned                      |
+| Tier 1 | Host-safe custom UI                                | Capability membrane plus declarative UI bridge | Planned                      |
+| Tier 2 | OS/native-bound legacy plugins                     | External OS-sandboxed subprocess               | Deferred until separate gate |
+
+---
+
+# 4. Phases and gates
+
+## Phase A — Plan reconciliation and threat model
+
+Purpose: freeze the strengthened plan.
+
+Deliverables:
+
+- `docs/membrane-roadmap.md`
+- `docs/threat-model.md`
+- `docs/adr/0002-capability-membrane.md`
+- Updated target status and verification contract.
+- Updated `AGENTS.md` future boundaries without claiming implementation.
+
+Gate:
+
+- Every threat maps to a phase and test ID.
+- Existing bootstrap proof remains labeled bootstrap-only.
+- No current doc claims capability enforcement.
+
+---
+
+## Phase B — Capability schema and static pre-flight
+
+Purpose: define guest identity, grants, and incompatible-pattern detection.
+
+Deliverables:
+
+- `docs/capability-manifest-spec.md`
+- `docs/capability-lock-format.md`
+- `docs/capability-rpc-wire-spec.md`
+- `docs/declarative-ui-spec.md`
+
+Implementation slices:
+
+1. Manifest schema.
+2. Lockfile integrity fields and lock verification.
+3. Static audit for forbidden Node imports, dynamic code, and native dependency signals.
+4. Tier classification with explainable output.
+
+Gate:
+
+- Tests reject malformed manifests.
+- Tests reject entry-hash mismatch.
+- Tests reject capability escalation not present in approved lockfile.
+- Static audit has positive and negative test fixtures.
+- Tier 2 detection has real positive fixture.
+
+---
+
+## Phase C — Guest SDK and RPC core
+
+Purpose: define the guest API before kernel selection.
+
+Deliverables:
+
+- `docs/guest-sdk-core.md`
+- `docs/guest-sdk-pi.md`
+- `docs/guest-sdk-cordis.md`
+
+Implementation slices:
+
+1. Capability-denied errors and error codes.
+2. Sandboxed `fetch` proxy API.
+3. Virtual filesystem API.
+4. KV storage API.
+5. AbortController and cancellation propagation.
+6. Console capture.
+7. UI frame commit API.
+8. Deterministic registration batch boot.
+
+Gate:
+
+- No SDK method exposes a real host object.
+- No dynamic capability escalation path.
+- Registration batch is atomic or fail-closed.
+- Guest cannot pass raw functions across RPC.
+
+---
+
+## Phase D — Host-side safety systems
+
+Purpose: enforce policy before any guest runtime is trusted.
+
+Implementation slices:
+
+1. Capability Policy Engine.
+2. Tool Namespace Guard.
+3. Disposer Arena.
+4. Circuit Breaker.
+5. UI Frame Sanitizer.
+6. Phantom Secret Proxy.
+7. Egress Firewall.
+
+Gate:
+
+- Denied capabilities produce `E_CAP_DENIED` traces.
+- Tool overriding fails without signed lockfile authorization.
+- Reload and crash sweeps registrations deterministically.
+- Frame limits are enforced synchronously on the host render path.
+- Secret headers are injected only at the host egress boundary.
+
+---
+
+## Phase E — Kernel implementation and tier gates
+
+Purpose: isolate guests without pretending in-process isolation is sufficient.
+
+Order:
+
+1. QuickJS-WASI worker fallback first.
+2. Wasmtime Rust daemon second.
+
+Non-negotiable runtime rules:
+
+- `node:vm` is never used as a security boundary.
+- Bare `node:worker_threads` is never claimed as sufficient isolation.
+- A trapped guest instance is destroyed and never resumed.
+- Fuel, epoch, and memory deadlines are enforced outside guest JS control.
+- Tier 1 UI frames remain declarative and host-validated.
+
+Gate:
+
+- QuickJS worker passes `MI-CPU-001`, `MI-MEM-001`, and `MI-CRASH-001`.
+- Wasmtime daemon passes the same tests with trap-destroy disposal.
+- Both kernels produce the same capability decisions.
+- Both failures are fail-closed.
+
+---
+
+## Phase F — Host adapters
+
+Purpose: bridge checked guests to pi and Cordis/DSH without patching hosts.
+
+Implementation slices:
+
+1. pi adapter.
+2. Cordis/DSH adapter only after DSH runtime reconnaissance.
+3. Host shadow framebuffer.
+4. Tool return truncation and ANSI scrubbing.
+5. Host event-bus mediation.
+
+Gate:
+
+- No host-core patch or private API dependency.
+- No adapter can register tools outside granted namespaces.
+- No UI raw stream reaches host renderer.
+- DSH must pass its own composition tests or be formally excluded.
+
+---
+
+## Phase G — Tier 2, CLI, and adversarial CI
+
+Purpose: finish native-bound compatibility and ship red-team automation.
+
+Implementation slices:
+
+1. Tier 2 subprocess adapter.
+2. OS sandbox per platform.
+3. Explicit user consent flow.
+4. CLI:
+   - `membrane inspect`
+   - `membrane approve`
+   - `membrane trace`
+   - `membrane quarantine`
+5. Full adversarial CI gate.
+
+Gate:
+
+- Tier 2 cannot start without explicit consent.
+- All adversarial tests pass on every retained target.
+- Unsaved traces use the same strict evidence statuses.
+- `not-run` and `unsupported` never count as passes.
+
+---
+
+# 5. Final branch and PR sequence
+
+```text
+docs/plan-reconciliation        current PR
+feat/manifest-schema
+feat/static-audit
+feat/guest-sdk-core
+feat/policy-engine
+feat/disposer-and-circuit-breaker
+feat/tool-namespace-guard
+feat/qjs-worker-kernel
+feat/pi-guest-adapter
+feat/cordis-adapter
+feat/wasmtime-daemon
+feat/tier2-os-sandbox
+chore/adversarial-ci
+```
+
+No PR may combine documentation reconciliation with runtime implementation. Runtime boundaries require an ADR before dependencies.
+
+---
+
+# 6. Completed roadmap definition
+
+The roadmap is complete only when:
+
+- Bootstrap remains proven for each retained host.
+- Capability policy is proven, not merely implemented.
+- Tier 0/1 pass isolation tests on all retained hosts/platforms.
+- Tier 2 passes OS sandbox tests and explicit consent tests.
+- DSH/Cordis support is either proven or formally excluded.
+- `dsh-Go` is either proven or formally excluded.
+- Web/TUI claims have their own surface-specific evidence.
+- macOS has real tests or remains excluded.
+- The adversarial gate blocks releases.
+- The threat model records every residual accepted risk and detection signal.
