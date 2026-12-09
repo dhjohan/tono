@@ -33,20 +33,19 @@
       "localNpm": "10.9.2"
     },
     "installWarnings": [
-      "EBADENGINE: local Node.js 22.17.0 is below package requirement >=22.19.0; this is not host compatibility evidence.",
-      "Two low-severity transitive advisories through minimatch."
+      "EBADENGINE: local Node.js 22.17.0 is below package requirement >=22.19.0; this is not host compatibility evidence."
     ],
-    "advisories": [
-      {
-        "source": 1251593,
-        "package": "minimatch",
-        "range": "11.0.6 - 11.0.9",
-        "severity": "low",
-        "title": "minimatch: Proto Key Bypasses Cache-Key Weighting in minimatch's Shared Matcher Cache",
-        "url": "https://github.com/advisories/GHSA-3924-r96c-gp9w",
-        "fixAvailable": "Only a major host downgrade to 0.74.2 was offered by npm audit; rejected because it would change the pinned host."
-      }
-    ]
+    "advisories": [],
+    "advisoryRemediation": {
+      "package": "minimatch",
+      "previousRange": "11.0.6 - 11.0.9",
+      "pinnedVersion": "11.0.10",
+      "method": "npm overrides in fixtures/host-investigation/pi/package.json",
+      "hostPackageRemains": "@earendil-works/pi-coding-agent@1.8.0",
+      "auditCommand": "npm audit --prefix fixtures/host-investigation/pi --audit-level=low",
+      "auditResult": "0 vulnerabilities",
+      "notes": "The host downgrade recommended by npm audit was rejected because it changed the pinned host; an exact transitive override preserves the host pin."
+    }
   },
   "evidence": [
     {
