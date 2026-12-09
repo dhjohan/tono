@@ -1,0 +1,65 @@
+# AGENTS.md
+
+## Status and trust boundary
+
+- Phase 0 supplies repository controls only. No host runtime or protected launch is implemented.
+- Future protection applies only to `membrane-pi` and `membrane-dsh`; direct host invocation is outside the boundary.
+- Never claim host/Node/OS support, guest capability enforcement, Tier-2 sandboxing, or guest cleanup without target-specific passing evidence.
+- No-op adapter startup and disposal evidence is not guest security or cleanup evidence.
+
+## Exact commands
+
+Requirements: Node.js 22.19.0 or newer. pi and DSH later require their own exact Node/runtime matrix.
+
+```sh
+npm ci                       # install the committed lockfile; scripts disabled by .npmrc
+npm run format               # format all supported files
+npm run format:check         # formatting validation
+npm run lint                 # strict ESLint validation
+npm run typecheck            # strict TypeScript checking of JavaScript; no emit
+npm test                     # all Node built-in unit/integration tests
+npm run audit                # fail on high/critical dependency advisories
+npm run check                # format, lint, types, and tests
+npm run check:ci             # complete required local verification
+```
+
+There is no build step yet; Node executes `.mjs` sources directly. Do not add a transpiler or alternate test runner without a concrete requirement and ADR.
+
+Optional pre-commit secret checks require `pre-commit` installed in an isolated environment:
+
+```sh
+pre-commit install
+pre-commit run --all-files
+```
+
+CI also runs Gitleaks over complete history. Run `git status` and `git diff` before staging.
+
+## Architecture and evidence boundaries
+
+- `scripts/bootstrap/` will own launcher/harness mechanics; `fixtures/bootstrap/` will own canaries and no-op adapters. Keep proof fixtures out of production launcher code.
+- Each host has an independent adapter and exact-version compatibility evidence. Do not share assumptions between pi and Cordis/DSH APIs.
+- Trusted configuration, adapter identity, state directories, and launch arguments are wrapper-owned. Caller input cannot override them.
+- `reports/bootstrap/raw/`, traces, host homes, sessions, and other generated/local state are never committed.
+- Curated evidence must be reproducible and sanitized. Never hand-edit generated evidence to obtain a pass; `not-run` and `unsupported` are not passes.
+- Every protected canary requires a working direct-launch negative baseline. Rejection cases must prove no `host_spawn`, not merely no canary output.
+- Do not patch host cores, depend on private host APIs, or treat DSH plugin row order as a trust boundary.
+
+## Hard prohibitions
+
+- **Don't** use `@ts-ignore`, `@ts-expect-error`, `eslint-disable`, broad allowlists, or relaxed compiler/linter settings. **Instead** fix the underlying type/rule violation. **Because** suppressions hide safety regressions.
+- **Don't** swallow exceptions or convert failed/unrun checks into passes. **Instead** propagate structured failures and report `not-run` honestly. **Because** managed launches must fail closed.
+- **Don't** weaken/delete tests, negative controls, timeouts, or assertions to make CI green. **Instead** repair the implementation or fixture root cause. **Because** vacuous tests create false security claims.
+- **Don't** use `--no-verify`, force-push, amend/rebase pushed shared commits, or commit directly to `main`. **Instead** use a focused branch and fix the blocking check. **Because** public history and guardrails must remain auditable.
+- **Don't** commit secrets, real sessions, private URLs, personal emails, absolute local paths, or prompt scratchpads. **Instead** use dummy fixtures and sanitized evidence. **Because** this repository and its history are public.
+- **Don't** add floating dependencies/actions or enable dependency lifecycle scripts silently. **Instead** verify registry provenance/license, pin exactly, update the lockfile, and document any reviewed exception. **Because** installation is an execution boundary.
+
+## Git and PR rules
+
+- Use one short-lived `chore/`, `feat/`, `fix/`, `sec/`, `ci/`, or `docs/` branch per plan step or reviewable sub-step.
+- Use atomic Conventional Commits. Stage explicit paths after inspecting status and diffs; never blindly use `git add -A` around scratch state.
+- Keep `AGENTS.md` canonical. Do not create conflicting tool-specific copies.
+- Sole-maintainer review is not independent security approval; record that limitation explicitly.
+
+## Definition of done
+
+Before every PR, run `npm run check:ci` and the secret scan, inspect the final diff, and report actual outputs. Every new security claim needs its required positive and negative evidence. All retained host/platform combinations must be classified honestly, with unsupported targets excluded.

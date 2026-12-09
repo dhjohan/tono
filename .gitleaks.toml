@@ -1,0 +1,5 @@
+title = "tono secret scanning"
+
+[allowlist]
+description = "The tracked environment template contains placeholders only."
+paths = ['''^\.env\.example$''']

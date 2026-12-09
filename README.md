@@ -1,3 +1,37 @@
-# tono-replacement
+# tono
 
-Replacement repository initialized. Project code will be pushed only after explicit approval.
+tono is the repository for Membrane: fail-closed launch wrappers intended to ensure that supported pi and DSH coding-agent hosts reach trusted adapter initialization before any untrusted native extension executes.
+
+## Status
+
+**Phase 0: repository hardening only.** No host wrapper, guest runtime, sandbox, or protected-launch support is implemented or claimed yet.
+
+The intended protection boundary is limited to future `membrane-pi` and `membrane-dsh` managed launches. Direct host invocation through `pi`, `dsh`, `npx`, npm scripts, IDEs, SDK embeddings, packaged applications, or executable paths is outside that boundary.
+
+## Development
+
+Requirements: Node.js 22.19.0 or newer and npm.
+
+```sh
+npm ci
+npm run check:ci
+```
+
+`npm run check:ci` validates formatting, ESLint rules, strict JavaScript type checking, Node's built-in tests, and dependency advisories. Dependencies install with lifecycle scripts disabled by default through `.npmrc`.
+
+Optional local pre-commit secret scanning uses the pinned Gitleaks hook:
+
+```sh
+pre-commit install
+pre-commit run --all-files
+```
+
+CI runs the same class of secret scan over complete Git history. See `CONTRIBUTING.md` for Git discipline and `AGENTS.md` for repository-specific engineering rules.
+
+## Security
+
+No security support is claimed until its exact host, Node.js, OS, architecture, and launch-surface tests pass. Report vulnerabilities privately using the process in `SECURITY.md`; do not open public issues for exploitable findings.
+
+## License
+
+MIT. See `LICENSE`.

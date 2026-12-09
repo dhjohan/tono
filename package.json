@@ -1,0 +1,28 @@
+{
+  "name": "tono",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Fail-closed launch wrappers for trusted coding-agent adapter initialization.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "scripts": {
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test",
+    "audit": "npm audit --audit-level=high",
+    "check": "npm run format:check && npm run lint && npm run typecheck && npm test",
+    "check:ci": "npm run check && npm run audit"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/node": "26.6.11",
+    "eslint": "10.16.0",
+    "prettier": "3.10.2",
+    "typescript": "7.0.2"
+  }
+}
