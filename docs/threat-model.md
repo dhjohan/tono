@@ -1,0 +1,173 @@
+# Membrane threat model
+
+- Status: Proposed consolidated threat model
+- Date: 2026-12-09
+- Related: `docs/membrane-roadmap.md`, `docs/bootstrap-verification-contract.md`
+
+Status values:
+
+```text
+proven
+specified
+deferred
+accepted-residual
+unsupported
+```
+
+`proven` requires the listed test or evidence passing for the retained target. `specified` and `deferred` are never support claims.
+
+---
+
+# 1. Assets
+
+- Host credentials, OAuth refresh tokens, cloud credentials, SSH keys, session tokens.
+- Host tool registry integrity.
+- Host event loop, process memory, native addon surface, and terminal renderer.
+- Host UI and terminal integrity.
+- Host filesystem and network perimeter.
+- Cloud metadata endpoints.
+- Host context and model-visible instructions.
+- Host registrations, timers, listeners, file descriptors, and subprocess handles.
+- User trust decisions and consent state.
+
+---
+
+# 2. Trust states
+
+Membrane guests move through:
+
+```text
+unbootstrapped
+bootstrap-wait
+adapter-ready
+policy-evaluating
+guest-loading
+guest-ready
+quarantined
+disposed
+dev-unpinned
+```
+
+Rules:
+
+- `unbootstrapped` never permits Membrane guests.
+- `bootstrap-wait` permits host launch only after wrapper preflight succeeds.
+- `adapter-ready` does not authorize guests.
+- `guest-loading` and `guest-ready` require adapter handshake plus guest envelope validation.
+- `quarantined` terminates or isolates the guest after a bootstrap, capability, protocol, or integrity failure.
+- `dev-unpinned` is explicit local development only.
+- Production cannot implicitly enter `dev-unpinned`.
+- Direct host invocation is outside this state machine and receives no Membrane protection claim.
+
+---
+
+# 3. Threat register
+
+| ID              | Threat                                                                                 | Primary detection / control                                               | Phase                          | Status                                                                  |
+| --------------- | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- | ------------------------------ | ----------------------------------------------------------------------- |
+| `TM-BOOT-001`   | Untrusted extension or lifecycle script runs before adapter                            | Direct external canaries plus zero canary trace in protected startup      | Foundation                     | proven for pi bootstrap slice                                           |
+| `TM-BOOT-002`   | Invalid managed launch still starts host                                               | Structured bootstrap-fail diagnostic and no `host_spawn`                  | Foundation                     | proven for pi bootstrap slice                                           |
+| `TM-BOOT-003`   | Lifecycle path reintroduces untrusted discovery                                        | PI lifecycle invariants                                                   | Foundation                     | proven for pi RPC lifecycle slice                                       |
+| `TM-INT-001`    | Adapter or config bytes tampered after approval                                        | Pre-spawn digest verification                                             | Foundation                     | proven for adapter tamper and wrong version                             |
+| `TM-INT-002`    | TOCTOU between digest check and module load                                            | Identity/revalidation semantics and path ownership checks                 | Phase B                        | specified                                                               |
+| `TM-INT-003`    | Plugin bytes differ from `membrane.lock`                                               | Lock entry hash check                                                     | Phase B                        | specified                                                               |
+| `TM-DIRECT-001` | Direct host invocation bypasses launch wrapper                                         | Negative baseline, no wrapper protection claim                            | Documentation/public interface | accepted-residual                                                       |
+| `TM-STATE-001`  | Stale discovery or host state reintroduces guests                                      | Temporary-root tests, no imported state, cleanup assertions               | Foundation/Phase D             | proven for current direct/protected baseline; full state sweep deferred |
+| `TM-ENV-001`    | Guest reads `process.env`, constructs host constructor, or uses dynamic process access | No Node builtins in guest; process object absent                          | Phase C/D                      | specified                                                               |
+| `TM-ENV-002`    | Guest leaks host diagnostics or captured stderr containing credentials                 | No raw stderr forwarding; structured event sanitization                   | Phase D                        | specified                                                               |
+| `TM-SSRF-001`   | Guest SSRF to private, loopback, or cloud metadata addresses                           | Per-redirect DNS/IP deny list                                             | Phase D                        | specified                                                               |
+| `TM-DNS-001`    | DNS rebinding changes address after validation                                         | Single-resolution IP pinning plus connection validation                   | Phase D                        | specified                                                               |
+| `TM-FS-001`     | Guest escapes virtual filesystem via symlink or path traversal                         | Realpath/canonical path validation                                        | Phase D                        | specified                                                               |
+| `TM-FS-002`     | Windows path confusion                                                                 | Device, namespace, UNC, junction, alias, separator, and case tests        | Phase D                        | specified                                                               |
+| `TM-FS-003`     | macoss case-insensitive path alias bypass                                              | Real macOS filesystem tests                                               | Phase D                        | unsupported until macOS target is approved                              |
+| `TM-TOOL-001`   | Guest shadows builtin or sibling tool                                                  | Reserved namespace and lockfile override rules                            | Phase D                        | specified                                                               |
+| `TM-HOOK-001`   | Hook silently mutates another tool's arguments                                         | Read-only by default; explicit grant required                             | Phase D                        | specified                                                               |
+| `TM-HOOK-002`   | Forged or unauthenticated plugin event                                                 | Authenticated sender identity and event grant mapping                     | Phase E                        | specified                                                               |
+| `TM-CTX-001`    | Context injection through project or shared agents-home content                        | Isolated context scope and validated prompt construction                  | Phase B/D                      | specified                                                               |
+| `TM-CTX-002`    | Invisible Unicode, bidi override, ANSI, or hidden instruction smuggling                | Invisible-control and escape tests at text and output boundaries          | Phase B/D                      | specified                                                               |
+| `TM-UI-001`     | Terminal escape injection or clipboard hijack                                          | Host-side SGR-only sanitizer                                              | Phase D                        | specified                                                               |
+| `TM-UI-002`     | UI frame flood or oversized frame                                                      | 4 Hz / burst / byte / line caps plus strike quota                         | Phase D                        | specified                                                               |
+| `TM-UI-003`     | Synchronous render deadlock or host loop freeze                                        | Host shadow framebuffer read path                                         | Phase F                        | specified                                                               |
+| `TM-CPU-001`    | Infinite loop or catastrophic regex exhaustion                                         | Fuel plus external epoch deadline; destroy on trap                        | Phase E                        | specified                                                               |
+| `TM-MEM-001`    | Memory bomb or heap exhaustion                                                         | Stack/linear-memory/JS heap caps plus trap destruction                    | Phase E                        | specified                                                               |
+| `TM-LIFE-001`   | Async starvation, dangling timers, or Promise bombs                                    | Timer and in-flight caps plus AbortSignal propagation                     | Phase C/E                      | specified                                                               |
+| `TM-CRASH-001`  | Crash during reload leaves listeners, timers, or tools                                 | Disposer arena sweep by plugin/instance epoch                             | Phase D                        | specified                                                               |
+| `TM-KERNEL-001` | Host kernel escape through native addon or Wasmtime memory bug                         | Hardware/process isolation for Rust kernel; never guest-resume after trap | Phase E                        | specified                                                               |
+| `TM-KERNEL-002` | Worker fallback treated as stronger than actual isolation                              | Explicit supported-isolation claims per kernel                            | Phase E                        | specified                                                               |
+| `TM-DEV-001`    | Development unsigned plugin enters production                                          | Production rejects `dev-unpinned` manifests and bypasses                  | Phase B                        | specified                                                               |
+| `TM-TIER-001`   | Tier 2 native plugin attempts in-process native access                                 | Tier gate refuses native-bound in-process execution                       | Phase G                        | deferred                                                                |
+| `TM-TIER-002`   | Tier 2 subprocess lacks OS-level confinement                                           | Per-platform sandbox test and consent banner                              | Phase G                        | deferred                                                                |
+| `TM-DSH-001`    | DSH normal-home patch or shared agents-home injection                                  | Isolated home and composition verification                                | Phase F                        | deferred until DSH recon                                                |
+| `TM-DSH-002`    | DSH HMR or Plugin Manager mutation bypasses protection                                 | Mutation surface absence/blocking tests                                   | Phase F                        | deferred until DSH recon                                                |
+| `TM-PORT-001`   | One host/platform evidence is used to claim another host/platform                      | Support matrix separates host, Node, OS, arch, and surface                | Governance                     | specified                                                               |
+
+---
+
+# 4. Design rules that prevent the highest-impact structural failures
+
+## Kernel containment
+
+- Guests cannot receive Node builtins except through host-mediated RPC.
+- Guests cannot receive host objects, handles, tokens, or live functions.
+- Guest `fetch` is proxied; guest filesystem is virtual; guest KV is host-owned.
+- Tier 2 native-bound plugins execute out-of-process only.
+- An OS-sandboxed Tier 2 plugin is not allowed to run in-process as Tier 0/1.
+- Rust daemon wasmtime and QuickJS-WASI worker fallback must implement identical capability decisions.
+
+## Trap disposal
+
+- Fuel, epoch, and memory traps terminate the guest instance.
+- The trapped instance is never resumed.
+- Host records the trap and increments the circuit breaker.
+- A compromised instance cannot be reused after preemption.
+
+The plan’s cited preemption-trap concern must be independently verified against the exact upstream security advisory and patched Wasmtime release before Phase E implementation. Until that verification, the trap-destroy rule remains required and the specific CVE scenario remains unverified.
+
+## Event and modification authority
+
+- Hooks are read-only observers by default.
+- Tool argument mutation requires explicit lockfile grant.
+- Tool blocking is separate from tool argument mutation.
+- Plugin event senders require authenticated identity, not inferred plugin identity.
+- Dynamic post-boot registration is denied or admitted only through validated envelopes.
+
+## Context and UI
+
+- Project context and shared agents content are untrusted by default.
+- Context scopes are host-owned.
+- Declarative UI is validated before shadow-frame storage.
+- UI frame drops and quota strikes are recorded.
+- Terminal responses never contain raw guest escape sequences.
+- Text boundaries reject invisible control and bidi-override characters.
+
+---
+
+# 5. Residual risks requiring explicit review
+
+## Direct launch
+
+Direct host invocation is outside the Membrane boundary. This is an accepted residual risk unless a supported host-level invocation boundary is later proven. Direct-launch tests remain negative baselines, not protection.
+
+## Single-maintainer review
+
+CODEOWNERS and sole-maintainer approval do not provide independent security review. No claim of administrative or independent security approval may be written unless a separate reviewer exists.
+
+## macOS
+
+macOS is excluded until actual macOS filesystem and terminal tests are merged. Windows results do not imply macOS safety.
+
+## DSH/Cordis and dsh-Go
+
+DSH package support is excluded until protected composition is proven. `dsh-Go` is a separate target and is excluded until investigated. Neither may inherit pi or Windows/Linux evidence.
+
+## Tier 2
+
+Tier 2 remains a future design. It cannot be described as sandboxed until each retained platform has real OS sandbox tests.
+
+---
+
+# 6. Verification requirements
+
+Every threat must have at least one executable case or an explicit accepted residual entry. The full adversarial matrix is in `docs/bootstrap-verification-contract.md`.
+
+No skipped case counts as a pass. `unsupported` and `not-run` are explicit output states only.
