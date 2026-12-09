@@ -1,0 +1,122 @@
+{
+  "schemaVersion": 1,
+  "generatedAtUtc": "2026-12-09T03:20:00Z",
+  "host": "pi",
+  "status": "source-investigation-only",
+  "package": {
+    "name": "@earendil-works/pi-coding-agent",
+    "version": "1.8.0",
+    "registry": "https://registry.npmjs.org/",
+    "tarball": "https://registry.npmjs.org/@earendil-works/pi-coding-agent/-/pi-coding-agent-1.8.0.tgz",
+    "integrity": "sha512-0ZsEDc+/Gl/ag6TNpPGecIWfC0DGsaVJonAT/8erGfBbSBwd8y/MQHZ+27uKT6SdWRsNjORQgcOz+dBILLep5g==",
+    "shasum": "510c76f32e26bfffe91f18b82f3dd3c036504b63",
+    "engines": {
+      "node": ">=22.19.0"
+    },
+    "license": "MIT",
+    "bin": {
+      "pi": "dist/bundle/cli.js"
+    }
+  },
+  "fixture": {
+    "workspace": "fixtures/host-investigation/pi",
+    "manifest": "package.json",
+    "lockfile": "package-lock.json",
+    "lockfileVersion": 3,
+    "lockfilePackageCount": 122,
+    "install": {
+      "command": "npm install",
+      "ignoreScripts": true,
+      "noAudit": true,
+      "noFund": true,
+      "localNode": "22.17.0",
+      "localNpm": "10.9.2"
+    },
+    "installWarnings": [
+      "EBADENGINE: local Node.js 22.17.0 is below package requirement >=22.19.0; this is not host compatibility evidence.",
+      "Two low-severity transitive advisories through minimatch."
+    ],
+    "advisories": [
+      {
+        "source": 1251593,
+        "package": "minimatch",
+        "range": "11.0.6 - 11.0.9",
+        "severity": "low",
+        "title": "minimatch: Proto Key Bypasses Cache-Key Weighting in minimatch's Shared Matcher Cache",
+        "url": "https://github.com/advisories/GHSA-3924-r96c-gp9w",
+        "fixAvailable": "Only a major host downgrade to 0.74.2 was offered by npm audit; rejected because it would change the pinned host."
+      }
+    ]
+  },
+  "evidence": [
+    {
+      "id": "pi-package-identity",
+      "claim": "Pinned package version, bin, engines, license, and tarball integrity were read from the installed distribution and npm registry metadata.",
+      "sourcePath": "node_modules/@earendil-works/pi-coding-agent/package.json",
+      "lines": "package manifest",
+      "hostPath": "fixtures/host-investigation/pi/node_modules/@earendil-works/pi-coding-agent/package.json"
+    },
+    {
+      "id": "pi-cli-flags",
+      "claim": "Exact CLI parser supports --no-extensions, --no-approve, --offline, skills/prompt/theme/context disabling, explicit --extension, agent-dir, session-dir, and unknown extension flags.",
+      "sourcePath": "dist/cli/args.js",
+      "lines": "193-199, 225-236, 268-274, 325-333, 363-379, 494-505"
+    },
+    {
+      "id": "pi-agent-dir-side-effect",
+      "claim": "--agent-dir is applied by setting PI_CODING_AGENT_DIR before subcommands and runtime creation.",
+      "sourcePath": "dist/cli/agent-dir-arg.js",
+      "lines": "12-18"
+    },
+    {
+      "id": "pi-startup-order",
+      "claim": "Static built-in extension modules load before main(); package/config/mcp commands run before normal runtime creation; trusted extensionFactories are collected before invocation.",
+      "sourcePath": "dist/main.js",
+      "lines": "42, 484-546, 560, 642, 649-652, 663-719"
+    },
+    {
+      "id": "pi-resource-loading",
+      "claim": "Resource loading installs/resolves packages before extension loading; --no-extensions keeps only CLI extensions and excludes built-ins; CLI paths load before inline factories; final ordering follows resolved paths.",
+      "sourcePath": "dist/core/resource-loader.js",
+      "lines": "258-283, 365-430, 513-541, 570-602"
+    },
+    {
+      "id": "pi-discovery-order",
+      "claim": "Exported discovery order is project .pi/extensions, global agent-dir extensions, then configured paths; symlinks and one-level package directories are accepted.",
+      "sourcePath": "dist/core/extensions/loader.js",
+      "lines": "492-521, 555-611, 612-689, 694-730"
+    },
+    {
+      "id": "pi-package-manager-startup",
+      "claim": "Package manager reads project then global settings, installs missing/updated package sources, and uses npm install without --ignore-scripts.",
+      "sourcePath": "dist/core/package-manager.js",
+      "lines": "748-788, 790-801, 1114-1198, 1620-1638, 1646-1674"
+    },
+    {
+      "id": "pi-builtin-inventory",
+      "claim": "Pinned built-in extensions are llama.cpp, codemode, tool-search, and mcp; codemode/tool-search/mcp are replaceable.",
+      "sourcePath": "dist/extensions/index.js",
+      "lines": "5-12"
+    },
+    {
+      "id": "pi-offline-semantics",
+      "claim": "--offline sets PI_OFFLINE and PI_SKIP_VERSION_CHECK; it disables startup network operations but is not a network sandbox.",
+      "sourcePath": "dist/main.js",
+      "lines": "501-505"
+    }
+  ],
+  "runtimeUnverified": [
+    "No pi host process was started during this source investigation.",
+    "Package-manager lifecycle-script execution is unproven.",
+    "Startup timing and direct canary execution are unproven.",
+    "Context file inheritance, reload, resume, fork, and RPC behavior are unproven.",
+    "Windows/macOS filesystem behavior is unproven.",
+    "No Membrane wrapper or adapter exists in this branch."
+  ],
+  "sanitization": {
+    "absolutePaths": false,
+    "credentials": false,
+    "sessionFiles": false,
+    "generatedEvidence": false
+  }
+}
