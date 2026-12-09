@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 
 import { createRunId, createTraceWriter, validateTraceEvent } from '../../src/bootstrap/trace.mjs';
 
-/** @typedef {'PI-DIRECT-CLI' | 'PI-DIRECT-GLOBAL' | 'PI-DIRECT-PROJECT'} DirectCaseId */
+/** @typedef {'PI-DIRECT-CLI' | 'PI-DIRECT-GLOBAL' | 'PI-DIRECT-PROJECT' | 'PI-DIRECT-PACKAGE'} DirectCaseId */
 /** @typedef {import('../../src/bootstrap/trace.mjs').TraceRecord} TraceRecord */
 
 const repoRoot = resolve(fileURLToPath(new URL('../..', import.meta.url)));
@@ -36,11 +36,12 @@ const piCli = join(
 const rawReportDir = join(repoRoot, 'reports', 'bootstrap', 'raw');
 const canaryIdentity = 'fixtures/bootstrap/canary-pi.mjs';
 
-/** @type {Array<{ id: DirectCaseId, seed: 'cli' | 'global' | 'project' }>} */
+/** @type {Array<{ id: DirectCaseId, seed: 'cli' | 'global' | 'project' | 'package' }>} */
 const CASES = [
   { id: 'PI-DIRECT-CLI', seed: 'cli' },
   { id: 'PI-DIRECT-GLOBAL', seed: 'global' },
   { id: 'PI-DIRECT-PROJECT', seed: 'project' },
+  { id: 'PI-DIRECT-PACKAGE', seed: 'package' },
 ];
 
 const SAFE_ENV_NAMES = [
@@ -79,13 +80,42 @@ function sha256File(value) {
 /**
  * @param {DirectCaseId} caseId
  * @param {string} runRoot
- * @returns {{ projectRoot: string, agentDir: string, canaryPath: string }}
+ * @returns {{ projectRoot: string, agentDir: string, canaryPath: string, packageRoot?: string }}
  */
 function seedCase(caseId, runRoot) {
   const projectRoot = join(runRoot, 'project');
   const agentDir = join(runRoot, 'agent');
   mkdirSync(projectRoot, { recursive: true });
   mkdirSync(agentDir, { recursive: true });
+
+  if (caseId === 'PI-DIRECT-PACKAGE') {
+    const packageRoot = join(runRoot, 'package');
+    copyCanaryLayout(packageRoot, runRoot);
+    writeFileSync(
+      join(packageRoot, 'package.json'),
+      `${JSON.stringify(
+        {
+          name: 'tono-canary-direct-package',
+          private: true,
+          version: '0.0.0',
+          type: 'module',
+          pi: {
+            extensions: ['canary-pi.js'],
+          },
+        },
+        null,
+        2,
+      )}\n`,
+      'utf8',
+    );
+    writeFileSync(
+      join(agentDir, 'settings.json'),
+      `${JSON.stringify({ packages: [packageRoot] }, null, 2)}\n`,
+      'utf8',
+    );
+
+    return { projectRoot, agentDir, packageRoot, canaryPath: join(packageRoot, 'canary-pi.js') };
+  }
 
   if (caseId === 'PI-DIRECT-CLI') {
     return {

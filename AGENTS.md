@@ -2,8 +2,8 @@
 
 ## Status and trust boundary
 
-- Phase 0 supplies repository controls only. No host runtime or protected launch is implemented.
-- Future protection applies only to `membrane-pi` and `membrane-dsh`; direct host invocation is outside the boundary.
+- Phase 0 supplies repository controls only. Host runtime is not implemented; proof-stage pi bootstrap load/rejection tests are implemented.
+- Protection applies only to `membrane-pi` and `membrane-dsh`; direct host invocation is outside the boundary. DSH remains unproven and excluded.
 - Never claim host/Node/OS support, guest capability enforcement, Tier-2 sandboxing, or guest cleanup without target-specific passing evidence.
 - No-op adapter startup and disposal evidence is not guest security or cleanup evidence.
 
@@ -24,6 +24,15 @@ npm run check:ci             # complete required local verification
 ```
 
 There is no build step yet; Node executes `.mjs` sources directly. Do not add a transpiler or alternate test runner without a concrete requirement and ADR.
+
+Initial pi proof harness commands require exact Node 22.19.0 or newer:
+
+```sh
+npm ci --prefix fixtures/host-investigation/pi --ignore-scripts
+node scripts/bootstrap/run.mjs direct
+node scripts/bootstrap/protected-run.mjs protected
+node scripts/bootstrap/protected-run.mjs reject
+```
 
 Optional pre-commit secret checks require `pre-commit` installed in an isolated environment:
 

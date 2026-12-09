@@ -38,3 +38,7 @@ jobs:
         run: npm ci --prefix fixtures/host-investigation/pi --ignore-scripts
       - name: Run direct canary baselines
         run: node scripts/bootstrap/run.mjs direct
+      - name: Run protected startup proof
+        run: node scripts/bootstrap/protected-run.mjs protected
+      - name: Run protected rejection proof
+        run: node scripts/bootstrap/protected-run.mjs reject

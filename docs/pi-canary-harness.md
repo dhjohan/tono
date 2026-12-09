@@ -34,9 +34,10 @@ The harness requires Node.js `22.19.0` or newer and the exact pi `1.8.0` fixture
 PI-DIRECT-CLI
 PI-DIRECT-GLOBAL
 PI-DIRECT-PROJECT
+PI-DIRECT-PACKAGE
 ```
 
-The package-discovery baseline is not implemented in this slice. It must be added before claiming the full direct baseline matrix.
+The full direct baseline matrix for pi is implemented.
 
 ## Acceptance
 
@@ -49,9 +50,40 @@ A case passes only when:
 
 Raw traces and reports are written under `reports/bootstrap/raw/` and are git-ignored.
 
+## Protected startup proof
+
+Run:
+
+```sh
+node scripts/bootstrap/protected-run.mjs protected
+```
+
+The wrapper is `scripts/bootstrap/membrane-pi.mjs` with launch logic in `src/bootstrap/membrane-pi.mjs`. It verifies the exact host package/lockfile version, host executable, adapter digest file, trusted adapter digest, protocol version, run ID, and environment overrides before spawn.
+
+The protected case seeds canaries in all four direct-launch discovery paths and passes only when:
+
+- the host exits successfully
+- exactly one wrapper-written `host_spawn` event appears
+- one `adapter_import` event appears with the trusted adapter digest
+- one `membrane_ready` event appears
+- zero canary import, canary factory, or plugin mount events appear
+
+Rejected launches are tested with:
+
+```sh
+node scripts/bootstrap/protected-run.mjs reject
+```
+
+A rejection case passes only when:
+
+- the wrapper exits nonzero
+- stderr contains the structured `membrane`/`stage`/`expected`/`actual` diagnostic
+- the trace contains no `host_spawn` event
+
 ## Boundaries
 
-- This does not prove protected launch ordering.
-- This does not test lifecycle, reload, context, tools, network behavior, or guest capabilities.
-- This does not prove Windows/macOS compatibility by itself; CI runs the direct baselines on each configured OS.
+- This pi slice proves protected startup ordering and rejection behavior for the exact host/Node/OS combination tested.
+- It does not test lifecycle, reload, context, tools, network behavior, guest capabilities, or guest cleanup.
+- It does not prove Windows/macOS compatibility by itself; CI runs these baselines on each configured OS.
 - DSH is excluded from this slice.
+- No-op adapter disposal is not guest cleanup evidence.
