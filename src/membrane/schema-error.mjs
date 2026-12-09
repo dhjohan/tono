@@ -1,0 +1,132 @@
+/**
+ * @typedef {'E_SCHEMA_INVALID' | 'E_INTEGRITY_MISMATCH'} SchemaErrorCode
+ * @typedef {'manifest' | 'lockfile' | 'rpc'} SchemaErrorStage
+ * @typedef {Object} SchemaErrorJson
+ * @property {string} membrane
+ * @property {SchemaErrorCode} code
+ * @property {SchemaErrorStage} stage
+ * @property {string} expected
+ * @property {string} actual
+ */
+
+const SCHEMA_ERROR_CODES = new Set(['E_SCHEMA_INVALID', 'E_INTEGRITY_MISMATCH']);
+const SCHEMA_ERROR_STAGES = new Set(['manifest', 'lockfile', 'rpc']);
+
+/**
+ * @param {unknown} value
+ * @param {string} field
+ * @returns {string}
+ */
+function readCleanText(value, field) {
+  if (typeof value !== 'string' || value.length === 0) {
+    throw new TypeError(`${field} must be a non-empty string`);
+  }
+  if (/[\r\n]/.test(value)) {
+    throw new TypeError(`${field} must not contain line breaks`);
+  }
+  return value;
+}
+
+/**
+ * Describe a value for the `actual` field of a schema failure without leaking content.
+ * The description is a type name, never a value.
+ *
+ * @param {unknown} value
+ * @returns {string}
+ */
+export function describeJsonValue(value) {
+  if (value === null) {
+    return 'null';
+  }
+  if (typeof value === 'string') {
+    // Escape rather than truncate control characters so the description is always a
+    // single line: the offending value may itself contain the newline being reported.
+    const truncated = value.length > 64 ? `${value.slice(0, 61)}...` : value;
+    return JSON.stringify(truncated);
+  }
+  if (typeof value === 'number' || typeof value === 'boolean') {
+    return String(value);
+  }
+  if (typeof value === 'object') {
+    if (Array.isArray(value)) {
+      return 'array';
+    }
+    const prototype = Object.getPrototypeOf(value);
+    const constructorName =
+      prototype && prototype.constructor ? prototype.constructor.name : 'unknown';
+    return constructorName === 'Object' ? 'object' : `instance of ${constructorName}`;
+  }
+  if (typeof value === 'function') {
+    return 'function';
+  }
+  if (typeof value === 'symbol') {
+    return 'symbol';
+  }
+  if (typeof value === 'bigint') {
+    return 'bigint';
+  }
+  return typeof value;
+}
+
+/**
+ * Structured, frozen schema failure. Every validation rejection in the membrane schema
+ * layer produces exactly one of these; no validator repairs input or reports success
+ * partially.
+ */
+export class SchemaError extends Error {
+  /**
+   * @param {SchemaErrorCode} code
+   * @param {SchemaErrorStage} stage
+   * @param {string} expected
+   * @param {string} actual
+   */
+  constructor(code, stage, expected, actual) {
+    if (!SCHEMA_ERROR_CODES.has(code)) {
+      throw new TypeError(`unsupported SchemaError code: ${String(code)}`);
+    }
+    if (!SCHEMA_ERROR_STAGES.has(stage)) {
+      throw new TypeError(`unsupported SchemaError stage: ${String(stage)}`);
+    }
+    const expectedText = readCleanText(expected, 'expected');
+    const actualText = readCleanText(actual, 'actual').slice(0, 200);
+    super(`${code} ${stage}: ${expectedText} (actual: ${actualText})`);
+    this.name = 'SchemaError';
+    this.membrane = 'schema-fail';
+    this.code = code;
+    this.stage = stage;
+    this.expected = expectedText;
+    this.actual = actualText;
+    Object.freeze(this);
+  }
+
+  /**
+   * @returns {SchemaErrorJson}
+   */
+  toJSON() {
+    return {
+      membrane: this.membrane,
+      code: this.code,
+      stage: this.stage,
+      expected: this.expected,
+      actual: this.actual,
+    };
+  }
+}
+
+/**
+ * Build a schema failure at a field path.
+ *
+ * @param {SchemaErrorStage} stage
+ * @param {string} field
+ * @param {string} expectation
+ * @param {unknown} actual
+ * @returns {SchemaError}
+ */
+export function schemaFail(stage, field, expectation, actual) {
+  return new SchemaError(
+    'E_SCHEMA_INVALID',
+    stage,
+    `${field} ${expectation}`,
+    describeJsonValue(actual),
+  );
+}
