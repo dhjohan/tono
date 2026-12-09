@@ -143,6 +143,15 @@ Gate:
 - Static audit has positive and negative test fixtures.
 - Tier 2 detection has real positive fixture.
 
+Status (2026-12-09): implementation slices 1 and 2 are complete on branch
+`feat/manifest-schema`. The manifest, lockfile, and RPC wire schemas are frozen in
+`docs/capability-manifest-spec.md`, `docs/capability-lock-format.md`, and
+`docs/capability-rpc-wire-spec.md`, with strict validators under `src/membrane/`
+and failing-closed tests under `tests/membrane/`. Slices 3 (static audit) and 4 (tier
+classification) and `docs/declarative-ui-spec.md` are not implemented, so the Phase B
+gate is not met. Nothing in this slice enforces capabilities, confines guests,
+classifies tiers, or establishes host support; it defines contracts only.
+
 ---
 
 ## Phase C — Guest SDK and RPC core
@@ -274,8 +283,8 @@ Gate:
 # 5. Final branch and PR sequence
 
 ```text
-docs/plan-reconciliation        current PR
-feat/manifest-schema
+docs/plan-reconciliation        merged (PR #10)
+feat/manifest-schema            schema slice: in review
 feat/static-audit
 feat/guest-sdk-core
 feat/policy-engine
