@@ -2,9 +2,9 @@
 
 ## Status and trust boundary
 
-- Phase 0 supplies repository controls only. Host runtime is not implemented; proof-stage pi bootstrap load/rejection tests are implemented.
-- Protection applies only to `membrane-pi` and `membrane-dsh`; direct host invocation is outside the boundary. DSH remains unproven and excluded.
-- Never claim host/Node/OS support, guest capability enforcement, Tier-2 sandboxing, or guest cleanup without target-specific passing evidence.
+- Repository hardening and pi source/bootstrap/lifecycle proof are implemented. The capability membrane, guest SDK, isolation kernel, and Tier-2 OS sandbox are not implemented.
+- Protection applies only to `membrane-pi` and `membrane-dsh`; direct host invocation is outside the boundary. DSH/Cordis and `dsh-Go` remain unproven and excluded.
+- Never claim host/Node/OS support, guest capability enforcement, Tier-1/2 kernel confinement, or guest cleanup without target-specific passing evidence.
 - No-op adapter startup and disposal evidence is not guest security or cleanup evidence.
 
 ## Exact commands
@@ -53,6 +53,10 @@ CI also runs Gitleaks over complete history. Run `git status` and `git diff` bef
 - Curated evidence must be reproducible and sanitized. Never hand-edit generated evidence to obtain a pass; `not-run` and `unsupported` are not passes.
 - Every protected canary requires a working direct-launch negative baseline. Rejection cases must prove no `host_spawn`, not merely no canary output.
 - Do not patch host cores, depend on private host APIs, or treat DSH plugin row order as a trust boundary.
+- Future capability code will live under `src/membrane/` for host controller policy/runtime concerns. Keep proof fixtures in `fixtures/bootstrap/` and launch/harness mechanics in `scripts/bootstrap/`; do not blur trusted adapter code with proof fixtures.
+- Tier 0/Tier 1 guests use the capability membrane. Tier 2 native-bound guests use a separate external OS-sandboxed subprocess contract; they must never execute native code in-process.
+- Approved manifests/lockfiles are security boundaries. Guests receive no host capability, node builtin, secret, socket, handle, timer, or function unless explicitly granted.
+- Rust/QuickJS runtime dependencies require a dedicated dependency and supply-chain ADR before implementation.
 
 ## Hard prohibitions
 
@@ -62,6 +66,9 @@ CI also runs Gitleaks over complete history. Run `git status` and `git diff` bef
 - **Don't** use `--no-verify`, force-push, amend/rebase pushed shared commits, or commit directly to `main`. **Instead** use a focused branch and fix the blocking check. **Because** public history and guardrails must remain auditable.
 - **Don't** commit secrets, real sessions, private URLs, personal emails, absolute local paths, or prompt scratchpads. **Instead** use dummy fixtures and sanitized evidence. **Because** this repository and its history are public.
 - **Don't** add floating dependencies/actions or enable dependency lifecycle scripts silently. **Instead** verify registry provenance/license, pin exactly, update the lockfile, and document any reviewed exception. **Because** installation is an execution boundary.
+- **Don't** use `node:vm`, bare worker threads, dynamic require/import, or in-process plugin tricks as security isolation. **Instead** use the approved capability kernel and OS sandbox with adversarial proofs. **Because** these mechanisms are not effective security boundaries for hostile plugins.
+- **Don't** let guests read host credentials, mutate tool arguments silently, shadow tools, render raw terminal escapes, flood UI/events, bypass caps, or retain registrations. **Instead** default deny, namespace tools, sanitize UI, enforce quotas, and sweep host resources by plugin/instance epoch. **Because** a compromised guest must have bounded blast radius.
+- **Don't** treat `dev-unpinned`, offline mode, `node:vm`, digest-on-disk alone, plugin order, or offline mode as proof of containment. **Instead** record explicit trust state, TOCTOU-aware integrity checks, and target-specific passing tests. **Because** these do not meet the required security boundary.
 
 ## Git and PR rules
 

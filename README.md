@@ -4,7 +4,7 @@ tono is the repository for Membrane: fail-closed launch wrappers intended to ens
 
 ## Status
 
-**Design and evidence phase.** Repository hardening, pi source investigation, and proposed bootstrap contracts are in place. No host wrapper, adapter, guest runtime, sandbox, or protected-launch support is implemented or proven yet. DSH remains an unproven candidate and is excluded until its composition is verified.
+**Bootstrap proof and design phase.** Repository hardening, pi source investigation, pi protected-launch bootstrap/rejection evidence, and pi RPC lifecycle evidence are implemented for the proof stage. The capability membrane, guest SDK, isolation kernel, and Tier-2 OS sandbox are not implemented. DSH/Cordis remain unproven and excluded until their protected composition is verified; `dsh-Go` is a separate excluded target.
 
 The intended protection boundary is limited to future `membrane-pi` and `membrane-dsh` managed launches. Direct host invocation through `pi`, `dsh`, `npx`, npm scripts, IDEs, SDK embeddings, packaged applications, or executable paths is outside that boundary.
 
