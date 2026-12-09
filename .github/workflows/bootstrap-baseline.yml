@@ -1,0 +1,40 @@
+name: Bootstrap Baseline
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bootstrap-baseline-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  direct:
+    name: ${{ matrix.os }} / direct canaries
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-24.04
+          - windows-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up exact Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22.19.0
+          cache: npm
+      - name: Install repository dependencies
+        run: npm ci
+      - name: Install pinned pi fixture without lifecycle scripts
+        run: npm ci --prefix fixtures/host-investigation/pi --ignore-scripts
+      - name: Run direct canary baselines
+        run: node scripts/bootstrap/run.mjs direct
