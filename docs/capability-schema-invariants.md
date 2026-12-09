@@ -1,0 +1,126 @@
+# Capability schema invariants
+
+- Status: Frozen for remediation slices starting with `fix/membrane-canonical-ingestion`
+- Date: 2026-12-09
+- Companion documents: `docs/capability-manifest-spec.md`,
+  `docs/capability-lock-format.md`, `docs/capability-rpc-wire-spec.md`
+
+## 1. Purpose and boundary
+
+This document is the executable invariant checklist for the Membrane capability schema
+validators. Each invariant is a required behavior that must fail closed. Passing
+`tests/architecture/` and `tests/membrane/` is the minimum evidence for the
+`fix/membrane-canonical-ingestion` and `fix/membrane-rpc-boundary` slices.
+
+These invariants define parsing, canonicalization, field validation, and boundary ownership.
+They do not claim capability enforcement, guest confinement, isolation, tier classification,
+secret protection, egress enforcement, or host support. Those remain later roadmap phases.
+
+## 2. Invariant identifiers
+
+| ID               | Area        | Invariant                                                                                                                                   |
+| ---------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `INV-CANON-001`  | Canonical   | Canonical bytes sort object keys by UTF-16 code unit, independent of input insertion order and JavaScript integer-key property order.       |
+| `INV-CANON-002`  | Canonical   | Canonicalization rejects values that cannot cross the boundary as plain JSON data.                                                          |
+| `INV-CANON-003`  | Canonical   | Canonicalization rejects `__proto__`, `constructor`, and `prototype` own keys at any depth.                                                 |
+| `INV-CANON-004`  | Canonical   | Canonicalization rejects object keys containing C0 control characters.                                                                      |
+| `INV-CANON-005`  | Canonical   | Canonicalization does not convert hole, accessor, class-instance, or non-object host state into data.                                       |
+| `INV-INGEST-001` | Ingestion   | Manifest and lockfile byte/string ingestion rejects duplicate JSON keys at any depth before schema validation.                              |
+| `INV-INGEST-002` | Ingestion   | Manifest ingestion requires exactly one `membrane.manifest.json` object and lockfile ingestion requires exactly one `membrane.lock` object. |
+| `INV-DNS-001`    | Field value | DNS host validation rejects IPv4 and IPv6 literals, numeric all-label hosts, malformed numeric hosts, empty labels, and trailing dots.      |
+| `INV-FIELD-001`  | Field value | Field validators do not normalize, rewrite, repair, or canonicalize the source value beyond removing prohibited syntax.                     |
+| `INV-TEST-001`   | Evidence    | Every schema negative test asserts the structured `SchemaError` code and stage; "throws" alone is not sufficient.                           |
+| `INV-AUDIT-001`  | Code guard  | Membrane schema modules do not call raw `JSON.parse`; they use the strict ingestion parser.                                                 |
+
+## 3. Canonicalization invariants
+
+Canonical JSON is defined as:
+
+```text
+object keys sorted ascending by UTF-16 code unit
+no whitespace
+numbers use the shortest JSON representation selected by the canonical serializer
+strings pass through without semantic rewriting
+```
+
+The serializer must not construct a JavaScript object and rely on ordinary property order when
+integer-index-like keys are present. JavaScript orders integer-index-like keys numerically
+before string keys, which violates the defined UTF-16 ordering.
+
+Examples that must produce the listed canonical bytes:
+
+```json
+{
+  "input": { "2": "two", "10": "ten", "a": "a" },
+  "canonical": "{\"10\":\"ten\",\"2\":\"two\",\"a\":\"a\"}"
+}
+```
+
+```json
+{
+  "input": { "b": 1, "a": { "d": 4, "c": 3 } },
+  "canonical": "{\"a\":{\"c\":3,\"d\":4},\"b\":1}"
+}
+```
+
+## 4. Ingestion boundary
+
+Schema validators receiving already-parsed objects remain defensive, but the documented byte
+ingestion path is strict:
+
+```text
+parseManifestJson(text)
+parseLockfileJson(text)
+```
+
+Both reject duplicate keys. The parser never silently merges duplicate object members. This
+is required because approval digests identify canonical semantics, not last-wins parser
+behavior.
+
+## 5. DNS and egress boundaries
+
+The manifest grammar accepts fully qualified DNS host names, not IP literals.
+
+Rejected examples include:
+
+```text
+127.0.0.1
+10.0.0.1
+169.254.169.254
+::1
+1.2.3.4
+999.999.999.999
+```
+
+Egress entries must preserve the source `host:port` text after validation. A noncanonical
+port spelling such as `0443` is rejected rather than normalized to `443`, because changing
+the value would violate the no-repair rule and could alter byte identity semantics.
+
+## 6. Boundary ownership
+
+The RPC validator returns a deeply frozen clone. It does not freeze the caller's original
+`params`, `result`, or `event.data` values. Input mutation is not validation behavior.
+
+## 7. Invalid test evidence
+
+The following are not passes:
+
+- A negative test that only asserts a throw.
+- A schema exit path that returns `null`, `undefined`, partial data, or a typed error without
+  `code` and `stage`.
+- A test that deletes an assertion to accommodate a parser or canonicalizer regression.
+- A "not-run" or "unsupported" status presented as a pass.
+
+## 8. Explicit non-claims
+
+This document does not implement or prove:
+
+- Runtime capability policy.
+- Guest isolation of any tier.
+- Network egress enforcement.
+- Secret material handling.
+- UI sanitization beyond schema-level value rules.
+- OS sandboxing.
+- Host or platform support.
+
+It defines required validator contracts only.

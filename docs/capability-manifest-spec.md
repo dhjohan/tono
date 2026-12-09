@@ -28,8 +28,10 @@ canonical bytes are hashed for `manifestSha256` in the lockfile; see
 `docs/capability-lock-format.md`. Formatting differences that canonicalize to the same bytes
 do not change approval.
 
-Duplicate JSON keys are a parse error. A manifest with duplicate keys must be rejected before
-validation, not merged.
+Byte ingestion is strict. `parseManifestJson` and `parseLockfileJson` reject duplicate JSON
+keys at any depth before schema validation; a manifest or lockfile with duplicate members is
+never merged and never silently resolved to last-wins. `docs/capability-schema-invariants.md`
+records these invariants as executable requirements.
 
 ## 3. Top-level fields
 
@@ -179,6 +181,10 @@ DNS host grammar notes:
 - A host without a dot (`localhost`, single-label names) is rejected. Internal services are
   addressed explicitly in a later phase, not silently accepted here.
 - IP literals, IPv6 literals, underscores, unicode, and trailing dots are rejected.
+- A purely numeric dotted host such as `1.2.3.4` is an IPv4 literal in IPv4 form and is
+  rejected. A malformed numeric host such as `999.999.999.999` is rejected rather than
+  accepted as a numeric-looking DNS name.
+- Validation does not correct, lowercase, normalize, or otherwise rewrite the source host.
 
 ## 5. Capability groups
 
@@ -373,7 +379,9 @@ All manifest failures are structured schema failures:
 ```
 
 Validators never repair input, never drop unknown fields, and never coerce types. A manifest
-that fails validation produces a structured failure and nothing else.
+that fails validation produces a structured failure and nothing else. A validated value also
+preserves the source string for fields that remain strings; for example a valid egress entry
+is returned as the exact accepted `host:port` text, not a reconstructed canonical spelling.
 
 ## 7. Examples
 

@@ -17,8 +17,9 @@ manifest file name is `membrane.manifest.json`.
 ## 2. Canonical form
 
 The lockfile is JSON with the same canonicalization rules as the manifest: keys sorted by
-UTF-16 code unit, no whitespace, duplicate keys rejected at parse. Canonical bytes are
-hashable so the host controller can verify its own integrity check of the lockfile.
+UTF-16 code unit, no whitespace, duplicate keys rejected at parse by the strict ingestion
+parser. Canonical bytes are hashable so the host controller can verify its own integrity
+check of the lockfile.
 
 Digest fields are SHA-256 hex digests (`^[0-9a-f]{64}$`) of **canonical** bytes:
 
@@ -140,8 +141,9 @@ Manifest–lock integrity failures:
 ```
 
 The two codes are deliberately distinct: `E_SCHEMA_INVALID` means the lockfile is malformed
-as a format; `E_INTEGRITY_MISMATCH` means a well-formed lockfile disagrees with a well-formed
-manifest. A caller must not swallow either one.
+as a format, including duplicate-key ingestion failure; `E_INTEGRITY_MISMATCH` means a
+well-formed lockfile disagrees with a well-formed manifest. A caller must not swallow either
+one.
 
 ## 7. Lifecycle
 
