@@ -42,3 +42,5 @@ jobs:
         run: node scripts/bootstrap/protected-run.mjs protected
       - name: Run protected rejection proof
         run: node scripts/bootstrap/protected-run.mjs reject
+      - name: Run lifecycle invariants
+        run: node scripts/bootstrap/lifecycle-run.mjs lifecycle

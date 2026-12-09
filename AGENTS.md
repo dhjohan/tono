@@ -32,6 +32,7 @@ npm ci --prefix fixtures/host-investigation/pi --ignore-scripts
 node scripts/bootstrap/run.mjs direct
 node scripts/bootstrap/protected-run.mjs protected
 node scripts/bootstrap/protected-run.mjs reject
+node scripts/bootstrap/lifecycle-run.mjs lifecycle
 ```
 
 Optional pre-commit secret checks require `pre-commit` installed in an isolated environment:

@@ -80,10 +80,32 @@ A rejection case passes only when:
 - stderr contains the structured `membrane`/`stage`/`expected`/`actual` diagnostic
 - the trace contains no `host_spawn` event
 
+## Lifecycle invariants
+
+Run:
+
+```sh
+node scripts/bootstrap/lifecycle-run.mjs lifecycle
+```
+
+This drives protected pi in RPC mode and covers:
+
+```text
+PI-LIFECYCLE-NEW
+PI-LIFECYCLE-RESUME
+PI-LIFECYCLE-IMPORT
+PI-LIFECYCLE-FORK
+PI-LIFECYCLE-RELOAD
+```
+
+Resume, import, and fork use a valid local session artifact. Reload uses a lifecycle-only test adapter command that calls the supported extension reload action. Each case seeds the same external canary surfaces and requires zero canary or plugin events. A trace must contain `host_spawn`, an adapter import, and adapter readiness.
+
+The lifecycle test adapter is a fixture, not a production adapter. No TUI lifecycle claim is made.
+
 ## Boundaries
 
-- This pi slice proves protected startup ordering and rejection behavior for the exact host/Node/OS combination tested.
-- It does not test lifecycle, reload, context, tools, network behavior, guest capabilities, or guest cleanup.
+- This pi slice proves protected startup ordering, rejection behavior, and the tested RPC lifecycle paths for the exact host/Node/OS combination tested.
+- It does not test TUI interactions, context injection, tool policy, network behavior, guest capabilities, or guest cleanup.
 - It does not prove Windows/macOS compatibility by itself; CI runs these baselines on each configured OS.
 - DSH is excluded from this slice.
 - No-op adapter disposal is not guest cleanup evidence.

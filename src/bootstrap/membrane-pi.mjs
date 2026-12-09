@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -177,6 +177,7 @@ function readExpectedAdapterDigest(expectedAdapterDigestPath) {
  * @property {string} [expectedAdapterDigest]
  * @property {string} [expectedAdapterDigestPath]
  * @property {string} [runRoot]
+ * @property {'help' | 'rpc'} [mode]
  * @property {Record<string, string | undefined>} [environment]
  */
 
@@ -195,6 +196,7 @@ function readExpectedAdapterDigest(expectedAdapterDigestPath) {
  * @property {string} agentDir
  * @property {string} sessionDir
  * @property {string} traceFile
+ * @property {'help' | 'rpc'} mode
  * @property {string[]} protectedArgs
  * @property {Record<string, string>} protectedEnv
  */
@@ -213,6 +215,11 @@ export function createProtectedPlan(input) {
   const expectedProtocolVersion =
     input.expectedProtocolVersion ?? MEMBRANE_BOOTSTRAP_PROTOCOL_VERSION;
   const environment = input.environment ?? process.env;
+  const mode = input.mode ?? 'help';
+
+  if (mode !== 'help' && mode !== 'rpc') {
+    fail('launch-mode', 'help or rpc', mode);
+  }
 
   if (!RUN_ID_PATTERN.test(runId)) {
     fail('run-id', 'run-id matching Membrane bootstrap epoch v4 UUID', runId);
@@ -253,7 +260,7 @@ export function createProtectedPlan(input) {
   mkdirSync(sessionDir, { recursive: true });
 
   const protectedArgs = [
-    '--help',
+    ...(mode === 'rpc' ? ['--mode', 'rpc'] : ['--help', '--no-session']),
     '--no-extensions',
     '--no-approve',
     '--offline',
@@ -262,7 +269,6 @@ export function createProtectedPlan(input) {
     '--no-prompt-templates',
     '--no-themes',
     '--no-context-files',
-    '--no-session',
     '--tools',
     'read',
     '--agent-dir',
@@ -295,6 +301,7 @@ export function createProtectedPlan(input) {
     agentDir,
     sessionDir,
     traceFile,
+    mode,
     protectedArgs,
     protectedEnv,
   };
@@ -305,7 +312,7 @@ export function createProtectedPlan(input) {
  *
  * @param {ProtectedLaunchPlan} plan
  */
-export function launchProtectedPi(plan) {
+function writeHostSpawn(plan) {
   const writer = createTraceWriter(plan.traceFile, {
     runId: plan.runId,
     host: 'pi',
@@ -318,7 +325,30 @@ export function launchProtectedPi(plan) {
     artifactDigest: plan.piDigest,
   });
   writer.close();
+}
 
+/**
+ * Start a protected RPC host with pipe-backed stdio for lifecycle automation.
+ *
+ * @param {ProtectedLaunchPlan} plan
+ */
+export function startProtectedPi(plan) {
+  writeHostSpawn(plan);
+  return spawn(process.execPath, [plan.piCliPath, ...plan.protectedArgs], {
+    cwd: plan.projectRoot,
+    env: plan.protectedEnv,
+    stdio: ['pipe', 'pipe', 'pipe'],
+    windowsHide: true,
+  });
+}
+
+/**
+ * Start one protected host and wait for it to exit.
+ *
+ * @param {ProtectedLaunchPlan} plan
+ */
+export function launchProtectedPi(plan) {
+  writeHostSpawn(plan);
   return spawnSync(process.execPath, [plan.piCliPath, ...plan.protectedArgs], {
     cwd: plan.projectRoot,
     env: plan.protectedEnv,

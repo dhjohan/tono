@@ -18,7 +18,9 @@ export default [
       ecmaVersion: 'latest',
       sourceType: 'module',
       globals: {
+        clearTimeout: 'readonly',
         process: 'readonly',
+        setTimeout: 'readonly',
         URL: 'readonly',
       },
     },
