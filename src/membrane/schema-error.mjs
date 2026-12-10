@@ -1,6 +1,6 @@
 /**
- * @typedef {'E_SCHEMA_INVALID' | 'E_INTEGRITY_MISMATCH'} SchemaErrorCode
- * @typedef {'manifest' | 'lockfile' | 'rpc'} SchemaErrorStage
+ * @typedef {'E_SCHEMA_INVALID' | 'E_INTEGRITY_MISMATCH' | 'E_AUDIT_BLOCKED' | 'E_TIER_MISMATCH'} SchemaErrorCode
+ * @typedef {'manifest' | 'lockfile' | 'rpc' | 'static-audit'} SchemaErrorStage
  * @typedef {Object} SchemaErrorJson
  * @property {string} membrane
  * @property {SchemaErrorCode} code
@@ -9,8 +9,13 @@
  * @property {string} actual
  */
 
-const SCHEMA_ERROR_CODES = new Set(['E_SCHEMA_INVALID', 'E_INTEGRITY_MISMATCH']);
-const SCHEMA_ERROR_STAGES = new Set(['manifest', 'lockfile', 'rpc']);
+const SCHEMA_ERROR_CODES = new Set([
+  'E_SCHEMA_INVALID',
+  'E_INTEGRITY_MISMATCH',
+  'E_AUDIT_BLOCKED',
+  'E_TIER_MISMATCH',
+]);
+const SCHEMA_ERROR_STAGES = new Set(['manifest', 'lockfile', 'rpc', 'static-audit']);
 
 /**
  * @param {unknown} value
@@ -126,6 +131,57 @@ export function schemaFail(stage, field, expectation, actual) {
   return new SchemaError(
     'E_SCHEMA_INVALID',
     stage,
+    `${field} ${expectation}`,
+    describeJsonValue(actual),
+  );
+}
+
+/**
+ * Build a static-audit failure: a block-severity finding closed the audit run.
+ *
+ * @param {string} field
+ * @param {string} expectation
+ * @param {unknown} actual
+ * @returns {SchemaError}
+ */
+export function auditFail(field, expectation, actual) {
+  return new SchemaError(
+    'E_AUDIT_BLOCKED',
+    'static-audit',
+    `${field} ${expectation}`,
+    describeJsonValue(actual),
+  );
+}
+
+/**
+ * Build a tier-classification failure: declared tier is weaker than the evidence demands.
+ *
+ * @param {string} field
+ * @param {string} expectation
+ * @param {unknown} actual
+ * @returns {SchemaError}
+ */
+export function tierMismatchFail(field, expectation, actual) {
+  return new SchemaError(
+    'E_TIER_MISMATCH',
+    'static-audit',
+    `${field} ${expectation}`,
+    describeJsonValue(actual),
+  );
+}
+
+/**
+ * Build a static-audit integrity failure: audited bytes disagree with the approved digest.
+ *
+ * @param {string} field
+ * @param {string} expectation
+ * @param {unknown} actual
+ * @returns {SchemaError}
+ */
+export function auditIntegrityFail(field, expectation, actual) {
+  return new SchemaError(
+    'E_INTEGRITY_MISMATCH',
+    'static-audit',
     `${field} ${expectation}`,
     describeJsonValue(actual),
   );
