@@ -36,6 +36,8 @@ jobs:
         run: npm ci
       - name: Install pinned pi fixture without lifecycle scripts
         run: npm ci --prefix fixtures/host-investigation/pi --ignore-scripts
+      - name: Audit pinned pi fixture dependencies
+        run: npm audit --prefix fixtures/host-investigation/pi --audit-level=low
       - name: Run direct canary baselines
         run: node scripts/bootstrap/run.mjs direct
       - name: Run protected startup proof
