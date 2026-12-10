@@ -152,14 +152,17 @@ Gate:
 - Static audit has positive and negative test fixtures.
 - Tier 2 detection has real positive fixture.
 
-Status (2026-12-09): implementation slices 1 and 2 are merged in
+Status (2026-12-09, updated 2026-12-10): implementation slices 1 and 2 are merged in
 `feat/manifest-schema`. The manifest, lockfile, and RPC wire schemas are frozen in
 `docs/capability-manifest-spec.md`, `docs/capability-lock-format.md`, and
 `docs/capability-rpc-wire-spec.md`, with strict validators under `src/membrane/`
-and failing-closed tests under `tests/membrane/`. Slices 3 (static audit) and 4 (tier
-classification) and `docs/declarative-ui-spec.md` are not implemented, so the Phase B
-gate is not met. Nothing in this slice enforces capabilities, confines guests,
-classifies tiers, or establishes host support; it defines contracts only.
+and failing-closed tests under `tests/membrane/`. Slices 3 and 4 are merged in
+`feat/static-audit`: the static audit (`src/membrane/audit/`) and tier classification
+are implemented as pre-flight analysis only, governed by
+`docs/static-audit-spec.md` and `docs/adr/0003-static-audit-and-tier-classification.md`,
+and `docs/declarative-ui-spec.md` is frozen for Phase D. The Phase B gate is met for
+its test-based criteria. Nothing in this phase enforces capabilities, confines guests,
+runs guest code, or establishes host support: analysis is not enforcement.
 
 ---
 

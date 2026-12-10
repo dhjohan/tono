@@ -55,6 +55,26 @@ PI-LIFECYCLE-RELOAD
 
 This is evidence for managed pi bootstrap ordering and RPC lifecycle preservation on the tested host/Node/OS combination. It does not prove capability policy, guest confinement, UI safety, network isolation, Tier 1/2 compatibility, DSH support, or `dsh-Go` support.
 
+## Executable as schema-layer integration tests
+
+The static-audit and tier-classification cases below execute in `node --test` on the
+retained matrix. They are pre-flight analysis evidence, not host-launch evidence, and
+they prove nothing about capability enforcement, guest confinement, isolation, tier
+enforcement, or host support:
+
+```text
+MI-STATIC-001
+MI-STATIC-002
+MI-STATIC-003
+MI-STATIC-004
+MI-STATIC-005
+MI-STATIC-006
+MI-STATIC-007
+MI-CLASSIFY-001
+MI-CLASSIFY-002
+MI-CLASSIFY-003
+```
+
 ## Not yet implemented
 
 ```text
@@ -73,16 +93,6 @@ MI-CRASH-001
 MI-INTEGRITY-001
 MI-TIER-001
 MI-TIER-002
-MI-STATIC-001
-MI-STATIC-002
-MI-STATIC-003
-MI-STATIC-004
-MI-STATIC-005
-MI-STATIC-006
-MI-STATIC-007
-MI-CLASSIFY-001
-MI-CLASSIFY-002
-MI-CLASSIFY-003
 ```
 
 ---

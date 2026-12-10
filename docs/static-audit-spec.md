@@ -76,19 +76,24 @@ Every finding has a stable ID, a severity, and at most one bounded evidence reco
 number, column, and a sanitized single line of at most 200 bytes with no host absolute
 path). Raw source dumps are not findings and are not recorded.
 
-| ID                  | Severity | Class                                                                                                       |
-| ------------------- | -------- | ----------------------------------------------------------------------------------------------------------- |
-| `SA-IMPORT-BUILTIN` | block    | `node:` specifier in import, export-from, require, or dynamic form                                          |
-| `SA-DYNAMIC-EVAL`   | block    | `eval`, `new Function`                                                                                      |
-| `SA-DYNAMIC-IMPORT` | block    | dynamic `import()` with a non-literal specifier                                                             |
-| `SA-PROCESS-GLOBAL` | block    | `process` identifier access as a global                                                                     |
-| `SA-NATIVE-ADDON`   | block    | `.node` path reference, `process.dlopen`, `bindings` package signals, `node-gyp`/`prebuild` build artifacts |
-| `SA-NETWORK-DIRECT` | block    | direct `fetch`, `XMLHttpRequest`, `WebSocket`; guest egress goes through the host boundary in a later phase |
-| `SA-WORKER-THREAD`  | block    | `node:worker_threads`, `node:vm`                                                                            |
-| `SA-LEX-FAILED`     | block    | scan ambiguity per §3                                                                                       |
+| ID                  | Severity   | Class                                                                                                       |
+| ------------------- | ---------- | ----------------------------------------------------------------------------------------------------------- |
+| `SA-IMPORT-BUILTIN` | block      | `node:` specifier in import, export-from, require, or dynamic form                                          |
+| `SA-DYNAMIC-EVAL`   | block      | `eval`, `new Function`                                                                                      |
+| `SA-DYNAMIC-IMPORT` | block      | dynamic `import()` with a non-literal specifier                                                             |
+| `SA-PROCESS-GLOBAL` | block      | `process` identifier access as a global                                                                     |
+| `SA-NATIVE-ADDON`   | tier-gated | `.node` artifact path in a string literal, `process.dlopen` call sequence                                   |
+| `SA-NETWORK-DIRECT` | block      | direct `fetch`, `XMLHttpRequest`, `WebSocket`; guest egress goes through the host boundary in a later phase |
+| `SA-WORKER-THREAD`  | block      | `node:worker_threads`, `node:vm`                                                                            |
+| `SA-LEX-FAILED`     | block      | scan ambiguity per §3                                                                                       |
 
 Severity `block` means the audit run fails closed. There is no `warn` severity in
 `membrane.v1`: a warning that does not block is indistinguishable from a miss.
+
+Severity `tier-gated` (`SA-NATIVE-ADDON` only): the finding is block for a declared Tier 0 or
+Tier 1 guest and is expected-but-recorded for a declared Tier 2 guest. This is the only
+tier-dependent rule, because native-bound code is exactly what Tier 2 exists for: a native
+signal with a weaker declared tier is a tier mismatch, never permission to run in-process.
 
 Rationale for the classes: a guest that cannot import a Node builtin, evaluate code, load a
 native addon, open a socket directly, spawn a worker, or reach `process` has no in-process
@@ -102,12 +107,21 @@ Declared tier versus required tier, computed from findings and the manifest:
 ```text
 native evidence (SA-NATIVE-ADDON)  -> required tier 2 (a stricter tier can only be declared)
 no native evidence                 -> required tier equals declared tier
-any block-severity finding         -> audit failure; tier classification is not emitted
+block-severity finding             -> audit failure; tier classification is not emitted
 ```
 
 In `membrane.v1` the classifier never lowers a declared tier and never raises one above
 the declared value: an audit can only require the guest to run under a **stronger**
 confinement contract than declared, which is a mismatch, never a promotion.
+
+Run outcomes:
+
+```text
+block findings present                      -> E_AUDIT_BLOCKED (recorded finding IDs)
+native finding with declared tier 0 or 1    -> E_TIER_MISMATCH (required tier 2)
+native finding with declared tier 2         -> audit passes; finding recorded, not blocked
+no findings                                 -> audit passes with zero findings
+```
 
 - `classifyTier` returns `{ declaredTier, requiredTier, reasons[] }`.
 - `declaredTier !== requiredTier` fails with `E_TIER_MISMATCH`, stage `static-audit`, and
