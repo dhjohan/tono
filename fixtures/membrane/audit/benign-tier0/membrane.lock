@@ -1,0 +1,17 @@
+{
+  "lockVersion": 1,
+  "entries": [
+    {
+      "pluginId": "hello-logic",
+      "version": "0.1.0",
+      "tier": 0,
+      "entrySha256": "657201641a37c9cfb77085ee300c8c9314e5d7903888491002c1d7293d96a620",
+      "manifestSha256": "f9f2b38bac0bad12acef0a906d9ceece5ce380e34b1fc2e4d8fdd3c03619325e",
+      "capabilitiesSha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "hostContracts": {
+        "piExtensionApi": "^1.1.0"
+      },
+      "approvalId": "appr-fixture-0001"
+    }
+  ]
+}

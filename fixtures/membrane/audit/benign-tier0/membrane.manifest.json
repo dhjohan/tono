@@ -1,0 +1,12 @@
+{
+  "schema": "membrane.v1",
+  "pluginId": "hello-logic",
+  "version": "0.1.0",
+  "tier": 0,
+  "entry": "dist/bundle.mjs",
+  "entrySha256": "657201641a37c9cfb77085ee300c8c9314e5d7903888491002c1d7293d96a620",
+  "hostContracts": {
+    "piExtensionApi": "^1.1.0"
+  },
+  "capabilities": {}
+}
