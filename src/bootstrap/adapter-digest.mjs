@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 
-import { fail } from './membrane-pi.mjs';
+import { fail } from './bootstrap-error.mjs';
 
 /**
  * Anchored pattern for a trusted adapter digest file: exactly 64 lowercase hex

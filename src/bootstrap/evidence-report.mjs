@@ -1,4 +1,4 @@
-import { fail } from './membrane-pi.mjs';
+import { fail } from './bootstrap-error.mjs';
 
 /**
  * @typedef {'pass' | 'fail' | 'not-run' | 'unsupported'} EvidenceStatus

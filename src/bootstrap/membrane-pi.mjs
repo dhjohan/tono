@@ -6,12 +6,19 @@ import { isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { readExpectedAdapterDigest } from './adapter-digest.mjs';
+import { fail } from './bootstrap-error.mjs';
 import { buildMinimalEnvironment, forbiddenEnvironmentDiagnostic } from './environment.mjs';
 import { createTraceWriter } from './trace.mjs';
 
 // Re-exported so tests can verify by function identity that this module's
 // adapter digest parsing is the single shared anchored parser.
 export { readExpectedAdapterDigest } from './adapter-digest.mjs';
+
+// Re-exported from the dependency-leaf error module so existing importers keep
+// working without forming an import cycle.
+export { createBootstrapFailure, fail, MembraneBootstrapError } from './bootstrap-error.mjs';
+
+/** @typedef {import('./bootstrap-error.mjs').MembraneDiagnostic} MembraneDiagnostic */
 
 export const MEMBRANE_BOOTSTRAP_PROTOCOL_VERSION = 'v1';
 const DEFAULT_HOST_VERSION = '1.8.0';
@@ -26,49 +33,6 @@ const hostPackageLockPath = join(fixtureRoot, 'package-lock.json');
 const piCliPath = join(hostPackageRoot, 'dist', 'bundle', 'cli.js');
 const defaultAdapterDigestPath = join(repoRoot, 'fixtures', 'bootstrap', 'no-op-adapter-pi.sha256');
 const defaultAdapterPath = join(repoRoot, 'fixtures', 'bootstrap', 'no-op-adapter-pi.mjs');
-
-/**
- * @typedef {Object} MembraneDiagnostic
- * @property {string} membrane
- * @property {string} stage
- * @property {string} expected
- * @property {string} actual
- */
-
-/** Structured machine-readable bootstrap failure. */
-export class MembraneBootstrapError extends Error {
-  /** @param {MembraneDiagnostic} diagnostic */
-  constructor(diagnostic) {
-    super(`${diagnostic.stage}: expected ${diagnostic.expected}, actual ${diagnostic.actual}`);
-    this.name = 'MembraneBootstrapError';
-    this.diagnostic = diagnostic;
-  }
-}
-
-/**
- * @param {string} stage
- * @param {string} expected
- * @param {string} actual
- * @returns {MembraneDiagnostic}
- */
-export function createBootstrapFailure(stage, expected, actual) {
-  return {
-    membrane: 'bootstrap-fail',
-    stage,
-    expected,
-    actual,
-  };
-}
-
-/**
- * @param {string} stage
- * @param {string} expected
- * @param {string} actual
- * @returns {never}
- */
-export function fail(stage, expected, actual) {
-  throw new MembraneBootstrapError(createBootstrapFailure(stage, expected, actual));
-}
 
 /**
  * @param {string} filePath
