@@ -213,8 +213,13 @@ function runProtectedCase() {
 }
 
 /**
+ * @typedef {'wrapper-arguments' | 'host-version' | 'adapter-digest' | 'environment-forbidden' | 'adapter-protocol'} RejectionStage
+ */
+
+/**
  * @typedef {Object} RejectionCase
  * @property {string} id
+ * @property {RejectionStage} expectedStage
  * @property {boolean} skipRunId
  * @property {boolean} skipTraceFile
  * @property {boolean} tamperAdapter
@@ -222,10 +227,31 @@ function runProtectedCase() {
  * @property {Record<string, string>} env
  */
 
+/**
+ * @typedef {Object} RejectionWrapperResult
+ * @property {number | null} status
+ * @property {{ code?: string } | null | undefined} error
+ */
+
+/**
+ * @typedef {Object} RejectionEvidenceInput
+ * @property {RejectionCase} case
+ * @property {RejectionWrapperResult} wrapperResult
+ * @property {unknown} diagnostic
+ * @property {Array<{ eventType: string, identity: string }>} traceRecords
+ */
+
+/**
+ * @typedef {Object} RejectionEvidenceResult
+ * @property {'pass' | 'fail'} status
+ * @property {string} failureReason
+ */
+
 /** @type {RejectionCase[]} */
-const REJECTION_CASES = [
+export const REJECTION_CASES = [
   {
     id: 'PI-REJECT-PACKAGE-COMMAND',
+    expectedStage: 'wrapper-arguments',
     skipRunId: false,
     skipTraceFile: false,
     tamperAdapter: false,
@@ -234,6 +260,7 @@ const REJECTION_CASES = [
   },
   {
     id: 'PI-REJECT-EXTENSION-ARGUMENT',
+    expectedStage: 'wrapper-arguments',
     skipRunId: false,
     skipTraceFile: false,
     tamperAdapter: false,
@@ -242,6 +269,7 @@ const REJECTION_CASES = [
   },
   {
     id: 'PI-REJECT-AGENT-DIR',
+    expectedStage: 'wrapper-arguments',
     skipRunId: false,
     skipTraceFile: false,
     tamperAdapter: false,
@@ -250,6 +278,7 @@ const REJECTION_CASES = [
   },
   {
     id: 'PI-REJECT-UNKNOWN-FLAG',
+    expectedStage: 'wrapper-arguments',
     skipRunId: false,
     skipTraceFile: false,
     tamperAdapter: false,
@@ -258,6 +287,7 @@ const REJECTION_CASES = [
   },
   {
     id: 'PI-REJECT-WRONG-HOST-VERSION',
+    expectedStage: 'host-version',
     skipRunId: false,
     skipTraceFile: false,
     tamperAdapter: false,
@@ -266,6 +296,7 @@ const REJECTION_CASES = [
   },
   {
     id: 'PI-REJECT-ADAPTER-TAMPER',
+    expectedStage: 'adapter-digest',
     skipRunId: false,
     skipTraceFile: false,
     tamperAdapter: true,
@@ -274,6 +305,7 @@ const REJECTION_CASES = [
   },
   {
     id: 'PI-REJECT-ENVIRONMENT-OVERRIDE',
+    expectedStage: 'environment-forbidden',
     skipRunId: false,
     skipTraceFile: false,
     tamperAdapter: false,
@@ -282,6 +314,7 @@ const REJECTION_CASES = [
   },
   {
     id: 'PI-REJECT-INVALID-METADATA',
+    expectedStage: 'adapter-protocol',
     skipRunId: false,
     skipTraceFile: false,
     tamperAdapter: false,
@@ -290,6 +323,7 @@ const REJECTION_CASES = [
   },
   {
     id: 'PI-REJECT-MISSING-CONFIG',
+    expectedStage: 'wrapper-arguments',
     skipRunId: true,
     skipTraceFile: false,
     tamperAdapter: false,
@@ -297,6 +331,91 @@ const REJECTION_CASES = [
     env: {},
   },
 ];
+
+/**
+ * Trace events that prove the protected host, adapter, canary, or plugin code
+ * executed. A genuine rejection must contain none of them; each event type is
+ * checked explicitly rather than inferred from another count.
+ */
+const FORBIDDEN_REJECTION_TRACE_EVENTS = Object.freeze([
+  'host_spawn',
+  'adapter_import',
+  'canary_import',
+  'canary_factory',
+  'plugin_mount',
+]);
+
+/**
+ * @param {Error} error
+ * @returns {{ code?: string }}
+ */
+function spawnErrorEvidence(error) {
+  if ('code' in error && typeof error.code === 'string') {
+    return { code: error.code };
+  }
+  return {};
+}
+
+/**
+ * Evaluate fail-closed rejection evidence for one protected-launch case. The
+ * case passes only when the wrapper exited non-zero without a spawn or
+ * timeout error, emitted a structured `bootstrap-fail` diagnostic at the
+ * case's expected stage, and the trace contains zero host, adapter, canary,
+ * or plugin events.
+ *
+ * @param {RejectionEvidenceInput} input
+ * @returns {RejectionEvidenceResult}
+ */
+export function evaluateRejectionEvidence(input) {
+  const { case: caseDefinition, wrapperResult, diagnostic, traceRecords } = input;
+
+  /**
+   * @param {string} failureReason
+   * @returns {RejectionEvidenceResult}
+   */
+  const fail = (failureReason) => ({ status: 'fail', failureReason });
+
+  if (typeof wrapperResult.status !== 'number' || wrapperResult.status === 0) {
+    return fail(
+      `wrapper exited with status ${String(wrapperResult.status)}; rejection of ${caseDefinition.id} requires a non-zero exit code`,
+    );
+  }
+  if (wrapperResult.error !== null && wrapperResult.error !== undefined) {
+    const code = wrapperResult.error.code ?? 'unknown';
+    return fail(
+      `wrapper reported a spawn/timeout error (${code}); rejection of ${caseDefinition.id} requires a clean non-zero exit, not an error object`,
+    );
+  }
+  if (typeof diagnostic !== 'object' || diagnostic === null || Array.isArray(diagnostic)) {
+    return fail(`missing structured bootstrap diagnostic for ${caseDefinition.id}`);
+  }
+  const fields = /** @type {Record<string, unknown>} */ (diagnostic);
+  if (fields.membrane !== 'bootstrap-fail') {
+    return fail(
+      `diagnostic membrane is ${String(fields.membrane)}; expected 'bootstrap-fail' for ${caseDefinition.id}`,
+    );
+  }
+  if (fields.stage !== caseDefinition.expectedStage) {
+    return fail(
+      `diagnostic stage ${String(fields.stage)} does not match expected stage '${caseDefinition.expectedStage}' for ${caseDefinition.id}`,
+    );
+  }
+  if (typeof fields.expected !== 'string') {
+    return fail(`diagnostic 'expected' must be a string for ${caseDefinition.id}`);
+  }
+  if (typeof fields.actual !== 'string') {
+    return fail(`diagnostic 'actual' must be a string for ${caseDefinition.id}`);
+  }
+  for (const eventType of FORBIDDEN_REJECTION_TRACE_EVENTS) {
+    const count = traceRecords.filter((record) => record.eventType === eventType).length;
+    if (count > 0) {
+      return fail(
+        `${count} '${eventType}' trace event(s) recorded; rejection of ${caseDefinition.id} requires zero host/adapter/canary/plugin trace events`,
+      );
+    }
+  }
+  return { status: 'pass', failureReason: '' };
+}
 
 /**
  * @param {RejectionCase} caseDefinition
@@ -358,20 +477,22 @@ function runRejectionCase(caseDefinition) {
 
     const records = readTraceRecords(traceFile);
     const hostSpawnCount = records.filter((record) => record.eventType === 'host_spawn').length;
-    const status =
-      wrapperResult.status !== 0 &&
-      diagnostic !== null &&
-      diagnostic.membrane === 'bootstrap-fail' &&
-      typeof diagnostic.stage === 'string' &&
-      typeof diagnostic.expected === 'string' &&
-      typeof diagnostic.actual === 'string' &&
-      hostSpawnCount === 0
-        ? 'pass'
-        : 'fail';
+    const evaluation = evaluateRejectionEvidence({
+      case: caseDefinition,
+      wrapperResult: {
+        status: wrapperResult.status,
+        error: wrapperResult.error === undefined ? null : spawnErrorEvidence(wrapperResult.error),
+      },
+      diagnostic,
+      traceRecords: records,
+    });
+    const status = evaluation.status;
 
     const summary = {
       caseId: caseDefinition.id,
       status,
+      failureReason: evaluation.failureReason,
+      expectedStage: caseDefinition.expectedStage,
       wrapperExitCode: wrapperResult.status,
       hostSpawnCount,
       diagnostic,
@@ -408,4 +529,24 @@ function main() {
   return results.every((result) => result.summary.status === 'pass') ? 0 : 1;
 }
 
-process.exitCode = main();
+/**
+ * True only when this module is the directly executed script, so importing it
+ * from tests never launches the harness.
+ *
+ * @returns {boolean}
+ */
+function isDirectInvocation() {
+  const entry = process.argv[1];
+  if (entry === undefined) {
+    return false;
+  }
+  const modulePath = fileURLToPath(import.meta.url);
+  const entryPath = resolve(entry);
+  return process.platform === 'win32'
+    ? modulePath.toLowerCase() === entryPath.toLowerCase()
+    : modulePath === entryPath;
+}
+
+if (isDirectInvocation()) {
+  process.exitCode = main();
+}
