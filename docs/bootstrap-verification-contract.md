@@ -32,24 +32,25 @@ PI-DIRECT-PROJECT
 PI-DIRECT-PACKAGE
 ```
 
-The following protected lifecycle has executable current evidence:
+The following protected bootstrap, rejection, and lifecycle cases have executable current
+evidence. These are the canonical harness-exported case IDs; no numeric aliases are valid:
 
 ```text
-PI-BOOT-001
-PI-REJECT-001
-PI-REJECT-002
-PI-REJECT-003
-PI-REJECT-004
-PI-REJECT-005
-PI-REJECT-006
-PI-REJECT-007
-PI-REJECT-008
-PI-REJECT-009
-PI-LIFECYCLE-001
-PI-LIFECYCLE-002
-PI-LIFECYCLE-003
-PI-LIFECYCLE-004
-PI-LIFECYCLE-005
+PI-PROTECTED-001
+PI-REJECT-PACKAGE-COMMAND
+PI-REJECT-EXTENSION-ARGUMENT
+PI-REJECT-AGENT-DIR
+PI-REJECT-UNKNOWN-FLAG
+PI-REJECT-WRONG-HOST-VERSION
+PI-REJECT-ADAPTER-TAMPER
+PI-REJECT-ENVIRONMENT-OVERRIDE
+PI-REJECT-INVALID-METADATA
+PI-REJECT-MISSING-CONFIG
+PI-LIFECYCLE-NEW
+PI-LIFECYCLE-RESUME
+PI-LIFECYCLE-IMPORT
+PI-LIFECYCLE-FORK
+PI-LIFECYCLE-RELOAD
 ```
 
 This is evidence for managed pi bootstrap ordering and RPC lifecycle preservation on the tested host/Node/OS combination. It does not prove capability policy, guest confinement, UI safety, network isolation, Tier 1/2 compatibility, DSH support, or `dsh-Go` support.
@@ -82,7 +83,7 @@ Every trace record contains:
 
 ```text
 runId
-sequence
+perProcessSequence
 host
 launchMode
 eventType
@@ -191,32 +192,37 @@ DSH baselines remain `not-run` until DSH runtime reconnaissance and canaries exi
 ## Bootstrap cases
 
 ```text
-PI-BOOT-001
+PI-PROTECTED-001
 ```
 
 ## Rejection cases
 
 ```text
-PI-REJECT-001
-PI-REJECT-002
-PI-REJECT-003
-PI-REJECT-004
-PI-REJECT-005
-PI-REJECT-006
-PI-REJECT-007
-PI-REJECT-008
-PI-REJECT-009
+PI-REJECT-PACKAGE-COMMAND
+PI-REJECT-EXTENSION-ARGUMENT
+PI-REJECT-AGENT-DIR
+PI-REJECT-UNKNOWN-FLAG
+PI-REJECT-WRONG-HOST-VERSION
+PI-REJECT-ADAPTER-TAMPER
+PI-REJECT-ENVIRONMENT-OVERRIDE
+PI-REJECT-INVALID-METADATA
+PI-REJECT-MISSING-CONFIG
 ```
 
 ## pi lifecycle cases
 
 ```text
-PI-LIFECYCLE-001
-PI-LIFECYCLE-002
-PI-LIFECYCLE-003
-PI-LIFECYCLE-004
-PI-LIFECYCLE-005
+PI-LIFECYCLE-NEW
+PI-LIFECYCLE-RESUME
+PI-LIFECYCLE-IMPORT
+PI-LIFECYCLE-FORK
+PI-LIFECYCLE-RELOAD
 ```
+
+Case-ID alignment rule: the harness-exported case IDs above are the canonical set. If this
+document lists a case ID, the corresponding harness must export it; if a harness emits a
+case ID, this document must list it. Numeric aliases such as `PI-REJECT-001` are retired
+and must not appear in committed evidence.
 
 ## pi policy/discovery cases
 
@@ -362,9 +368,23 @@ Future harness self-tests:
 
 # 11. Evidence report schema
 
+Every harness-emitted report is built by the single canonical builder in
+`src/bootstrap/evidence-report.mjs` and conforms to this schema. `schemaVersion` is
+currently `1`. Hand-built report shapes are not permitted.
+
+Frozen enumerations:
+
+```text
+schemaVersion = 1
+status        = pass | fail | not-run | unsupported
+launchMode    = direct | managed
+```
+
+Always-required fields (must be present and correctly typed):
+
 ```text
 schemaVersion
-generatedAt
+generatedAtUtc
 component
 hostPackage
 hostVersion
@@ -373,22 +393,43 @@ os
 architecture
 caseId
 launchMode
+status
+expectedResult
+actualResult
+traceReference
+```
+
+Explicit-null-allowed fields (either a correctly typed value or exactly `null`):
+
+```text
 pluginTier
 manifestDigest
 lockDigest
 pluginDigest
-capabilityDecisionIds
-trapReason
-quarantineReason
-expectedResult
-actualResult
-status
-notRunReason
-traceReference
 configurationDigest
 adapterDigest
+trapReason
+quarantineReason
 failureDiagnostic
+notRunReason
 ```
+
+Array fields:
+
+```text
+capabilityDecisionIds   // array of strings; empty until capability decisions exist
+```
+
+Rules:
+
+- `notRunReason` must be non-null exactly when `status === 'not-run'`; it must be `null`
+  for every other status.
+- `os`, `architecture`, and `nodeVersion` are reported from the executing `process`
+  unless explicitly supplied by the caller; the builder never guesses a missing required
+  value.
+- Invalid builder input fails closed with a structured diagnostic; the builder never
+  fills a missing required field.
+- The builder returns a frozen report containing every documented field.
 
 Raw traces and reports are written only under the raw evidence path and remain git-ignored. Committed evidence must be sanitized, reproducible, and never hand-edited to obtain a pass.
 
