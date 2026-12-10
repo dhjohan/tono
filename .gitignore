@@ -5,6 +5,11 @@ build/
 coverage/
 *.tsbuildinfo
 
+# Guest fixture plugin roots canonically use a dist/ entry layout; the root dist/
+# rule must not hide those tracked fixture bundles. Order matters: the parent
+# directory must be re-included before its contents can be tracked.
+!fixtures/**/dist/
+
 # Environment files and credentials (sanitized example is tracked)
 .env
 .env.*
