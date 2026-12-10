@@ -1,5 +1,6 @@
-import { assertJsonSafe, deepFreeze } from '../manifest/canonical-json.mjs';
+import { cloneJsonValue, deepFreeze } from '../manifest/canonical-json.mjs';
 import { schemaFail } from '../schema-error.mjs';
+import { sanitizeDiagnosticMessage } from './sanitize-diagnostic.mjs';
 
 /**
  * @typedef {Object} ValidatedFrame
@@ -43,7 +44,6 @@ const ERROR_CODE_SET = new Set(RPC_ERROR_CODES);
 const METHOD_SET = new Set(RPC_METHODS);
 const NAME_PATTERN = /^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*){1,3}$/;
 const FRAME_ID_PATTERN = /^r-[0-9a-f]{16}$/;
-const ERROR_MESSAGE_MAX_LENGTH = 256;
 
 /** @type {Record<string, { required: Set<string>, optional: Set<string> }>} */
 const FRAME_SHAPES = {
@@ -140,21 +140,11 @@ function validateErrorPayload(value) {
       value.code,
     );
   }
-  if (typeof value.message !== 'string' || value.message.length === 0) {
-    throw schemaFail('rpc', 'error message', 'must be a non-empty string', value.message);
+  if (typeof value.message !== 'string') {
+    throw schemaFail('rpc', 'error message', 'must be a string', value.message);
   }
-  if (value.message.length > ERROR_MESSAGE_MAX_LENGTH) {
-    throw schemaFail(
-      'rpc',
-      'error message',
-      `must be at most ${ERROR_MESSAGE_MAX_LENGTH} characters`,
-      value.message,
-    );
-  }
-  if (/[\r\n]/.test(value.message)) {
-    throw schemaFail('rpc', 'error message', 'must not contain line breaks', value.message);
-  }
-  return { code: value.code, message: value.message };
+  const message = sanitizeDiagnosticMessage(value.message);
+  return { code: value.code, message };
 }
 
 /**
@@ -176,8 +166,7 @@ function validateEventPayload(value) {
   if (typeof value.type !== 'string' || !NAME_PATTERN.test(value.type)) {
     throw schemaFail('rpc', 'event type', 'must be a dotted lowercase event name', value.type);
   }
-  assertJsonSafe(value.data, 'rpc');
-  return { type: value.type, data: value.data };
+  return { type: value.type, data: cloneJsonValue(value.data, 'rpc') };
 }
 
 /**
@@ -222,12 +211,10 @@ export function validateFrame(value) {
       if (!isRecord(params) && !Array.isArray(params)) {
         throw schemaFail('rpc', 'request params', 'must be a plain object or array', params);
       }
-      assertJsonSafe(params, 'rpc');
-      validated.params = params;
+      validated.params = cloneJsonValue(params, 'rpc');
     }
   } else if (type === 'response') {
-    assertJsonSafe(frame.result, 'rpc');
-    validated.result = frame.result;
+    validated.result = cloneJsonValue(frame.result, 'rpc');
   } else if (type === 'error') {
     validated.error = validateErrorPayload(frame.error);
   } else {

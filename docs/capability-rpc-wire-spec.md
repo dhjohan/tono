@@ -44,12 +44,19 @@ tolerable extra.
 | `error`    | `frame,type,id,error`  | none            | `method`, `params`, `result`, `event` |
 | `event`    | `frame,type,id,event`  | none            | `method`, `params`, `result`, `error` |
 
-A frame is rejected with `E_PROTOCOL_INVALID` when its field set does not match its `type`
-exactly. The sender's frame type governs which payload key holds its data; there is no
-mixed frame.
+A frame is rejected by the local validator with `E_SCHEMA_INVALID` when its field set does not
+match its `type` exactly. A peer may answer a protocol violation with an `error` frame whose
+code is `E_PROTOCOL_INVALID`; those are distinct layers and must not be conflated. The sender's
+frame type governs which payload key holds its data; there is no mixed frame.
 
-`params`, `result`, and `event.data` are JSON objects or arrays subject to the value rules in
-§3.
+Payload rules:
+
+- `params` must be a plain object or a dense array, subject to the value rules in §3.
+- `result` may be any JSON-safe value, including `null` and scalars.
+- `event.data` may be any JSON-safe value, including `null` and scalars.
+
+`validateFrame` returns a deeply frozen clone. It does not freeze or mutate the caller's
+original `params`, `result`, or `event.data` value.
 
 ## 3. Value rules (applied recursively to `params`, `result`, `event.data`)
 
@@ -98,9 +105,9 @@ tier2.process.start    Tier 2 external process start
 ```
 
 Unknown methods are rejected with `E_SCHEMA_INVALID` by the frame validator
-(`E_PROTOCOL_INVALID` is the code a peer sends back, not the code the local validator
-throws). New methods require a schema version bump; a frame naming an unknown method never
-falls through to a default handler.
+(`E_PROTOCOL_INVALID` is the code a peer sends back in an `error` frame, not the code the
+local validator throws). New methods require a schema version bump; a frame naming an unknown
+method never falls through to a default handler.
 
 `manifest.validate` is reserved-but-deferred and rejected at mount time until implemented;
 listing it reserves the name against guest-visible naming, it does not imply the method
@@ -185,6 +192,10 @@ Note the layering: the schema-fail object is the **validator's diagnostic shape*
 `error` frame is the **wire's response shape**. A frame validator reports diagnostics in the
 schema-fail shape; a remote peer's error arrives as an `error` frame. The two are distinct
 messages and must not be conflated.
+
+`validateFrame` must return owned data: the returned `params`, `result`, and `event.data`
+values are deep clones and are frozen only in the returned frame. Validation is not permitted
+to freeze or mutate caller-supplied data.
 
 ## 8. Explicit non-claims
 
