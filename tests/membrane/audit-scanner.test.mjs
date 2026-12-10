@@ -1,0 +1,160 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import {
+  detectForbiddenSignals,
+  sanitizeEvidenceLine,
+} from '../../src/membrane/audit/forbidden-signals.mjs';
+import { scanJavaScriptSource, ScanAmbiguityError } from '../../src/membrane/audit/js-scan.mjs';
+
+/**
+ * @param {string} text
+ * @returns {ReturnType<typeof detectForbiddenSignals>}
+ */
+function scan(text) {
+  return detectForbiddenSignals(scanJavaScriptSource(text), text.split('\n'));
+}
+
+/**
+ * @param {string} text
+ * @returns {string[]}
+ */
+function signalsIn(text) {
+  return [...new Set(scan(text).map((finding) => finding.id))].sort();
+}
+
+test('scans ordinary module syntax without failing closed', () => {
+  const tokens = scanJavaScriptSource(
+    [
+      'import { readFile } from "node:fs";',
+      'const re = /ab+c/gi;',
+      'const ratio = 10 / 2 / 1;',
+      'const t = `a ${1 + 2} b ` + `nested ${`inner ${x}`}`;',
+      'export function f(a = 0x1f, b = 1e-3, c = 1_000n, d = .5) { return a + b + c + d; }',
+      'class C { #priv = 1; get x() { return this.#priv; } }',
+      'const label = `${re.source.length} / ${ratio}`;',
+      'export default { C, label, t };',
+    ].join('\n'),
+  );
+
+  assert.ok(tokens.some((token) => token.type === 'identifier' && token.value === 'readFile'));
+  assert.ok(tokens.some((token) => token.type === 'regex' && token.value === '/ab+c/gi'));
+  assert.ok(tokens.some((token) => token.type === 'template-chunk'));
+});
+
+test('balanced delimiters, strings, comments, and templates lex cleanly', () => {
+  const text = [
+    'function ok({ a, b: [1, 2] }) {',
+    '  // eval("x") is inside a line comment',
+    '  /* const fetch = 1; */',
+    "  const s = 'process.dlopen and node:fs are strings';",
+    '  const t = `${s.length}`;',
+    '  return { a, b, t };',
+    '}',
+  ].join('\n');
+
+  assert.deepEqual(scan(text), []);
+});
+
+test('fails closed on unterminated strings, templates, comments, and regexes', () => {
+  for (const [name, text] of [
+    ['string', 'const a = "unterminated'],
+    ['template', 'const t = `unterminated'],
+    ['block comment', '/* never closed'],
+    ['regex', 'const re = /never closed'],
+    ['brace', 'function f() { return 1;'],
+    ['paren', 'function g() { return (1;'],
+  ]) {
+    assert.throws(
+      () => scanJavaScriptSource(text),
+      (error) => {
+        assert.ok(error instanceof ScanAmbiguityError, `${name}: ${String(error)}`);
+        return true;
+      },
+      name,
+    );
+  }
+});
+
+test('fails closed on unbalanced or malformed numbers', () => {
+  assert.throws(() => scanJavaScriptSource('const a = 1abc;'));
+  assert.throws(() => scanJavaScriptSource('const a = (];'));
+});
+
+test('division versus regex heuristic does not raise false signals', () => {
+  const text = [
+    'const a = 4;',
+    'const b = 2;',
+    'const half = a / b / 1;',
+    'const re = /node:fs/;',
+    'const label = "a node:fs regex above";',
+  ].join('\n');
+
+  assert.deepEqual(signalsIn(text), []);
+});
+
+test('regex bodies containing signal-like text are ignored', () => {
+  const text = 'const re = /import\\("node:fs"\\)/g;\nexport default re;';
+
+  assert.deepEqual(signalsIn(text), []);
+});
+
+test('code-position signals are detected with line and column', () => {
+  const findings = scan('export function go() {\n  return process.exit(1);\n}');
+
+  assert.equal(findings.length, 1);
+  assert.equal(findings[0].id, 'SA-PROCESS-GLOBAL');
+  assert.equal(findings[0].line, 2);
+  assert.ok(findings[0].column > 0);
+  assert.ok(findings[0].evidence.length > 0);
+});
+
+test('dynamic import with a literal specifier is not flagged; a variable one is', () => {
+  const literal = 'export const a = () => import("./local.mjs");';
+  const dynamic = 'export const b = (name) => import(name);';
+
+  assert.deepEqual(signalsIn(literal), []);
+  assert.deepEqual(signalsIn(dynamic), ['SA-DYNAMIC-IMPORT']);
+});
+
+test('new Function and eval are flagged outside property position', () => {
+  assert.deepEqual(signalsIn('const f = new Function("return 1");'), ['SA-DYNAMIC-EVAL']);
+  assert.deepEqual(signalsIn('const g = eval("1+1");'), ['SA-DYNAMIC-EVAL']);
+  assert.deepEqual(signalsIn('const h = console.log(1);'), []);
+});
+
+test('node: specifiers are flagged in import and require forms', () => {
+  assert.deepEqual(signalsIn('import fs from "node:fs";'), ['SA-IMPORT-BUILTIN']);
+  assert.deepEqual(signalsIn('const fs = require("node:fs");'), ['SA-IMPORT-BUILTIN']);
+  assert.deepEqual(signalsIn('export * from "node:path";'), ['SA-IMPORT-BUILTIN']);
+  assert.deepEqual(signalsIn('const local = require("./local.mjs");'), []);
+});
+
+test('native addon references are flagged only as paths or dlopen calls', () => {
+  assert.deepEqual(signalsIn('const p = "./build/Release/addon.node";'), ['SA-NATIVE-ADDON']);
+  assert.deepEqual(signalsIn('const p = "addon.node";'), ['SA-NATIVE-ADDON']);
+  assert.deepEqual(signalsIn('process.dlopen(m, "addon.node");'), ['SA-NATIVE-ADDON']);
+  assert.deepEqual(signalsIn('const p = "./build/Release/placeholder.txt";'), []);
+});
+
+test('network and worker classes are flagged at code positions', () => {
+  assert.deepEqual(signalsIn('export async function f() { return fetch("/x"); }'), [
+    'SA-NETWORK-DIRECT',
+  ]);
+  assert.deepEqual(signalsIn('const w = new Worker("w.js");'), ['SA-WORKER-THREAD']);
+});
+
+test('globalThis.process is flagged as a process-global access', () => {
+  assert.deepEqual(signalsIn('export const env = globalThis.process.env;'), ['SA-PROCESS-GLOBAL']);
+});
+
+test('sanitizeEvidenceLine caps length and redacts absolute paths', () => {
+  const line = 'const p = "C:\\Users\\PC\\secrets.txt" + "/home/user/keys" + x;';
+
+  const sanitized = sanitizeEvidenceLine(line);
+
+  assert.ok(sanitized.length <= 200);
+  assert.equal(sanitized.includes('[path]'), true);
+  assert.equal(sanitized.includes('C:\\Users'), false);
+  assert.equal(sanitized.includes('/home/user'), false);
+});
