@@ -452,14 +452,81 @@ test('rejects raw filesystem paths and accepts scope tokens', () => {
 test('rejects malformed egress destinations', () => {
   for (const egress of [
     ['api.example.com'],
-    ['api.example.com:99999'],
+    ['api.example.com:'],
+    ['api.example.com:0443'],
+    ['api.example.com:00'],
     ['api.example.com:0'],
+    ['api.example.com:65536'],
+    ['api.example.com:99999'],
     ['http://api.example.com:443'],
     ['localhost:3000'],
+    ['api.example.com:443:8443'],
     ['api.example.com:443', 'api.example.com:443'],
   ]) {
     assertSchemaFail(
       () => validateManifest(withCapabilityOverride(tier0Fixture(), { net: { egress } })),
+      'E_SCHEMA_INVALID',
+      'manifest',
+    );
+  }
+});
+
+test('preserves accepted egress text exactly without normalization', () => {
+  const manifest = validateManifest(
+    withCapabilityOverride(tier0Fixture(), {
+      net: { egress: ['api.example.com:443', 'a-b.example.com:8443'] },
+    }),
+  );
+  const net = capabilityGroup(/** @type {Record<string, unknown>} */ (manifest), 'net');
+
+  assert.deepEqual(/** @type {string[]} */ (net.egress), [
+    'api.example.com:443',
+    'a-b.example.com:8443',
+  ]);
+});
+
+test('rejects IP literals and all-numeric hosts as egress DNS hosts', () => {
+  for (const egress of [
+    ['1.2.3.4:443'],
+    ['10.0.0.1:443'],
+    ['127.0.0.1:443'],
+    ['169.254.169.254:443'],
+    ['999.999.999.999:443'],
+    ['1.2.3.4.5.6:443'],
+    ['256.1.1.1:443'],
+    ['[::1]:443'],
+    ['[2001:db8::1]:443'],
+  ]) {
+    assertSchemaFail(
+      () => validateManifest(withCapabilityOverride(tier0Fixture(), { net: { egress } })),
+      'E_SCHEMA_INVALID',
+      'manifest',
+    );
+  }
+});
+
+test('rejects IP literals and all-numeric hosts as proxy header hosts', () => {
+  for (const host of [
+    '1.2.3.4',
+    '10.0.0.1',
+    '127.0.0.1',
+    '169.254.169.254',
+    '999.999.999.999',
+    '1.2.3.4.5.6',
+    '256.1.1.1',
+    '::1',
+    '2001:db8::1',
+    '[::1]',
+  ]) {
+    assertSchemaFail(
+      () =>
+        validateManifest(
+          withCapabilityOverride(tier0Fixture(), {
+            secrets: {
+              proxyHeaders: [{ host, header: 'Authorization', secretRef: 'EXAMPLE_TOKEN' }],
+            },
+          }),
+        ),
       'E_SCHEMA_INVALID',
       'manifest',
     );
