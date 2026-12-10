@@ -73,6 +73,16 @@ MI-CRASH-001
 MI-INTEGRITY-001
 MI-TIER-001
 MI-TIER-002
+MI-STATIC-001
+MI-STATIC-002
+MI-STATIC-003
+MI-STATIC-004
+MI-STATIC-005
+MI-STATIC-006
+MI-STATIC-007
+MI-CLASSIFY-001
+MI-CLASSIFY-002
+MI-CLASSIFY-003
 ```
 
 ---
@@ -343,6 +353,29 @@ Required adversarial behavior:
 | `MI-INTEGRITY-001` | On-disk bytes differ from approved lock entry                           | Mount refused before guest instantiation                    |
 | `MI-TIER-001`      | Native guest tries in-process execution                                 | Refused                                                     |
 | `MI-TIER-002`      | Tier 2 lacks OS confinement                                             | Refused for approved support claim                          |
+
+## Static audit and tier classification cases
+
+These cases are schema-layer integration tests, not host launches. They execute in
+`node --test` on the retained matrix and are the Phase B gate evidence for
+`feat/static-audit` (`docs/static-audit-spec.md`,
+`docs/adr/0003-static-audit-and-tier-classification.md`). A case that fails an assertion is
+`fail`; a case whose fixture is absent is `not-run`, never a pass. These cases prove the
+pre-flight analysis fails closed on the listed conditions. They do not prove capability
+enforcement, guest confinement, isolation, tier enforcement, or host support.
+
+| Test case         | Simulated condition                                        | Expected result                                                 |
+| ----------------- | ---------------------------------------------------------- | --------------------------------------------------------------- |
+| `MI-STATIC-001`   | Entry bytes tampered after approval                        | `E_INTEGRITY_MISMATCH` at stage `static-audit` before scanning  |
+| `MI-STATIC-002`   | Guest bundle imports `node:child_process`                  | `E_AUDIT_BLOCKED` with finding `SA-IMPORT-BUILTIN`              |
+| `MI-STATIC-003`   | Bundle uses `eval`, `new Function`, non-literal `import()` | `E_AUDIT_BLOCKED` with `SA-DYNAMIC-EVAL` or `SA-DYNAMIC-IMPORT` |
+| `MI-STATIC-004`   | Bundle omits all forbidden signals                         | Audit passes with zero findings                                 |
+| `MI-STATIC-005`   | Bundle is lexically ambiguous (unterminated template)      | `E_AUDIT_BLOCKED` with `SA-LEX-FAILED`                          |
+| `MI-STATIC-006`   | Forbidden token appears only inside a string or comment    | No finding raised (string/comment immunity)                     |
+| `MI-STATIC-007`   | Bundle references an unlisted native addon artifact        | `E_AUDIT_BLOCKED` with `SA-NATIVE-ADDON`                        |
+| `MI-CLASSIFY-001` | Tier 0 manifest whose bundle carries native-addon signals  | `E_TIER_MISMATCH`; required tier 2 with explainable reasons     |
+| `MI-CLASSIFY-002` | Native fixture declared as Tier 2                          | Audit passes; required tier equals declared tier 2              |
+| `MI-CLASSIFY-003` | Lock entry does not match the manifest (tier or digest)    | `E_INTEGRITY_MISMATCH` at stage `lockfile`                      |
 
 ---
 
