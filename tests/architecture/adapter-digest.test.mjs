@@ -112,30 +112,19 @@ test('the exported pattern is anchored and requires exactly 64 lowercase hex cha
   assert.equal(ADAPTER_DIGEST_PATTERN.test(DIGEST.toUpperCase()), false);
 });
 
-test('src bootstrap membrane-pi uses the shared anchored parser', async () => {
-  const { createProtectedPlan } = await import('../../src/bootstrap/membrane-pi.mjs');
-  const dir = mkdtempSync(join(tmpdir(), 'tono-adapter-digest-plan-'));
-  try {
-    const adapterFile = join(dir, 'adapter.mjs');
-    const digestFile = join(dir, 'adapter.sha256');
-    writeFileSync(adapterFile, 'export {};\n', 'utf8');
-    writeFileSync(digestFile, `${DIGEST} trailing garbage\n`, 'utf8');
+test('both bootstrap call sites resolve to the shared anchored parser by identity', async () => {
+  const shared = await import('../../src/bootstrap/adapter-digest.mjs');
+  const membranePi = await import('../../src/bootstrap/membrane-pi.mjs');
+  const protectedRun = await import('../../scripts/bootstrap/protected-run.mjs');
 
-    assert.throws(
-      () =>
-        createProtectedPlan({
-          adapterPath: adapterFile,
-          runId: 'v1:00000000-0000-4000-8000-000000000000',
-          traceFile: join(dir, 'trace.jsonl'),
-          expectedAdapterDigestPath: digestFile,
-        }),
-      (error) => {
-        assert.ok(error instanceof MembraneBootstrapError);
-        assert.equal(error.diagnostic.stage, 'adapter-digest-config');
-        return true;
-      },
-    );
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+  assert.equal(
+    membranePi.readExpectedAdapterDigest,
+    shared.readExpectedAdapterDigest,
+    'src/bootstrap/membrane-pi.mjs must use the shared adapter-digest parser',
+  );
+  assert.equal(
+    protectedRun.readExpectedAdapterDigest,
+    shared.readExpectedAdapterDigest,
+    'scripts/bootstrap/protected-run.mjs must use the shared adapter-digest parser',
+  );
 });

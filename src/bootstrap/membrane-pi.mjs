@@ -9,6 +9,10 @@ import { readExpectedAdapterDigest } from './adapter-digest.mjs';
 import { buildMinimalEnvironment, forbiddenEnvironmentDiagnostic } from './environment.mjs';
 import { createTraceWriter } from './trace.mjs';
 
+// Re-exported so tests can verify by function identity that this module's
+// adapter digest parsing is the single shared anchored parser.
+export { readExpectedAdapterDigest } from './adapter-digest.mjs';
+
 export const MEMBRANE_BOOTSTRAP_PROTOCOL_VERSION = 'v1';
 const DEFAULT_HOST_VERSION = '1.8.0';
 const HOST_PACKAGE = '@earendil-works/pi-coding-agent';

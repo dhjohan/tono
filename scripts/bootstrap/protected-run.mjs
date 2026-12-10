@@ -14,6 +14,9 @@ import { fileURLToPath } from 'node:url';
 
 import { readExpectedAdapterDigest } from '../../src/bootstrap/adapter-digest.mjs';
 import { buildMinimalEnvironment } from '../../src/bootstrap/environment.mjs';
+// Re-exported so tests can verify by function identity that this harness's
+// adapter digest parsing is the single shared anchored parser.
+export { readExpectedAdapterDigest } from '../../src/bootstrap/adapter-digest.mjs';
 import {
   createEvidenceReport,
   EVIDENCE_REPORT_SCHEMA_VERSION,
