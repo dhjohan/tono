@@ -1,3 +1,5 @@
+import { isIP } from 'node:net';
+
 import { schemaFail } from '../schema-error.mjs';
 import { parseStrictJson } from '../json/strict-json.mjs';
 import { canonicalJsonStringify, computeDigest, deepFreeze } from './canonical-json.mjs';
@@ -42,7 +44,9 @@ const DNS_HOST_PATTERN =
   /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?)*$/;
 const HEADER_NAME_PATTERN = /^[A-Za-z0-9-]{1,64}$/;
 const SECRET_REF_PATTERN = /^[A-Z][A-Z0-9_]{0,63}$/;
-const PORT_PATTERN = /^[0-9]{1,5}$/;
+// Canonical decimal port spellings only: no leading zero, no zero value. `0443`, `00`,
+// and `0` are rejected rather than normalized to a canonical spelling.
+const PORT_PATTERN = /^[1-9][0-9]{0,4}$/;
 
 /**
  * Detect C0 control characters without a control-character regular expression, which the
@@ -289,6 +293,35 @@ export function validateSha256Literal(value, field, stage) {
 }
 
 /**
+ * Check whether every dot-separated label of a host consists only of ASCII decimal
+ * digits. Such a host is an IP literal in malformed form (for example `256.1.1.1`) or a
+ * malformed numeric DNS candidate (for example `999.999.999.999`) and is rejected
+ * instead of being interpreted as a numeric-looking DNS name.
+ *
+ * @param {string} host
+ * @returns {boolean}
+ */
+function isAllDecimalDigitLabels(host) {
+  for (const label of host.split('.')) {
+    if (label.length === 0) {
+      return false;
+    }
+    for (let index = 0; index < label.length; index += 1) {
+      const code = label.charCodeAt(index);
+      if (code < 0x30 || code > 0x39) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+/**
+ * Validate a lowercase DNS host name. IPv4 and IPv6 literals are rejected through the
+ * `node:net` `isIP` check, and hosts whose labels are all decimal digits are rejected as
+ * IP literals in malformed form or malformed numeric candidates. The source string is
+ * returned unchanged on success: no lowercasing, trimming, or other normalization.
+ *
  * @param {unknown} value
  * @param {string} field
  * @param {boolean} requireDot
@@ -303,6 +336,17 @@ export function validateDnsHost(value, field, requireDot, stage) {
     'must be a lowercase DNS host name',
     stage,
   );
+  if (isIP(host) !== 0) {
+    throw schemaFail(stage, field, 'must be a DNS host name, not an IP literal', host);
+  }
+  if (isAllDecimalDigitLabels(host)) {
+    throw schemaFail(
+      stage,
+      field,
+      'must be a DNS host name, not a numeric IP literal in malformed form',
+      host,
+    );
+  }
   if (requireDot && !host.includes('.')) {
     throw schemaFail(stage, field, 'must be a fully qualified host name containing a dot', host);
   }
@@ -559,6 +603,11 @@ function validateFs(value, stage) {
 }
 
 /**
+ * Validate one `host:port` egress entry. Ports must be canonical decimal spellings in
+ * `1..65535`; noncanonical forms such as `0443`, `00`, and `0` are rejected rather than
+ * normalized. The source text is returned unchanged on success: a valid entry is
+ * preserved exactly, never reconstructed.
+ *
  * @param {unknown} value
  * @param {string} field
  * @param {ValidationStage} stage
@@ -572,7 +621,7 @@ function validateEgressEntry(value, field, stage) {
   if (separator <= 0 || separator === value.length - 1) {
     throw schemaFail(stage, field, 'must be in host:port form', value);
   }
-  const host = validateDnsHost(value.slice(0, separator), `${field} host`, true, stage);
+  validateDnsHost(value.slice(0, separator), `${field} host`, true, stage);
   const portText = value.slice(separator + 1);
   if (!PORT_PATTERN.test(portText)) {
     throw schemaFail(stage, field, `port must be an integer in [1, 65535]`, value);
@@ -581,7 +630,7 @@ function validateEgressEntry(value, field, stage) {
   if (port < 1 || port > 65535) {
     throw schemaFail(stage, field, `port must be an integer in [1, 65535]`, value);
   }
-  return `${host}:${port}`;
+  return value;
 }
 
 /**
