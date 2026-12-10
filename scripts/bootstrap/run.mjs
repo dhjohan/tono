@@ -13,9 +13,15 @@ import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import {
+  createEvidenceReport,
+  EVIDENCE_REPORT_SCHEMA_VERSION,
+} from '../../src/bootstrap/evidence-report.mjs';
 import { createRunId, createTraceWriter, validateTraceEvent } from '../../src/bootstrap/trace.mjs';
 
 /** @typedef {'PI-DIRECT-CLI' | 'PI-DIRECT-GLOBAL' | 'PI-DIRECT-PROJECT' | 'PI-DIRECT-PACKAGE'} DirectCaseId */
+/** @typedef {import('../../src/bootstrap/evidence-report.mjs').EvidenceReport} EvidenceReport */
+/** @typedef {import('../../src/bootstrap/evidence-report.mjs').EvidenceStatus} EvidenceStatus */
 /** @typedef {import('../../src/bootstrap/trace.mjs').TraceRecord} TraceRecord */
 
 const repoRoot = resolve(fileURLToPath(new URL('../..', import.meta.url)));
@@ -37,7 +43,7 @@ const rawReportDir = join(repoRoot, 'reports', 'bootstrap', 'raw');
 const canaryIdentity = 'fixtures/bootstrap/canary-pi.mjs';
 
 /** @type {Array<{ id: DirectCaseId, seed: 'cli' | 'global' | 'project' | 'package' }>} */
-const CASES = [
+export const CASES = [
   { id: 'PI-DIRECT-CLI', seed: 'cli' },
   { id: 'PI-DIRECT-GLOBAL', seed: 'global' },
   { id: 'PI-DIRECT-PROJECT', seed: 'project' },
@@ -242,8 +248,8 @@ function readTraceRecords(traceFile) {
 /**
  * @param {DirectCaseId} caseId
  * @returns {{
- *   caseId: DirectCaseId,
- *   status: 'pass' | 'fail',
+ *   caseId: string,
+ *   status: EvidenceStatus,
  *   hostPackage: string,
  *   hostVersion: string,
  *   nodeVersion: string,
@@ -260,7 +266,7 @@ function readTraceRecords(traceFile) {
  *   canaryFactory: boolean,
  *   stdoutBytes: number,
  *   stderrBytes: number,
- * }}
+ * } & EvidenceReport}
  */
 function runCase(caseId) {
   if (!existsSync(piCli)) {
@@ -323,13 +329,25 @@ function runCase(caseId) {
         ? 'pass'
         : 'fail';
 
-    const summary = {
-      caseId,
-      status,
+    const traceReference = relative(repoRoot, traceFile).replaceAll('\\', '/');
+    const report = createEvidenceReport({
+      schemaVersion: EVIDENCE_REPORT_SCHEMA_VERSION,
+      component: 'bootstrap-direct',
       hostPackage,
       hostVersion: piVersion,
-      nodeVersion: process.versions.node,
-      traceReference: relative(repoRoot, traceFile).replaceAll('\\', '/'),
+      caseId,
+      launchMode: 'direct',
+      status,
+      expectedResult: 'direct canary executes (host_spawn + canary_import + canary_factory)',
+      actualResult: `exitCode=${String(result.status)} hostSpawn=${hostSpawn} canaryImport=${canaryImport} canaryFactory=${canaryFactory}`,
+      traceReference,
+      adapterDigest: null,
+      capabilityDecisionIds: [],
+      notRunReason: null,
+      failureDiagnostic: null,
+    });
+
+    const summary = {
       reportReference: relative(repoRoot, reportFile).replaceAll('\\', '/'),
       traceFile,
       reportFile,
@@ -342,6 +360,7 @@ function runCase(caseId) {
       canaryFactory,
       stdoutBytes: result.stdout?.length ?? 0,
       stderrBytes: result.stderr?.length ?? 0,
+      ...report,
     };
 
     writeFileSync(reportFile, `${JSON.stringify(summary, null, 2)}\n`, 'utf8');
@@ -386,4 +405,24 @@ function main() {
   return summaries.every((summary) => summary.status === 'pass') ? 0 : 1;
 }
 
-process.exitCode = main();
+/**
+ * True only when this module is the directly executed script, so importing it
+ * from tests never launches the harness.
+ *
+ * @returns {boolean}
+ */
+function isDirectInvocation() {
+  const entry = process.argv[1];
+  if (entry === undefined) {
+    return false;
+  }
+  const modulePath = fileURLToPath(import.meta.url);
+  const entryPath = resolve(entry);
+  return process.platform === 'win32'
+    ? modulePath.toLowerCase() === entryPath.toLowerCase()
+    : modulePath === entryPath;
+}
+
+if (isDirectInvocation()) {
+  process.exitCode = main();
+}

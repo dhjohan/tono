@@ -7,6 +7,10 @@ import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
 import { buildMinimalEnvironment } from '../../src/bootstrap/environment.mjs';
+import {
+  createEvidenceReport,
+  EVIDENCE_REPORT_SCHEMA_VERSION,
+} from '../../src/bootstrap/evidence-report.mjs';
 import { createProtectedPlan, startProtectedPi } from '../../src/bootstrap/membrane-pi.mjs';
 import { createRunId, validateTraceEvent } from '../../src/bootstrap/trace.mjs';
 
@@ -477,7 +481,7 @@ async function switchToCopiedSession(rpc, sourceFile, destination) {
  */
 
 /** @type {Array<{ id: string, execute: (context: LifecycleContext) => Promise<void> }>} */
-const CASES = [
+export const CASES = [
   {
     id: 'PI-LIFECYCLE-NEW',
     execute: async ({ send }) => {
@@ -624,12 +628,30 @@ async function runLifecycleCase(candidate) {
 
     const status = evidence.status;
 
-    const summary = {
+    const traceReference = relative(repoRoot, traceFile).replaceAll('\\', '/');
+    const report = createEvidenceReport({
+      schemaVersion: EVIDENCE_REPORT_SCHEMA_VERSION,
+      component: 'bootstrap-lifecycle',
+      hostPackage: plan.hostPackage,
+      hostVersion: plan.hostVersion,
       caseId: candidate.id,
+      launchMode: 'managed',
       status,
+      expectedResult:
+        candidate.id === LIFECYCLE_RELOAD_CASE_ID
+          ? 'post-reload adapter_dispose followed by membrane_ready with zero canary events'
+          : 'startup lifecycle with one host_spawn, adapter readiness, and zero canary events',
+      actualResult: `hostSpawnCount=${hostSpawnCount} adapterImportCount=${adapterImportCount} membraneReadyCount=${membraneReadyCount} postReloadAdapterDisposeCount=${evidence.postReloadAdapterDisposeCount} postReloadAdapterReadyCount=${evidence.postReloadAdapterReadyCount} canaryEventCount=${evidence.canaryEventCount} pluginMountCount=${evidence.pluginMountCount}`,
+      traceReference,
+      adapterDigest: plan.adapterDigest,
+      capabilityDecisionIds: [],
+      notRunReason: null,
+      failureDiagnostic: null,
+    });
+
+    const summary = {
       failureReason: evidence.failureReason,
       errorMessage,
-      nodeVersion: process.versions.node,
       hostSpawnCount,
       adapterImportCount,
       membraneReadyCount,
@@ -638,8 +660,8 @@ async function runLifecycleCase(candidate) {
       canaryEventCount: evidence.canaryEventCount,
       pluginMountCount: evidence.pluginMountCount,
       eventTypes: finalTraceRecords.map((record) => record.eventType),
-      traceReference: relative(repoRoot, traceFile).replaceAll('\\', '/'),
       reportReference: relative(repoRoot, reportFile).replaceAll('\\', '/'),
+      ...report,
     };
 
     writeFileSync(reportFile, `${JSON.stringify(summary, null, 2)}\n`, 'utf8');

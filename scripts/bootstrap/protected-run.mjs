@@ -12,7 +12,12 @@ import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { readExpectedAdapterDigest } from '../../src/bootstrap/adapter-digest.mjs';
 import { buildMinimalEnvironment } from '../../src/bootstrap/environment.mjs';
+import {
+  createEvidenceReport,
+  EVIDENCE_REPORT_SCHEMA_VERSION,
+} from '../../src/bootstrap/evidence-report.mjs';
 import { getDefaultAdapterPaths } from '../../src/bootstrap/membrane-pi.mjs';
 import { createRunId, validateTraceEvent } from '../../src/bootstrap/trace.mjs';
 
@@ -23,8 +28,28 @@ const rawReportDir = join(repoRoot, 'reports', 'bootstrap', 'raw');
 const bootstrapDir = join(repoRoot, 'fixtures', 'bootstrap');
 const membranePiScript = join(repoRoot, 'scripts', 'bootstrap', 'membrane-pi.mjs');
 const adapterIdentity = 'membrane-pi-no-op-adapter';
+const hostPackage = '@earendil-works/pi-coding-agent';
+const piVersion = '1.8.0';
+
+export const PROTECTED_CASE_ID = 'PI-PROTECTED-001';
 
 const { adapterPath: defaultAdapterPath } = getDefaultAdapterPaths();
+
+/**
+ * Keep only structured `bootstrap-fail` diagnostics so the evidence builder
+ * never receives an invalid `failureDiagnostic` shape; anything else is
+ * reported as null and the case evaluation still decides pass/fail.
+ *
+ * @param {unknown} diagnostic
+ * @returns {Record<string, unknown> | null}
+ */
+function asFailureDiagnostic(diagnostic) {
+  if (typeof diagnostic !== 'object' || diagnostic === null || Array.isArray(diagnostic)) {
+    return null;
+  }
+  const record = /** @type {Record<string, unknown>} */ (diagnostic);
+  return record.membrane === 'bootstrap-fail' ? record : null;
+}
 
 /**
  * @param {string} caseId
@@ -109,19 +134,6 @@ function seedUntrustedExtensionSurfaces(runRoot) {
   return { projectRoot, agentDir, packageRoot };
 }
 
-/**
- * @param {string} expectedDigestPath
- * @returns {string}
- */
-function readExpectedAdapterDigest(expectedDigestPath) {
-  const raw = readFileSync(expectedDigestPath, 'utf8');
-  const match = raw.match(/^[0-9a-f]{64}/);
-  if (!match) {
-    throw new Error('Malformed trusted adapter digest file');
-  }
-  return match[0];
-}
-
 function runProtectedCase() {
   const runId = createRunId();
   const runRoot = mkdtempSync(join(tmpdir(), 'tono-protected-'));
@@ -187,11 +199,26 @@ function runProtectedCase() {
         ? 'pass'
         : 'fail';
 
-    const summary = {
-      caseId: 'PI-PROTECTED-001',
+    const traceReference = relative(repoRoot, traceFile).replaceAll('\\', '/');
+    const report = createEvidenceReport({
+      schemaVersion: EVIDENCE_REPORT_SCHEMA_VERSION,
+      component: 'bootstrap-protected',
+      hostPackage,
+      hostVersion: piVersion,
+      caseId: PROTECTED_CASE_ID,
+      launchMode: 'managed',
       status,
-      nodeVersion: process.versions.node,
-      traceReference: relative(repoRoot, traceFile).replaceAll('\\', '/'),
+      expectedResult:
+        'one host_spawn + verified adapter import + membrane_ready + zero canary or plugin events',
+      actualResult: `hostExitCode=${String(wrapperResult.status)} hostSpawnCount=${hostSpawnCount} membraneReadyCount=${membraneReadyCount} canaryImportCount=${canaryImportCount} canaryFactoryCount=${canaryFactoryCount} pluginMountCount=${pluginMountCount}`,
+      traceReference,
+      adapterDigest: expectedAdapterDigest,
+      capabilityDecisionIds: [],
+      notRunReason: null,
+      failureDiagnostic: null,
+    });
+
+    const summary = {
       hostExitCode: wrapperResult.status,
       hostSpawnCount,
       adapterImport: Boolean(adapterImport),
@@ -200,6 +227,7 @@ function runProtectedCase() {
       canaryFactoryCount,
       pluginMountCount,
       eventTypes: records.map((record) => record.eventType),
+      ...report,
     };
 
     writeFileSync(reportFile, `${JSON.stringify(summary, null, 2)}\n`, 'utf8');
@@ -488,14 +516,31 @@ function runRejectionCase(caseDefinition) {
     });
     const status = evaluation.status;
 
-    const summary = {
+    const traceReference = relative(repoRoot, traceFile).replaceAll('\\', '/');
+    const report = createEvidenceReport({
+      schemaVersion: EVIDENCE_REPORT_SCHEMA_VERSION,
+      component: 'bootstrap-protected',
+      hostPackage,
+      hostVersion: piVersion,
       caseId: caseDefinition.id,
+      launchMode: 'managed',
       status,
+      expectedResult: `fail-closed rejection at stage '${caseDefinition.expectedStage}' with zero host_spawn, adapter, canary, or plugin events`,
+      actualResult: `wrapperExitCode=${String(wrapperResult.status)} hostSpawnCount=${hostSpawnCount}`,
+      traceReference,
+      adapterDigest: null,
+      capabilityDecisionIds: [],
+      notRunReason: null,
+      failureDiagnostic: asFailureDiagnostic(diagnostic),
+    });
+
+    const summary = {
       failureReason: evaluation.failureReason,
       expectedStage: caseDefinition.expectedStage,
       wrapperExitCode: wrapperResult.status,
       hostSpawnCount,
       diagnostic,
+      ...report,
     };
 
     writeFileSync(reportFile, `${JSON.stringify(summary, null, 2)}\n`, 'utf8');
