@@ -1,6 +1,6 @@
 # ADR 0001: Wrapper-managed trust bootstrap
 
-- Status: Proposed design; runtime proof pending
+- Status: Proof-phase design; experimental pi bootstrap, rejection, and lifecycle proof
 - Date: 2026-12-09
 
 ## Context
@@ -9,13 +9,19 @@ Membrane must establish that a managed host reaches a trusted adapter without fi
 
 This ADR defines the bootstrap boundary and the launch contracts to implement. It does not claim that any host, platform, or adapter is supported. Support requires the verification contract in `docs/bootstrap-verification-contract.md` to pass for that exact target.
 
+## Proof-phase status
+
+Managed bootstrap, rejection, and lifecycle proof passes for the retained matrix: pi `1.8.0`, Node.js `22.19.0`, Windows 11 x64, and Ubuntu 24.04 x64.
+
+These results do not establish capability enforcement, guest confinement, Tier 1/2 compatibility, support for any Tier 0/1/2 guest, DSH/Cordis or `dsh-Go` support, macOS support, Web/TUI support, guest cleanup, or production deployment. No host, platform, or launch-surface support beyond the retained tested matrix is claimed.
+
 ## Decision
 
 1. **The wrapper owns trust.** Protection begins at process launch. Managed launchers control executable identity, environment, arguments, state directories, adapter path, and startup policy.
 2. **Adapter before guests.** No untrusted native extension, package lifecycle script, or guest may execute before the trusted adapter reports initialization.
-3. **Exact host pins.** Each host version has independent evidence. pi `1.8.0` and DSH `0.2.2-rc.5` are candidate versions; neither is a supported target yet.
+3. **Exact host pins.** Each host version has independent evidence. pi `1.8.0` has only the experimental retained-matrix proof above; DSH `0.2.2-rc.5` remains unsupported and outside the proven matrix.
 4. **pi uses an explicit launch policy.** The preferred pi entry point is `--no-extensions` plus one wrapper-owned `--extension <adapter>`. The wrapper invokes pi without a shell and rejects caller-controlled policy flags and commands.
-5. **DSH uses an isolated composition.** DSH must run against a dedicated home, dedicated agents home, and owned profile composition. Inheritance from the normal home is unacceptable. If this cannot be proven with the pinned release, DSH is excluded.
+5. **DSH uses an isolated composition.** DSH must run against a dedicated home, dedicated agents home, and owned profile composition. Inheritance from the normal home is unacceptable. DSH remains excluded until this can be proven with the pinned release.
 6. **Fail closed.** Invalid host version, executable identity, adapter digest, configuration digest, environment, state directory, argument, or metadata prevents host spawn.
 7. **Direct launch is outside the boundary.** Invocation through `pi`, `dsh`, `npx`, npm scripts, IDEs, SDK embeddings, packaged applications, or executable paths receives no protection claim.
 8. **No host-core patches or private API dependencies.** A design that requires either is rejected for this phase.
@@ -31,7 +37,7 @@ unbootstrapped -> bootstrap-wait -> adapter-ready -> guest-loading -> guest-read
 
 - `unbootstrapped` permits no Membrane guests.
 - `bootstrap-wait` permits host launch only after all wrapper preflight checks pass.
-- `adapter-ready` does not authorize guest execution; later capability policy still applies.
+- `adapter-ready` does not authorize guest execution; capability policy is not implemented.
 - `guest-loading` and `guest-ready` require the adapter handshake and a valid guest envelope.
 - `quarantined` terminates or isolates the session after a bootstrap, protocol, or integrity failure.
 - `dev-unpinned` is an explicit local-development state only; production launches cannot enter it implicitly.
@@ -42,8 +48,8 @@ unbootstrapped -> bootstrap-wait -> adapter-ready -> guest-loading -> guest-read
 - The launch wrappers and adapters are security-critical components, not convenience scripts.
 - The wrapper must verify adapter and configuration identity immediately before use and define TOCTOU handling per platform.
 - Lifecycle operations that replace sessions or reload plugins must preserve the same invariants or be blocked.
-- DSH may be formally excluded if isolated, mutation-free composition cannot be demonstrated.
-- The first implementation must prove startup ordering and rejection behavior before any capability policy or guest runtime is built.
+- DSH remains excluded unless isolated, mutation-free composition can be demonstrated.
+- Startup ordering and rejection behavior must be re-proven for each retained target before any capability policy or guest runtime is built.
 
 ## Non-goals
 

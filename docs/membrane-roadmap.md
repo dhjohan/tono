@@ -3,10 +3,11 @@
 - Status: Approved roadmap
 - Date: 2026-12-09
 - Foundational evidence: `docs/adr/0001-trust-bootstrap.md`, `docs/bootstrap-verification-contract.md`, `docs/pi-canary-harness.md`
+- Proof status: Experimental — bootstrap, rejection, and lifecycle proof passes for the retained matrix (pinned pi host `1.8.0`, exact Node.js `22.19.0`, tested Ubuntu 24.04 x64, and Windows 11 x64)
 
 This roadmap is the final strengthened version of the original Membrane plan. It preserves the bootstrap-first ordering and adds the production capability membrane required to protect guests after they execute.
 
-Nothing in this roadmap claims capability-membrane support until its implementation gate and evidence pass. Protected launch proof for pi is already established at the bootstrap layer only.
+Nothing in this roadmap claims capability-membrane support until its implementation gate and evidence pass. The current experimental proof does not establish capability enforcement, guest confinement, Tier 1/2 compatibility, support for any Tier 0/1/2 guest, DSH/Cordis or `dsh-Go` support, macOS support, Web/TUI support, guest cleanup, or production deployment. Protected launch proof for pi is established at the bootstrap layer only, and no support beyond the retained tested matrix is claimed.
 
 ---
 
@@ -34,6 +35,14 @@ Direct pi canary baselines
 Protected pi startup with zero external canaries
 Protected rejection before host_spawn
 pi lifecycle invariants
+```
+
+The following foundation slices are merged:
+
+```text
+feat/manifest-schema            schema slice: merged
+fix/membrane-canonical-ingestion canonical ingestion remediation: merged
+fix/bootstrap-evidence-contract bootstrap evidence contract: merged
 ```
 
 Current lifecycle evidence covers:
@@ -143,7 +152,7 @@ Gate:
 - Static audit has positive and negative test fixtures.
 - Tier 2 detection has real positive fixture.
 
-Status (2026-12-09): implementation slices 1 and 2 are complete on branch
+Status (2026-12-09): implementation slices 1 and 2 are merged in
 `feat/manifest-schema`. The manifest, lockfile, and RPC wire schemas are frozen in
 `docs/capability-manifest-spec.md`, `docs/capability-lock-format.md`, and
 `docs/capability-rpc-wire-spec.md`, with strict validators under `src/membrane/`
@@ -284,7 +293,9 @@ Gate:
 
 ```text
 docs/plan-reconciliation        merged (PR #10)
-feat/manifest-schema            schema slice: in review
+feat/manifest-schema            schema slice: merged
+fix/membrane-canonical-ingestion canonical ingestion remediation: merged
+fix/bootstrap-evidence-contract bootstrap evidence contract: merged
 feat/static-audit
 feat/guest-sdk-core
 feat/policy-engine

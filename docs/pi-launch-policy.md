@@ -1,10 +1,15 @@
 # pi protected launch policy
 
-- Status: Proposed candidate policy
+- Status: Experimental protected-launch proof policy
 - Host pin: `@earendil-works/pi-coding-agent@1.8.0`
-- Runtime proof: Not yet established
+- Proof status: Bootstrap, rejection, and lifecycle proof passes for the retained matrix
+- Retained matrix: pi `1.8.0`, Node.js `22.19.0`, Windows 11 x64, and Ubuntu 24.04 x64
 
-This policy applies only to launches through the future `membrane-pi` wrapper. Direct `pi` invocation is outside the protection boundary.
+This policy applies only to managed launches through `membrane-pi`. Direct `pi` invocation is outside the protection boundary.
+
+## Proof boundary
+
+The managed bootstrap, rejection, and lifecycle cases have executable evidence for the retained matrix. These results do not establish capability enforcement, guest confinement, Tier 1/2 compatibility, support for any Tier 0/1/2 guest, DSH/Cordis or `dsh-Go` support, macOS support, Web/TUI support, guest cleanup, or production deployment. No host, platform, or launch-surface support beyond the retained tested matrix is claimed.
 
 ## Candidate protected argv
 
@@ -25,7 +30,7 @@ pi --no-extensions
    --extension <verified-absolute-adapter>
 ```
 
-The exact final template must be revalidated against pi `1.8.0` source and runtime evidence before implementation. `--offline` suppresses startup network operations; it is not a network capability boundary.
+The final proof-harness template is revalidated against pi `1.8.0` source and runtime evidence. `--offline` suppresses startup network operations; it is not a network capability boundary.
 
 ## Argument policy
 

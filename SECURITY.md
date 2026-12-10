@@ -2,7 +2,9 @@
 
 ## Current status
 
-tono is in repository-hardening Phase 0. No host runtime, managed launcher, guest sandbox, or protected-launch support has been released. Security properties are not claimed until target-specific verification evidence passes.
+tono is in an experimental proof phase. Managed bootstrap, rejection, and lifecycle proof passes for the retained matrix (pinned pi host `@earendil-works/pi-coding-agent@1.8.0`, exact Node.js `22.19.0`, tested Windows 11 x64, and Ubuntu 24.04 x64).
+
+These results do not establish capability enforcement, guest confinement, Tier 1/2 compatibility, support for any Tier 0/1/2 guest, DSH/Cordis or `dsh-Go` support, macOS support, Web/TUI support, guest cleanup, or production deployment. No host, platform, or launch surface is declared supported; support beyond the retained tested matrix is not claimed.
 
 ## Report a vulnerability privately
 
@@ -24,7 +26,7 @@ Please allow reasonable time for investigation and coordinated disclosure. The m
 
 ## Scope and boundaries
 
-The intended protection boundary is limited to future `membrane-pi` and `membrane-dsh` launches. Direct invocation of pi, DSH, npm/npx, IDEs, SDK embeddings, packaged applications, or absolute executable paths is outside that boundary.
+The intended protection boundary is limited to managed `membrane-pi` and `membrane-dsh` launches. Direct invocation of pi, DSH, npm/npx, IDEs, SDK embeddings, packaged applications, or absolute executable paths is outside that boundary.
 
 Bootstrap adapter evidence does not by itself prove guest capability enforcement, network confinement, filesystem confinement, native Tier-2 sandboxing, or guest process/resource cleanup.
 
