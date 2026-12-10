@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { readExpectedAdapterDigest } from './adapter-digest.mjs';
 import { buildMinimalEnvironment, forbiddenEnvironmentDiagnostic } from './environment.mjs';
 import { createTraceWriter } from './trace.mjs';
 
@@ -153,18 +154,8 @@ function assertHostInstallation(expectedHostVersion) {
  * @param {string} [expectedAdapterDigestPath]
  * @returns {string}
  */
-function readExpectedAdapterDigest(expectedAdapterDigestPath) {
-  const path = expectedAdapterDigestPath ?? defaultAdapterDigestPath;
-  if (!existsSync(path)) {
-    fail('adapter-digest-config', 'adapter digest file', 'missing digest file');
-  }
-
-  const raw = readFileSync(path, 'utf8');
-  const match = raw.match(/^[0-9a-f]{64}/);
-  if (!match) {
-    fail('adapter-digest-config', 'lowercase SHA-256 digest', 'malformed digest file');
-  }
-  return match[0];
+function readExpectedAdapterDigestFile(expectedAdapterDigestPath) {
+  return readExpectedAdapterDigest(expectedAdapterDigestPath ?? defaultAdapterDigestPath);
 }
 
 /**
@@ -227,7 +218,7 @@ export function createProtectedPlan(input) {
 
   const host = assertHostInstallation(expectedHostVersion);
   const expectedAdapterDigest =
-    input.expectedAdapterDigest ?? readExpectedAdapterDigest(input.expectedAdapterDigestPath);
+    input.expectedAdapterDigest ?? readExpectedAdapterDigestFile(input.expectedAdapterDigestPath);
 
   if (!existsSync(adapterPath)) {
     fail('adapter-file', 'existing trusted adapter file', 'missing adapter file');

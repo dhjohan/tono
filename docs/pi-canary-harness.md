@@ -60,6 +60,8 @@ node scripts/bootstrap/protected-run.mjs protected
 
 The wrapper is `scripts/bootstrap/membrane-pi.mjs` with launch logic in `src/bootstrap/membrane-pi.mjs`. It verifies the exact host package/lockfile version, host executable, adapter digest file, trusted adapter digest, protocol version, run ID, and environment overrides before spawn.
 
+Adapter digest files (`fixtures/bootstrap/*.sha256`) are parsed by the single anchored parser in `src/bootstrap/adapter-digest.mjs`: after removing trailing `\r`, `\n`, space, and tab characters, the entire file content must be exactly 64 lowercase hex characters. Any other trailing content — including a `sha256sum`-style filename suffix — is rejected at stage `adapter-digest-config`.
+
 The protected case seeds canaries in all four direct-launch discovery paths and passes only when:
 
 - the host exits successfully
