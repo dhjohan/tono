@@ -1,4 +1,5 @@
 import { schemaFail } from '../schema-error.mjs';
+import { parseStrictJson } from '../json/strict-json.mjs';
 import { canonicalJsonStringify, computeDigest, deepFreeze } from './canonical-json.mjs';
 
 /**
@@ -797,4 +798,15 @@ export function computeManifestDigest(value) {
 export function computeCapabilitiesDigest(value) {
   const capabilities = validateCapabilities(value, 'manifest');
   return computeDigest(canonicalJsonStringify(capabilities, 'manifest'));
+}
+
+/**
+ * Parse one manifest JSON text with strict duplicate-key rejection. Parsing happens before
+ * schema validation; the caller must still call `validateManifest` on the parsed value.
+ *
+ * @param {string} text
+ * @returns {import('../json/strict-json.mjs').StrictJsonValue}
+ */
+export function parseManifestJson(text) {
+  return parseStrictJson(text, 'manifest');
 }

@@ -28,4 +28,17 @@ export default [
       'no-console': 'error',
     },
   },
+  {
+    files: ['src/membrane/**/*.mjs'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: "MemberExpression[object.name='JSON'][property.name='parse']",
+          message:
+            'local/no-raw-json-parse-in-membrane: Membrane schema modules must use strict ingestion, not raw JSON.parse.',
+        },
+      ],
+    },
+  },
 ];

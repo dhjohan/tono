@@ -1,4 +1,5 @@
 import { schemaFail, SchemaError } from '../schema-error.mjs';
+import { parseStrictJson } from '../json/strict-json.mjs';
 import { deepFreeze } from './canonical-json.mjs';
 import {
   computeCapabilitiesDigest,
@@ -255,4 +256,15 @@ export function validateManifestAgainstLock(manifestValue, lockEntryValue) {
   }
 
   return /** @type {VerifiedLock} */ (deepFreeze({ manifest, entry }));
+}
+
+/**
+ * Parse one lockfile JSON text with strict duplicate-key rejection. Parsing happens before
+ * schema validation; the caller must still call `validateLockfile` on the parsed value.
+ *
+ * @param {string} text
+ * @returns {import('../json/strict-json.mjs').StrictJsonValue}
+ */
+export function parseLockfileJson(text) {
+  return parseStrictJson(text, 'lockfile');
 }
