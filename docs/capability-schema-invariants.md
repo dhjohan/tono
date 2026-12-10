@@ -18,22 +18,24 @@ secret protection, egress enforcement, or host support. Those remain later roadm
 
 ## 2. Invariant identifiers
 
-| ID               | Area        | Invariant                                                                                                                                     |
-| ---------------- | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `INV-CANON-001`  | Canonical   | Canonical bytes sort object keys by UTF-16 code unit, independent of input insertion order and JavaScript integer-key property order.         |
-| `INV-CANON-002`  | Canonical   | Canonicalization rejects values that cannot cross the boundary as plain JSON data.                                                            |
-| `INV-CANON-003`  | Canonical   | Canonicalization rejects `__proto__`, `constructor`, and `prototype` own keys at any depth.                                                   |
-| `INV-CANON-004`  | Canonical   | Canonicalization rejects object keys containing C0 control characters.                                                                        |
-| `INV-CANON-005`  | Canonical   | Canonicalization does not convert hole, accessor, class-instance, or non-object host state into data.                                         |
-| `INV-INGEST-001` | Ingestion   | Manifest and lockfile byte/string ingestion rejects duplicate JSON keys at any depth before schema validation.                                |
-| `INV-INGEST-002` | Ingestion   | Manifest ingestion requires exactly one `membrane.manifest.json` object and lockfile ingestion requires exactly one `membrane.lock` object.   |
-| `INV-DNS-001`    | Field value | DNS host validation rejects IPv4 and IPv6 literals, numeric all-label hosts, malformed numeric hosts, empty labels, and trailing dots.        |
-| `INV-FIELD-001`  | Field value | Field validators do not normalize, rewrite, repair, or canonicalize the source value beyond removing prohibited syntax.                       |
-| `INV-TEST-001`   | Evidence    | Every schema negative test asserts the structured `SchemaError` code and stage; "throws" alone is not sufficient.                             |
-| `INV-RPC-001`    | RPC         | Local frame validation failures are `E_SCHEMA_INVALID`; `E_PROTOCOL_INVALID` is a peer-sent `error` frame code, not a local validator result. |
-| `INV-RPC-002`    | RPC         | RPC diagnostic messages reject empty values, oversized values, line breaks, POSIX absolute paths, Windows absolute paths, and UNC paths.      |
-| `INV-RPC-003`    | RPC         | `validateFrame` returns a deeply frozen clone; it must not freeze or mutate the caller's payload data.                                        |
-| `INV-AUDIT-001`  | Code guard  | Membrane schema modules do not call raw `JSON.parse`; they use the strict ingestion parser.                                                   |
+| ID               | Area        | Invariant                                                                                                                                         |
+| ---------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `INV-CANON-001`  | Canonical   | Canonical bytes sort object keys by UTF-16 code unit, independent of input insertion order and JavaScript integer-key property order.             |
+| `INV-CANON-002`  | Canonical   | Canonicalization rejects values that cannot cross the boundary as plain JSON data.                                                                |
+| `INV-CANON-003`  | Canonical   | Canonicalization rejects `__proto__`, `constructor`, and `prototype` own keys at any depth.                                                       |
+| `INV-CANON-004`  | Canonical   | Canonicalization rejects object keys containing C0 control characters.                                                                            |
+| `INV-CANON-005`  | Canonical   | Canonicalization does not convert hole, accessor, class-instance, or non-object host state into data.                                             |
+| `INV-INGEST-001` | Ingestion   | Manifest and lockfile byte/string ingestion rejects duplicate JSON keys at any depth before schema validation.                                    |
+| `INV-INGEST-002` | Ingestion   | Manifest ingestion requires exactly one `membrane.manifest.json` object and lockfile ingestion requires exactly one `membrane.lock` object.       |
+| `INV-DNS-001`    | Field value | DNS host validation rejects IPv4 and IPv6 literals, numeric all-label hosts, malformed numeric hosts, empty labels, and trailing dots.            |
+| `INV-FIELD-001`  | Field value | Field validators do not normalize, rewrite, repair, or canonicalize the source value beyond removing prohibited syntax.                           |
+| `INV-TEST-001`   | Evidence    | Every schema negative test asserts the structured `SchemaError` code and stage; "throws" alone is not sufficient.                                 |
+| `INV-RPC-001`    | RPC         | Local frame validation failures are `E_SCHEMA_INVALID`; `E_PROTOCOL_INVALID` is a peer-sent `error` frame code, not a local validator result.     |
+| `INV-RPC-002`    | RPC         | RPC diagnostic messages reject empty values, oversized values, line breaks, POSIX absolute paths, Windows absolute paths, and UNC paths.          |
+| `INV-RPC-003`    | RPC         | `validateFrame` returns a deeply frozen clone; it must not freeze or mutate the caller's payload data.                                            |
+| `INV-BOOT-001`   | Bootstrap   | A protected rejection case passes only with its exact expected stage, a clean non-zero wrapper exit, and zero host/adapter/canary/plugin events.  |
+| `INV-BOOT-002`   | Bootstrap   | Lifecycle reload evidence requires a post-reload `adapter_dispose` followed by a post-reload `membrane_ready`; startup-only events never qualify. |
+| `INV-AUDIT-001`  | Code guard  | Membrane schema modules do not call raw `JSON.parse`; they use the strict ingestion parser.                                                       |
 
 ## 3. Canonicalization invariants
 

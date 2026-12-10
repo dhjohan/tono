@@ -100,6 +100,8 @@ PI-LIFECYCLE-RELOAD
 
 Resume, import, and fork use a valid local session artifact. Reload uses a lifecycle-only test adapter command that calls the supported extension reload action. Each case seeds the same external canary surfaces and requires zero canary or plugin events. A trace must contain `host_spawn`, an adapter import, and adapter readiness.
 
+For `PI-LIFECYCLE-RELOAD`, the evidence additionally requires a post-reload `adapter_dispose` followed by a post-reload `membrane_ready`. The pinned host re-initializes the already-loaded adapter module on reload; it does not emit a second `adapter_import`. Startup-only readiness events do not satisfy this case, and the loader-order claim is limited to this tested host/Node/OS combination.
+
 The lifecycle test adapter is a fixture, not a production adapter. No TUI lifecycle claim is made.
 
 ## Boundaries

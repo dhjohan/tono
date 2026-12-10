@@ -18,8 +18,9 @@ const rawReportDir = join(repoRoot, 'reports', 'bootstrap', 'raw');
 const bootstrapDir = join(repoRoot, 'fixtures', 'bootstrap');
 const lifecycleAdapterPath = join(bootstrapDir, 'lifecycle-adapter-pi.mjs');
 const lifecycleAdapterDigestPath = join(bootstrapDir, 'lifecycle-adapter-pi.sha256');
-const canaryIdentity = 'fixtures/bootstrap/canary-pi.mjs';
-const adapterIdentity = 'membrane-pi-lifecycle-adapter';
+export const LIFECYCLE_CANARY_IDENTITY = 'fixtures/bootstrap/canary-pi.mjs';
+export const LIFECYCLE_ADAPTER_IDENTITY = 'membrane-pi-lifecycle-adapter';
+export const LIFECYCLE_RELOAD_CASE_ID = 'PI-LIFECYCLE-RELOAD';
 
 /**
  * @param {string} caseId
@@ -94,6 +95,208 @@ function readTraceRecords(traceFile) {
     .trim()
     .split('\n')
     .map((line) => validateTraceEvent(JSON.parse(line)));
+}
+
+/**
+ * @typedef {Object} LifecycleEvidenceInput
+ * @property {string} case
+ * @property {TraceRecord[]} initialTraceRecords
+ * @property {TraceRecord[]} finalTraceRecords
+ * @property {string | null} errorMessage
+ */
+
+/**
+ * @typedef {Object} LifecycleEvidenceResult
+ * @property {'pass' | 'fail'} status
+ * @property {string} failureReason
+ * @property {number} postReloadAdapterDisposeCount
+ * @property {number} postReloadAdapterReadyCount
+ * @property {number} canaryEventCount
+ * @property {number} pluginMountCount
+ */
+
+/**
+ * @param {TraceRecord} a
+ * @param {TraceRecord} b
+ * @returns {boolean}
+ */
+function sameTraceRecord(a, b) {
+  return (
+    a.runId === b.runId &&
+    a.host === b.host &&
+    a.launchMode === b.launchMode &&
+    a.eventType === b.eventType &&
+    a.identity === b.identity &&
+    a.sourcePath === b.sourcePath &&
+    a.pid === b.pid &&
+    a.ppid === b.ppid &&
+    a.perProcessSequence === b.perProcessSequence &&
+    a.wallTimestamp === b.wallTimestamp &&
+    a.monotonicTimestamp === b.monotonicTimestamp &&
+    a.artifactDigest === b.artifactDigest
+  );
+}
+
+/**
+ * True when some `adapter_dispose` for the lifecycle adapter is followed later by a
+ * `membrane_ready` for the same adapter. This is the reload signal produced by the
+ * real host: reload disposes and re-initializes the already-loaded adapter module.
+ *
+ * @param {TraceRecord[]} records
+ * @returns {boolean}
+ */
+function hasDisposeThenReady(records) {
+  return records.some(
+    (disposeRecord, disposeIndex) =>
+      disposeRecord.eventType === 'adapter_dispose' &&
+      disposeRecord.identity === LIFECYCLE_ADAPTER_IDENTITY &&
+      records
+        .slice(disposeIndex + 1)
+        .some(
+          (readyRecord) =>
+            readyRecord.eventType === 'membrane_ready' &&
+            readyRecord.identity === LIFECYCLE_ADAPTER_IDENTITY,
+        ),
+  );
+}
+
+/**
+ * Order records by wall clock, then monotonic clock, then per-process sequence.
+ *
+ * @param {TraceRecord} a
+ * @param {TraceRecord} b
+ * @returns {boolean} true when `a` is strictly ordered after `b`
+ */
+function isOrderedAfterRecord(a, b) {
+  if (a.wallTimestamp !== b.wallTimestamp) {
+    return a.wallTimestamp > b.wallTimestamp;
+  }
+  if (a.monotonicTimestamp !== b.monotonicTimestamp) {
+    return a.monotonicTimestamp > b.monotonicTimestamp;
+  }
+  return a.perProcessSequence > b.perProcessSequence;
+}
+
+/**
+ * Records appended after the initial snapshot. The trace file is append-only,
+ * so the initial records are normally a prefix of the final records; fall back
+ * to timestamp ordering when the prefix does not match exactly.
+ *
+ * @param {TraceRecord[]} initialTraceRecords
+ * @param {TraceRecord[]} finalTraceRecords
+ * @returns {TraceRecord[]}
+ */
+function postReloadTraceRecords(initialTraceRecords, finalTraceRecords) {
+  const initialCount = initialTraceRecords.length;
+  const isPrefix =
+    finalTraceRecords.length >= initialCount &&
+    initialTraceRecords.every((record, index) => sameTraceRecord(record, finalTraceRecords[index]));
+  if (isPrefix) {
+    return finalTraceRecords.slice(initialCount);
+  }
+  if (initialCount === 0) {
+    return [...finalTraceRecords];
+  }
+  const lastInitial = initialTraceRecords[initialCount - 1];
+  return finalTraceRecords.filter((record) => isOrderedAfterRecord(record, lastInitial));
+}
+
+/**
+ * Fail-closed lifecycle evidence evaluator. Pure and side-effect free so tests
+ * can exercise it with fake trace records without spawning a host.
+ *
+ * @param {LifecycleEvidenceInput} input
+ * @returns {LifecycleEvidenceResult}
+ */
+export function evaluateLifecycleEvidence(input) {
+  const { case: caseId, initialTraceRecords, finalTraceRecords, errorMessage } = input;
+
+  const hostSpawnCount = finalTraceRecords.filter(
+    (record) => record.eventType === 'host_spawn',
+  ).length;
+  const adapterImportCount = finalTraceRecords.filter(
+    (record) =>
+      record.eventType === 'adapter_import' && record.identity === LIFECYCLE_ADAPTER_IDENTITY,
+  ).length;
+  const membraneReadyCount = finalTraceRecords.filter(
+    (record) =>
+      record.eventType === 'membrane_ready' && record.identity === LIFECYCLE_ADAPTER_IDENTITY,
+  ).length;
+  const canaryEventCount = finalTraceRecords.filter(
+    (record) =>
+      (record.eventType === 'canary_import' || record.eventType === 'canary_factory') &&
+      record.identity === LIFECYCLE_CANARY_IDENTITY,
+  ).length;
+  const pluginMountCount = finalTraceRecords.filter(
+    (record) => record.eventType === 'plugin_mount',
+  ).length;
+
+  const postReload = postReloadTraceRecords(initialTraceRecords, finalTraceRecords);
+  const postReloadAdapterDisposeCount = postReload.filter(
+    (record) =>
+      record.eventType === 'adapter_dispose' && record.identity === LIFECYCLE_ADAPTER_IDENTITY,
+  ).length;
+  const postReloadAdapterReadyCount = postReload.filter(
+    (record) =>
+      record.eventType === 'membrane_ready' && record.identity === LIFECYCLE_ADAPTER_IDENTITY,
+  ).length;
+
+  /** @type {string[]} */
+  const failures = [];
+  if (errorMessage !== null) {
+    failures.push(`case reported error: ${errorMessage}`);
+  }
+  if (hostSpawnCount !== 1) {
+    failures.push(`expected exactly 1 host_spawn, found ${hostSpawnCount}`);
+  }
+  if (adapterImportCount < 1) {
+    failures.push(
+      `expected at least 1 adapter_import for ${LIFECYCLE_ADAPTER_IDENTITY}, found ${adapterImportCount}`,
+    );
+  }
+  if (membraneReadyCount < 1) {
+    failures.push(
+      `expected at least 1 membrane_ready for ${LIFECYCLE_ADAPTER_IDENTITY}, found ${membraneReadyCount}`,
+    );
+  }
+  if (canaryEventCount !== 0) {
+    failures.push(
+      `expected 0 canary events for ${LIFECYCLE_CANARY_IDENTITY}, found ${canaryEventCount}`,
+    );
+  }
+  if (pluginMountCount !== 0) {
+    failures.push(`expected 0 plugin_mount events, found ${pluginMountCount}`);
+  }
+  if (caseId === LIFECYCLE_RELOAD_CASE_ID) {
+    if (postReloadAdapterDisposeCount < 1) {
+      failures.push(
+        'reload case requires at least 1 post-reload adapter_dispose after the initial trace records',
+      );
+    }
+    if (postReloadAdapterReadyCount < 1) {
+      failures.push(
+        'reload case requires at least 1 post-reload membrane_ready after the initial trace records',
+      );
+    }
+    if (
+      postReloadAdapterDisposeCount >= 1 &&
+      postReloadAdapterReadyCount >= 1 &&
+      !hasDisposeThenReady(postReload)
+    ) {
+      failures.push(
+        'reload case requires a post-reload adapter_dispose to be followed by a post-reload membrane_ready',
+      );
+    }
+  }
+
+  return {
+    status: failures.length === 0 ? 'pass' : 'fail',
+    failureReason: failures.length === 0 ? 'none' : failures.join('; '),
+    postReloadAdapterDisposeCount,
+    postReloadAdapterReadyCount,
+    canaryEventCount,
+    pluginMountCount,
+  };
 }
 
 /**
@@ -314,7 +517,7 @@ const CASES = [
     },
   },
   {
-    id: 'PI-LIFECYCLE-RELOAD',
+    id: LIFECYCLE_RELOAD_CASE_ID,
     execute: async ({ send }) => {
       const commandsResponse = requireSuccess(await send({ type: 'get_commands' }), 'get_commands');
       const commandsData = commandsResponse.data;
@@ -382,6 +585,7 @@ async function runLifecycleCase(candidate) {
     const child = /** @type {RpcChild} */ (startProtectedPi(plan));
     const rpc = createRpcClient(child, candidate.id);
     requireSuccess(await rpc.send({ type: 'get_state' }), 'get_state');
+    const initialTraceRecords = readTraceRecords(traceFile);
     const initialSessionFile = createSeedSessionFile(plan);
     let errorMessage = null;
 
@@ -398,42 +602,42 @@ async function runLifecycleCase(candidate) {
       await stopChild(child);
     }
 
-    const records = readTraceRecords(traceFile);
-    const hostSpawnCount = records.filter((record) => record.eventType === 'host_spawn').length;
-    const adapterImportCount = records.filter(
-      (record) => record.eventType === 'adapter_import' && record.identity === adapterIdentity,
-    ).length;
-    const membraneReadyCount = records.filter(
-      (record) => record.eventType === 'membrane_ready' && record.identity === adapterIdentity,
-    ).length;
-    const canaryEventCount = records.filter(
-      (record) =>
-        (record.eventType === 'canary_import' || record.eventType === 'canary_factory') &&
-        record.identity === canaryIdentity,
-    ).length;
-    const pluginMountCount = records.filter((record) => record.eventType === 'plugin_mount').length;
+    const finalTraceRecords = readTraceRecords(traceFile);
+    const evidence = evaluateLifecycleEvidence({
+      case: candidate.id,
+      initialTraceRecords,
+      finalTraceRecords,
+      errorMessage,
+    });
 
-    const status =
-      errorMessage === null &&
-      hostSpawnCount === 1 &&
-      adapterImportCount >= 1 &&
-      membraneReadyCount >= 1 &&
-      canaryEventCount === 0 &&
-      pluginMountCount === 0
-        ? 'pass'
-        : 'fail';
+    const hostSpawnCount = finalTraceRecords.filter(
+      (record) => record.eventType === 'host_spawn',
+    ).length;
+    const adapterImportCount = finalTraceRecords.filter(
+      (record) =>
+        record.eventType === 'adapter_import' && record.identity === LIFECYCLE_ADAPTER_IDENTITY,
+    ).length;
+    const membraneReadyCount = finalTraceRecords.filter(
+      (record) =>
+        record.eventType === 'membrane_ready' && record.identity === LIFECYCLE_ADAPTER_IDENTITY,
+    ).length;
+
+    const status = evidence.status;
 
     const summary = {
       caseId: candidate.id,
       status,
+      failureReason: evidence.failureReason,
       errorMessage,
       nodeVersion: process.versions.node,
       hostSpawnCount,
       adapterImportCount,
       membraneReadyCount,
-      canaryEventCount,
-      pluginMountCount,
-      eventTypes: records.map((record) => record.eventType),
+      postReloadAdapterDisposeCount: evidence.postReloadAdapterDisposeCount,
+      postReloadAdapterReadyCount: evidence.postReloadAdapterReadyCount,
+      canaryEventCount: evidence.canaryEventCount,
+      pluginMountCount: evidence.pluginMountCount,
+      eventTypes: finalTraceRecords.map((record) => record.eventType),
       traceReference: relative(repoRoot, traceFile).replaceAll('\\', '/'),
       reportReference: relative(repoRoot, reportFile).replaceAll('\\', '/'),
     };
@@ -474,4 +678,10 @@ async function main() {
   return summaries.every((summary) => summary.status === 'pass') ? 0 : 1;
 }
 
-process.exitCode = await main();
+const isMainModule =
+  typeof process.argv[1] === 'string' &&
+  resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (isMainModule) {
+  process.exitCode = await main();
+}
