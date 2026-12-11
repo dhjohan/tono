@@ -718,6 +718,8 @@ test('MI-SDK-007: abort is epoch-scoped and only cancels this session own pendin
   );
   assertWireErrorShape(otherEpoch, 'E_CAP_DENIED');
   assert.equal(session.getState().pendingRequestCount, 1);
+  // A denied abort is never delivered: only the original request frame exists.
+  assert.equal(transport.frames.length, 1);
 
   await session.abort({ requestId, reason: 'user cancelled', instanceEpoch: INSTANCE_EPOCH });
   assert.equal(session.getState().pendingRequestCount, 0);
