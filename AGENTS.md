@@ -2,7 +2,7 @@
 
 ## Status and trust boundary
 
-- Repository hardening and pi source/bootstrap/lifecycle proof are implemented. The capability membrane, guest SDK, isolation kernel, and Tier-2 OS sandbox are not implemented. A manifest/lockfile schema layer with strict ingestion and a pre-flight static audit plus tier classification exist under `src/membrane/` as analysis only; they enforce nothing at runtime.
+- Repository hardening and pi source/bootstrap/lifecycle proof are implemented. The capability membrane, isolation kernel, and Tier-2 OS sandbox are not implemented. A manifest/lockfile schema layer with strict ingestion and a pre-flight static audit plus tier classification exist under `src/membrane/` as analysis only; they enforce nothing at runtime. A guest SDK payload/schema layer now also exists under `src/membrane/sdk/` as analysis only, providing the documented vocabulary, payload validators, and a fake-transport session with bidirectional frame validation. Its schema-layer tests cover payloads only; it is not a guest runtime and enforces nothing at runtime.
 - Protection applies only to `membrane-pi` and `membrane-dsh`; direct host invocation is outside the boundary. DSH/Cordis and `dsh-Go` remain unproven and excluded.
 - Never claim host/Node/OS support, guest capability enforcement, Tier-1/2 kernel confinement, or guest cleanup without target-specific passing evidence.
 - No-op adapter startup and disposal evidence is not guest security or cleanup evidence.

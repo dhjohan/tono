@@ -45,6 +45,10 @@ fix/membrane-canonical-ingestion canonical ingestion remediation: merged
 fix/bootstrap-evidence-contract bootstrap evidence contract: merged
 ```
 
+The `feat/guest-sdk-core` guest SDK schema slice is present on the
+`feat/guest-sdk-core` branch and included in `sec/membrane-regression-hardening`. It
+remains pending review and is not merged into `main`.
+
 Current lifecycle evidence covers:
 
 ```text
@@ -58,9 +62,9 @@ PI-LIFECYCLE-RELOAD
 Current limitations:
 
 - No host capability policy is enforced after adapter readiness.
-- No guest SDK exists.
+- No guest runtime exists; the guest SDK payload/schema layer is analysis only.
 - No isolation kernel exists.
-- No Tier 0/1/2 implementation exists.
+- No Tier 0/1/2 runtime implementation exists.
 - No real guests are loaded.
 - DSH/Cordis remain excluded until runtime composition is proven.
 - `dsh-Go` is a separate uninvestigated target.
@@ -176,6 +180,25 @@ Deliverables:
 - `docs/guest-sdk-pi.md`
 - `docs/guest-sdk-cordis.md`
 
+### Implemented status
+
+The frozen guest SDK vocabulary is documented in `docs/guest-sdk-core.md`, with the
+pi surface mapping in `docs/guest-sdk-pi.md` and the Cordis exclusion sketch in
+`docs/guest-sdk-cordis.md`. Under `src/membrane/sdk/`, the SDK payload validator layer
+covers capability requests and decisions, tool registration batches, fetch, VFS, KV,
+abort, console capture, UI frames, and the deterministic boot batch. The fake-transport
+`src/membrane/sdk/session.mjs` validates every outgoing request and every incoming
+response with `validateFrame` in both directions.
+
+The schema-layer integration tests `tests/membrane/sdk-session.test.mjs` and
+`tests/membrane/sdk-schemas.test.mjs` cover `MI-SDK-001..010`. The boundary guard
+`tests/architecture/sdk-boundary.test.mjs` covers the source-layer separation.
+
+The Phase C gate criteria are met at the schema layer only: no SDK method exposes a
+real host object; no dynamic capability escalation path exists in the payload layer;
+registration batches are atomic or fail-closed; and raw functions, class instances,
+and host handles never cross `validateFrame` in either direction.
+
 Implementation slices:
 
 1. Capability-denied errors and error codes.
@@ -193,6 +216,15 @@ Gate:
 - No dynamic capability escalation path.
 - Registration batch is atomic or fail-closed.
 - Guest cannot pass raw functions across RPC.
+
+### Non-claims
+
+This phase is analysis/schema-layer work only: it provides no guest runtime, no
+isolation kernel, no capability enforcement, no guest confinement, and no Tier 1/2
+runtime behavior or tier enforcement. It establishes no host support for the SDK and
+no DSH/Cordis or `dsh-Go` support. DSH/Cordis remains `unsupported`, and its runtime
+evidence is `not-run`; neither status is a pass. There is no macOS support, no
+Web/TUI surfaces, and no production deployment.
 
 ---
 
