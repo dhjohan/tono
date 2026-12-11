@@ -88,6 +88,8 @@ path). Raw source dumps are not findings and are not recorded.
 | `SA-WORKER-THREAD`  | block      | `node:worker_threads`, `node:vm`                                                                            |
 | `SA-LEX-FAILED`     | block      | scan ambiguity per §3                                                                                       |
 
+Global-alias access is class membership for direct, optional, and computed forms. Ordinary
+client or object property access remains silent.
 Severity `block` means the audit run fails closed. There is no `warn` severity in
 `membrane.v1`: a warning that does not block is indistinguishable from a miss.
 
