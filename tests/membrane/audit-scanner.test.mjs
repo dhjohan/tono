@@ -148,6 +148,25 @@ test('globalThis.process is flagged as a process-global access', () => {
   assert.deepEqual(signalsIn('export const env = globalThis.process.env;'), ['SA-PROCESS-GLOBAL']);
 });
 
+test('undecodable unicode escapes do not crash the scanner', () => {
+  // String.fromCodePoint throws for out-of-range code points; a guest string
+  // literal must never crash the audit with an unstructured RangeError.
+  const text = [
+    'const s = "\\u{ffffff}";',
+    'const t = "\\u{10ffff}";',
+    'const u = "\\u{d800}";',
+    'export default { s, t, u };',
+  ].join('\n');
+
+  assert.deepEqual(signalsIn(text), []);
+});
+
+test('an escaped node: specifier string still decodes and flags', () => {
+  const text = 'import fs from "\\u006eode:fs";\nexport default fs;';
+
+  assert.deepEqual(signalsIn(text), ['SA-IMPORT-BUILTIN']);
+});
+
 test('sanitizeEvidenceLine caps length and redacts absolute paths', () => {
   const line = 'const p = "C:\\Users\\PC\\secrets.txt" + "/home/user/keys" + x;';
 

@@ -66,6 +66,23 @@ export function sanitizeEvidenceLine(line) {
 }
 
 /**
+ * Decode one escape sequence without throwing. `String.fromCodePoint` throws for
+ * out-of-range code points, and a guest string literal must not be able to crash
+ * the audit with an unstructured `RangeError`: an undecodable escape decodes to
+ * the replacement character instead.
+ *
+ * @param {string} codePointText
+ * @returns {string}
+ */
+function decodeCodePointEscape(codePointText) {
+  try {
+    return String.fromCodePoint(Number.parseInt(codePointText, 16));
+  } catch {
+    return '\uFFFD';
+  }
+}
+
+/**
  * Extract the decoded value of a string literal token, without its quotes.
  *
  * @param {ScanToken} token
@@ -77,13 +94,13 @@ function stringValue(token) {
     /\\(u\{[0-9a-fA-F]+\}|u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|[\s\S])/g,
     (_match, escape) => {
       if (escape.startsWith('u{')) {
-        return String.fromCodePoint(Number.parseInt(escape.slice(2, -1), 16));
+        return decodeCodePointEscape(escape.slice(2, -1));
       }
       if (escape.startsWith('u')) {
-        return String.fromCharCode(Number.parseInt(escape.slice(1), 16));
+        return decodeCodePointEscape(escape.slice(1));
       }
       if (escape.startsWith('x')) {
-        return String.fromCharCode(Number.parseInt(escape.slice(1), 16));
+        return decodeCodePointEscape(escape.slice(1));
       }
       const named = /** @type {Record<string, string>} */ ({
         n: '\n',
