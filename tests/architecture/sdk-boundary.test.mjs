@@ -21,9 +21,9 @@
  *   guarded instead by the absence of the network modules and the socket call forms.
  *   A word-boundary, case-sensitive `\bfetch\s*\(` pattern only matches a real call.
  *
- * `node:crypto` is deliberately absent from the forbidden list: request-ID generation
- * is allowed to use it (`docs/guest-sdk-core.md` §2); it is currently unreferenced by
- * the SDK sources.
+ * `node:crypto` is deliberately absent from the forbidden list: guest session request-ID
+ * generation uses the CSPRNG-backed `randomBytes` from `session.mjs`. That allowance is
+ * intentional and narrow; no other SDK module may import `node:crypto`.
  */
 
 import assert from 'node:assert/strict';
@@ -48,7 +48,10 @@ import { assertKvBudgetAllowed, validateKvOperation } from '../../src/membrane/s
 import {
   assertPlainStructuralShape,
   cloneSdkJsonValue,
+  jsonUtf8ByteLength,
   readSdkPayloadObject,
+  stringifySdkKey,
+  utf8ByteLength,
 } from '../../src/membrane/sdk/json-payload.mjs';
 import {
   validateSdkDnsHost,
@@ -123,6 +126,9 @@ const DISK_AND_SOCKET_CALLS = [
 /** Matches a real `fetch` call, never `validateFetchRequest` or payload text. */
 const FETCH_CALL_PATTERN = /\bfetch\s*\(/;
 
+/** Raw JSON stringify must have one centralized SDK home. */
+const RAW_JSON_STRINGIFY_PATTERN = /JSON\s*\.\s*stringify\s*\(/;
+
 /**
  * The validator files of the SDK and the exports each one must provide. Values are
  * typed as records so the dynamically keyed lookups below stay type-safe.
@@ -139,7 +145,17 @@ const VALIDATOR_FILE_EXPORTS = new Map([
     { assertEgressAllowed, cloneSdkJsonValue, validateFetchRequest, validateFetchResponse },
   ],
   ['kv-schema.mjs', { assertKvBudgetAllowed, validateKvOperation }],
-  ['json-payload.mjs', { assertPlainStructuralShape, cloneSdkJsonValue, readSdkPayloadObject }],
+  [
+    'json-payload.mjs',
+    {
+      assertPlainStructuralShape,
+      cloneSdkJsonValue,
+      jsonUtf8ByteLength,
+      readSdkPayloadObject,
+      stringifySdkKey,
+      utf8ByteLength,
+    },
+  ],
   ['sdk-dns-host.mjs', { validateSdkDnsHost, validateSdkEgressTarget }],
   ['tool-register.mjs', { validateToolRegistrationBatch }],
   ['ui-frame.mjs', { assertUiFrameQuotas, validateUiFrame }],
@@ -216,6 +232,31 @@ test('sdk modules never touch the disk or open sockets', () => {
     // so only an actual call form is forbidden here (word boundary, case-sensitive).
     assert.equal(FETCH_CALL_PATTERN.test(source), false, `${file} must not call fetch`);
   }
+});
+
+test('sdk raw JSON.stringify is centralized in json-payload.mjs', () => {
+  for (const file of SDK_SOURCE_FILES) {
+    const source = stripComments(read(file));
+    const name = basename(file);
+
+    if (name === 'json-payload.mjs') {
+      continue;
+    }
+    assert.equal(
+      RAW_JSON_STRINGIFY_PATTERN.test(source),
+      false,
+      `${file} must use the centralized SDK stringify or UTF-8 byte helpers`,
+    );
+  }
+});
+
+test('utf8 byte helpers measure bytes rather than UTF-16 code units', () => {
+  const multibyte = '😀'.repeat(256);
+
+  assert.equal(multibyte.length, 512);
+  assert.equal(utf8ByteLength(multibyte), 1024);
+  assert.equal(jsonUtf8ByteLength(multibyte, 'value'), 1026);
+  assert.equal(stringifySdkKey('key'), '"key"');
 });
 
 test('every validator file imports sdkFail from ../schema-error.mjs', () => {

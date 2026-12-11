@@ -11,7 +11,7 @@
 import { deepFreeze } from '../manifest/canonical-json.mjs';
 import { sdkFail } from '../schema-error.mjs';
 import { wireDenial } from './errors.mjs';
-import { isPlainObject, readSdkPayloadObject } from './json-payload.mjs';
+import { isPlainObject, readSdkPayloadObject, utf8ByteLength } from './json-payload.mjs';
 
 /**
  * @typedef {Object} ToolRegistration
@@ -81,8 +81,8 @@ function checkRequiredKeys(record, requiredKeys, field) {
  * @returns {string}
  */
 function readBoundedSingleLineString(value, field, maxLength) {
-  if (typeof value !== 'string' || value.length < 1 || value.length > maxLength) {
-    throw sdkFail(field, `must be a single-line string of 1-${maxLength} characters`, value);
+  if (typeof value !== 'string' || value.length < 1 || utf8ByteLength(value) > maxLength) {
+    throw sdkFail(field, `must be a single-line string of 1-${maxLength} UTF-8 bytes`, value);
   }
   if (/[\r\n]/.test(value)) {
     throw sdkFail(field, 'must not contain line breaks', value);

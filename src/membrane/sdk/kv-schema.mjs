@@ -11,7 +11,7 @@
 import { deepFreeze } from '../manifest/canonical-json.mjs';
 import { sdkFail } from '../schema-error.mjs';
 import { wireDenial } from './errors.mjs';
-import { cloneSdkJsonValue, readSdkPayloadObject } from './json-payload.mjs';
+import { jsonUtf8ByteLength, readSdkPayloadObject } from './json-payload.mjs';
 
 /**
  * @typedef {Object} ValidatedKvOperation
@@ -141,10 +141,10 @@ export function validateKvOperation(value) {
 /**
  * Check one serialized value against the remaining per-instance byte budget. An
  * over-budget write is an `E_RATE_LIMITED` budget failure (transient), not a durable
- * denial. The size measure is the JSON serialization length, matching the kv budget
- * accounting of this phase. Values are strict-clone validated first, so functions,
- * symbols, undefined, bigint, class instances, sparse arrays, accessors, and cyclic
- * structures are validator failures, not quota accounting.
+ * denial. The size measure is the JSON serialization UTF-8 byte length. Values are
+ * strict-clone validated first, so functions, symbols, undefined, bigint, class
+ * instances, sparse arrays, accessors, and cyclic structures are validator failures,
+ * not quota accounting.
  *
  * @param {number} currentBytes
  * @param {unknown} value
@@ -158,12 +158,7 @@ export function assertKvBudgetAllowed(currentBytes, value, maxBytes) {
   if (typeof maxBytes !== 'number' || !Number.isInteger(maxBytes) || maxBytes < 1) {
     throw sdkFail('maxBytes', 'must be a positive integer byte bound', maxBytes);
   }
-  const safeValue = cloneSdkJsonValue(value, 'value');
-  const serialized = JSON.stringify(safeValue);
-  if (serialized === undefined) {
-    throw sdkFail('value', 'must be a JSON-safe value', value);
-  }
-  const serializedSize = serialized.length;
+  const serializedSize = jsonUtf8ByteLength(value, 'value');
   if (currentBytes + serializedSize > maxBytes) {
     throw wireDenial(
       'E_RATE_LIMITED',
