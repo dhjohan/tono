@@ -32,6 +32,57 @@ function healthyInput() {
   };
 }
 
+test('a multi-entry lockfile selects the matching entry by pluginId and version', () => {
+  const lock = JSON.parse(readFixture('membrane.lock'));
+  lock.entries.unshift({
+    ...lock.entries[0],
+    pluginId: 'other-plugin',
+    approvalId: 'appr-fixture-0002',
+  });
+
+  const result = runMountPreflight({
+    ...healthyInput(),
+    lockfileText: JSON.stringify(lock, null, 2),
+  });
+
+  assert.equal(result.status, 'pass');
+  assert.equal(result.tier, 0);
+});
+
+test('a lockfile with no matching entry fails with E_INTEGRITY_MISMATCH', () => {
+  const lock = JSON.parse(readFixture('membrane.lock'));
+  lock.entries[0].version = '9.9.9';
+
+  assert.throws(
+    () => runMountPreflight({ ...healthyInput(), lockfileText: JSON.stringify(lock, null, 2) }),
+    (error) => {
+      assert.ok(error instanceof SchemaError, `expected a SchemaError, got ${String(error)}`);
+      assert.equal(error.code, 'E_INTEGRITY_MISMATCH');
+      assert.equal(error.stage, 'lockfile');
+      assert.match(String(error.expected), /exactly one lock entry for hello-logic@0\.1\.0/);
+      return true;
+    },
+  );
+});
+
+test('a lockfile with a duplicate pluginId@version key never reaches selection', () => {
+  // validateLockfile rejects duplicate entry keys before selection runs, so the
+  // ambiguous-matching branch of selectLockEntry is unreachable in the chain.
+  // This test pins that layering rather than duplicating it.
+  const lock = JSON.parse(readFixture('membrane.lock'));
+  lock.entries.push({ ...lock.entries[0], approvalId: 'appr-fixture-0003' });
+
+  assert.throws(
+    () => runMountPreflight({ ...healthyInput(), lockfileText: JSON.stringify(lock, null, 2) }),
+    (error) => {
+      assert.ok(error instanceof SchemaError, `expected a SchemaError, got ${String(error)}`);
+      assert.equal(error.code, 'E_SCHEMA_INVALID');
+      assert.equal(error.stage, 'lockfile');
+      return true;
+    },
+  );
+});
+
 test('the healthy fixture pair passes the full pre-flight chain', () => {
   const result = runMountPreflight(healthyInput());
 
