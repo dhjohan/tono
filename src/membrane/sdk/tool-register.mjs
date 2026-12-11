@@ -8,9 +8,10 @@
  * Tool execution and host-side registration stay outside this module.
  */
 
-import { cloneJsonValue, deepFreeze } from '../manifest/canonical-json.mjs';
-import { SchemaError, sdkFail } from '../schema-error.mjs';
+import { deepFreeze } from '../manifest/canonical-json.mjs';
+import { sdkFail } from '../schema-error.mjs';
 import { wireDenial } from './errors.mjs';
+import { isPlainObject, readSdkPayloadObject } from './json-payload.mjs';
 
 /**
  * @typedef {Object} ToolRegistration
@@ -46,40 +47,6 @@ const REGISTRATION_KEYS = new Set([
 const OPTIONS_KEYS = new Set(['allowedNames']);
 const IDENTIFIER_PATTERN = /^[a-z][a-z0-9-]{0,62}$/;
 const MAX_DESCRIPTION_LENGTH = 1024;
-
-/**
- * @param {unknown} value
- * @returns {value is Record<string, unknown>}
- */
-function isPlainObject(value) {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    return false;
-  }
-  return Object.getPrototypeOf(value) === Object.prototype;
-}
-
-/**
- * Read one SDK payload as an owned plain-object clone with `cloneJsonValue` semantics:
- * functions, class instances, accessor properties, and forbidden keys are rejected
- * anywhere in the payload. Every failure is an `sdkFail` at stage `sdk`.
- *
- * @param {unknown} value
- * @param {string} field
- * @returns {Record<string, unknown>}
- */
-function readPayloadObject(value, field) {
-  if (!isPlainObject(value)) {
-    throw sdkFail(field, 'must be a plain object', value);
-  }
-  try {
-    return /** @type {Record<string, unknown>} */ (cloneJsonValue(value, 'rpc'));
-  } catch (error) {
-    if (error instanceof SchemaError) {
-      throw sdkFail(field, 'must contain only plain JSON data', value);
-    }
-    throw error;
-  }
-}
 
 /**
  * @param {Record<string, unknown>} record
@@ -161,7 +128,7 @@ function validateInstanceEpoch(value, field) {
  */
 function readAllowedNames(options) {
   const field = 'tool register options';
-  const record = readPayloadObject(options, field);
+  const record = readSdkPayloadObject(options, field);
   checkClosedKeys(record, OPTIONS_KEYS, field);
   checkRequiredKeys(record, OPTIONS_KEYS, field);
   const allowedNames = record.allowedNames;
@@ -193,7 +160,7 @@ function readAllowedNames(options) {
  * @returns {ToolRegistration}
  */
 function validateRegistration(value, field, seenNames, allowedNames) {
-  const entry = readPayloadObject(value, field);
+  const entry = readSdkPayloadObject(value, field);
   checkClosedKeys(entry, REGISTRATION_KEYS, field);
   checkRequiredKeys(entry, REGISTRATION_KEYS, field);
   const name = entry.name;
@@ -233,10 +200,11 @@ function validateRegistration(value, field, seenNames, allowedNames) {
       parameters,
     );
   }
+  const plainParameters = /** @type {Record<string, unknown>} */ (parameters);
   const pluginId = validatePluginId(entry.pluginId, `${field}.pluginId`);
   const instanceEpoch = validateInstanceEpoch(entry.instanceEpoch, `${field}.instanceEpoch`);
   /** @type {ToolRegistration} */
-  const registration = { name, description, parameters, pluginId, instanceEpoch };
+  const registration = { name, description, parameters: plainParameters, pluginId, instanceEpoch };
   return registration;
 }
 
@@ -274,7 +242,7 @@ function compareToolNames(a, b) {
 export function validateToolRegistrationBatch(value, options) {
   const allowedNames = readAllowedNames(options);
   const field = 'tool register params';
-  const params = readPayloadObject(value, field);
+  const params = readSdkPayloadObject(value, field);
   checkClosedKeys(params, PARAMS_KEYS, field);
   checkRequiredKeys(params, PARAMS_KEYS, field);
   const registrations = params.registrations;

@@ -1,9 +1,9 @@
 /**
  * Guest SDK fetch payload schemas (`docs/guest-sdk-core.md` §4).
  *
- * This module also hosts the sdk-stage JSON-safety deep clone (`cloneSdkJsonValue`),
- * which the sibling schema modules in `src/membrane/sdk/` import from here; wire-code
- * denials and budget failures come from the shared `errors.mjs` module.
+ * The sdk-stage JSON-safety deep clone (`cloneSdkJsonValue`) lives in the shared
+ * payload module and is re-exported here for existing importers; wire-code denials
+ * and budget failures come from the shared `errors.mjs` module.
  *
  * Every validator takes plain data, returns a deeply frozen clone, never mutates or
  * freezes the caller's input, and fails with a structured `SchemaError` at stage `sdk`.
@@ -12,11 +12,13 @@
  * caller-supplied approved entries and never performs IO.
  */
 
-import { isIP } from 'node:net';
-
 import { deepFreeze } from '../manifest/canonical-json.mjs';
 import { sdkFail } from '../schema-error.mjs';
 import { wireDenial } from './errors.mjs';
+import { isPlainObject, cloneSdkJsonValue, readSdkPayloadObject } from './json-payload.mjs';
+import { validateSdkDnsHost } from './sdk-dns-host.mjs';
+
+export { cloneSdkJsonValue };
 
 /**
  * @typedef {Object} ValidatedFetchRequest
@@ -38,32 +40,16 @@ const FETCH_REQUEST_REQUIRED_KEYS = new Set(['url', 'method', 'timeoutMs']);
 const FETCH_RESPONSE_KEYS = new Set(['status', 'headers', 'body', 'decisionId']);
 const HEADER_NAME_PATTERN = /^[A-Za-z0-9-]{1,64}$/;
 const DECISION_ID_PATTERN = /^dec-[0-9a-f]{16}$/;
-const DNS_HOST_PATTERN =
-  /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?)*$/;
 const HTTPS_PROTOCOL = 'https:';
 const HTTPS_DEFAULT_PORT = 443;
+// Canonical decimal port spellings only: no leading zero and no zero value.
+const CANONICAL_PORT_PATTERN = /^[1-9][0-9]{0,4}$/;
 const MAX_PORT = 65535;
 const MAX_HEADER_NAME_LENGTH = 64;
 const MAX_HEADER_VALUE_LENGTH = 4096;
 const MAX_REQUEST_BODY_LENGTH = 65536;
 const MAX_RESPONSE_BODY_LENGTH = 1048576;
 const MAX_TIMEOUT_MS = 60000;
-
-const FORBIDDEN_JSON_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
-const MAX_JSON_DEPTH = 32;
-// Valid array indices are 0 .. 2**32 - 2; 2**32 - 1 is the `length` sentinel, not an index.
-const MAX_ARRAY_INDEX = 2 ** 32 - 1;
-
-/**
- * @param {unknown} value
- * @returns {value is Record<string, unknown>}
- */
-function isPlainObject(value) {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    return false;
-  }
-  return Object.getPrototypeOf(value) === Object.prototype;
-}
 
 /**
  * @param {Record<string, unknown>} record
@@ -92,267 +78,6 @@ function checkRequiredKeys(record, requiredKeys, field) {
 }
 
 /**
- * @param {string} key
- * @returns {boolean}
- */
-function isCanonicalArrayIndex(key) {
-  if (key.length === 0) {
-    return false;
-  }
-  const index = Number(key);
-  return Number.isInteger(index) && index >= 0 && index < MAX_ARRAY_INDEX && String(index) === key;
-}
-
-/**
- * @param {string} key
- * @returns {boolean}
- */
-function hasC0ControlCharacter(key) {
-  for (let index = 0; index < key.length; index += 1) {
-    if (key.charCodeAt(index) <= 0x1f) {
-      return true;
-    }
-  }
-  return false;
-}
-
-/**
- * @param {unknown[]} value
- * @param {string} field
- * @param {number} depth
- */
-function assertSdkJsonArray(value, field, depth) {
-  if (Object.getPrototypeOf(value) !== Array.prototype) {
-    throw sdkFail(field, 'must be a plain array with Array.prototype as its prototype', value);
-  }
-  let indexCount = 0;
-  for (const key of Reflect.ownKeys(value)) {
-    if (key === 'length') {
-      continue;
-    }
-    if (typeof key === 'symbol') {
-      throw sdkFail(field, 'must not contain symbol-keyed properties', key);
-    }
-    const descriptor = Object.getOwnPropertyDescriptor(value, key);
-    if (descriptor === undefined) {
-      throw sdkFail(field, 'own property must have a descriptor', key);
-    }
-    if (descriptor.get !== undefined || descriptor.set !== undefined) {
-      throw sdkFail(
-        field,
-        `property ${JSON.stringify(key)} must be a data property, not an accessor`,
-        key,
-      );
-    }
-    if (!descriptor.enumerable) {
-      throw sdkFail(field, `property ${JSON.stringify(key)} must be enumerable`, key);
-    }
-    if (!isCanonicalArrayIndex(key)) {
-      throw sdkFail(field, `must not have the non-index own property ${JSON.stringify(key)}`, key);
-    }
-    indexCount += 1;
-  }
-  if (indexCount !== value.length) {
-    throw sdkFail(
-      field,
-      `must be a dense array of ${value.length} elements`,
-      `${indexCount} index properties present`,
-    );
-  }
-  for (let index = 0; index < value.length; index += 1) {
-    assertSdkJsonSafeValue(value[index], `${field}[${index}]`, depth + 1);
-  }
-}
-
-/**
- * @param {Record<string, unknown>} record
- * @param {string} field
- * @param {number} depth
- */
-function assertSdkJsonObject(record, field, depth) {
-  for (const key of Reflect.ownKeys(record)) {
-    if (typeof key === 'symbol') {
-      throw sdkFail(field, 'must not contain symbol-keyed properties', key);
-    }
-    const descriptor = Object.getOwnPropertyDescriptor(record, key);
-    if (descriptor === undefined) {
-      throw sdkFail(field, 'own property must have a descriptor', key);
-    }
-    if (descriptor.get !== undefined || descriptor.set !== undefined) {
-      throw sdkFail(
-        field,
-        `property ${JSON.stringify(key)} must be a data property, not an accessor`,
-        key,
-      );
-    }
-    if (!descriptor.enumerable) {
-      throw sdkFail(field, `property ${JSON.stringify(key)} must be enumerable`, key);
-    }
-    if (FORBIDDEN_JSON_KEYS.has(key)) {
-      throw sdkFail(field, `must not contain the key ${key}`, key);
-    }
-    if (hasC0ControlCharacter(key)) {
-      throw sdkFail(
-        field,
-        `key ${JSON.stringify(key)} must not contain C0 control characters`,
-        key,
-      );
-    }
-  }
-  for (const key of Object.keys(record)) {
-    assertSdkJsonSafeValue(record[key], `${field}.${key}`, depth + 1);
-  }
-}
-
-/**
- * @param {unknown} value
- * @param {string} field
- * @param {number} depth
- */
-function assertSdkJsonSafeValue(value, field, depth) {
-  if (depth > MAX_JSON_DEPTH) {
-    throw sdkFail(
-      field,
-      `nesting depth must be <= ${MAX_JSON_DEPTH}`,
-      `deeper than ${MAX_JSON_DEPTH}`,
-    );
-  }
-  if (value === null) {
-    return;
-  }
-  switch (typeof value) {
-    case 'boolean':
-    case 'string':
-      return;
-    case 'number': {
-      if (!Number.isFinite(value)) {
-        throw sdkFail(field, 'numbers must be finite', value);
-      }
-      return;
-    }
-    case 'undefined':
-    case 'function':
-    case 'symbol':
-    case 'bigint': {
-      throw sdkFail(field, 'must be a JSON-safe value', value);
-    }
-    default:
-      break;
-  }
-  if (Array.isArray(value)) {
-    assertSdkJsonArray(value, field, depth);
-    return;
-  }
-  if (isPlainObject(value)) {
-    assertSdkJsonObject(value, field, depth);
-    return;
-  }
-  throw sdkFail(field, 'must be a plain object or array', value);
-}
-
-/**
- * @param {unknown} value
- * @returns {unknown}
- */
-function cloneSdkValue(value) {
-  if (Array.isArray(value)) {
-    const copy = new Array(value.length);
-    for (let index = 0; index < value.length; index += 1) {
-      copy[index] = cloneSdkValue(value[index]);
-    }
-    return copy;
-  }
-  if (isPlainObject(value)) {
-    const copy = {};
-    for (const key of Object.keys(value)) {
-      // defineProperty instead of raw assignment so a key can never trigger the
-      // `__proto__` setter on the fresh object.
-      Object.defineProperty(copy, key, {
-        value: cloneSdkValue(value[key]),
-        enumerable: true,
-        writable: true,
-        configurable: true,
-      });
-    }
-    return copy;
-  }
-  return value;
-}
-
-/**
- * Deep clone one JSON-safe value into fresh plain objects and arrays, failing with
- * sdk-stage `E_SCHEMA_INVALID` for any value that cannot cross the boundary as plain
- * JSON data: functions, class instances, symbols, undefined, bigint, non-finite numbers,
- * forbidden prototype keys, sparse arrays, accessor properties, non-enumerable own
- * properties, and nesting deeper than 32 levels. Mutating the clone never changes the
- * source. Mirrors the canonical-JSON rules with the `sdk` stage, which the manifest
- * canonicalizer's stage parameter cannot express.
- *
- * @param {unknown} value
- * @param {string} field
- * @returns {unknown}
- */
-export function cloneSdkJsonValue(value, field) {
-  assertSdkJsonSafeValue(value, field, 1);
-  return cloneSdkValue(value);
-}
-
-/**
- * Check whether every dot-separated label of a host consists only of ASCII decimal
- * digits. Such a host is an IP literal in malformed form (for example `256.1.1.1`) or a
- * malformed numeric DNS candidate (for example `999.999.999.999`) and is rejected
- * instead of being interpreted as a numeric-looking DNS name.
- *
- * @param {string} host
- * @returns {boolean}
- */
-function isAllDecimalDigitLabels(host) {
-  for (const label of host.split('.')) {
-    if (label.length === 0) {
-      return false;
-    }
-    for (let index = 0; index < label.length; index += 1) {
-      const code = label.charCodeAt(index);
-      if (code < 0x30 || code > 0x39) {
-        return false;
-      }
-    }
-  }
-  return true;
-}
-
-/**
- * Validate one URL hostname against the manifest DNS host rules: lowercase labels, no IP
- * literals, no malformed numeric hosts, no trailing dot, and at least one dot. Mirrors
- * `validateDnsHost` from the manifest schema with the `sdk` stage; the manifest
- * validator's stage parameter cannot express sdk-stage failures. The source string is
- * checked, never rewritten.
- *
- * @param {string} host
- * @param {string} field
- * @returns {string}
- */
-function readDnsUrlHost(host, field) {
-  if (!DNS_HOST_PATTERN.test(host)) {
-    throw sdkFail(field, 'must be a lowercase DNS host name', host);
-  }
-  if (isIP(host) !== 0) {
-    throw sdkFail(field, 'must be a DNS host name, not an IP literal', host);
-  }
-  if (isAllDecimalDigitLabels(host)) {
-    throw sdkFail(
-      field,
-      'must be a DNS host name, not a numeric IP literal in malformed form',
-      host,
-    );
-  }
-  if (!host.includes('.')) {
-    throw sdkFail(field, 'must be a fully qualified host name containing a dot', host);
-  }
-  return host;
-}
-
-/**
  * Parse one URL string with `new URL`. Parsing is validation, not normalization: the
  * caller decides which parts of the parsed URL to check and preserves the source string.
  *
@@ -369,10 +94,52 @@ function parseUrl(value, field) {
 }
 
 /**
+ * Read the explicit port spelling from the source URL. `new URL` silently
+ * normalizes an invalid port such as `0443` to the default port, so canonical-port
+ * validation must inspect the source text while returning the requested port.
+ *
+ * @param {string} value
+ * @returns {{ text: string, port: number, explicitPort: boolean }}
+ */
+function readSourceUrlPort(value) {
+  const delimiterStart = value.indexOf('://') + 3;
+  let authorityEnd = value.length;
+  for (let index = delimiterStart; index < value.length; index += 1) {
+    const char = value[index];
+    if (char === '/' || char === '?' || char === '#') {
+      authorityEnd = index;
+      break;
+    }
+  }
+  const authority = value.slice(delimiterStart, authorityEnd);
+
+  if (authority.startsWith('[')) {
+    const bracketEnd = authority.indexOf(']');
+    if (bracketEnd === -1) {
+      const bracketText = authority.slice(1);
+      return { text: bracketText, port: Number(bracketText), explicitPort: true };
+    }
+    const afterBracket = authority.slice(bracketEnd + 1);
+    if (afterBracket === '') {
+      return { text: '', port: HTTPS_DEFAULT_PORT, explicitPort: false };
+    }
+    const bracketPortText = afterBracket.startsWith(':') ? afterBracket.slice(1) : afterBracket;
+    return { text: bracketPortText, port: Number(bracketPortText), explicitPort: true };
+  }
+
+  const portSeparator = authority.lastIndexOf(':');
+  if (portSeparator === -1) {
+    return { text: '', port: HTTPS_DEFAULT_PORT, explicitPort: false };
+  }
+  const portText = authority.slice(portSeparator + 1);
+  return { text: portText, port: Number(portText), explicitPort: true };
+}
+
+/**
  * Validate one absolute `https://` URL for a fetch request. The host must be a fully
  * qualified DNS name under the manifest rules, credentials must not be embedded, and the
- * port must be an integer in [1, 65535], defaulting to 443 when the URL omits it. The
- * source string is preserved unchanged; no allowlist matching happens here.
+ * port must be a canonical decimal integer in [1, 65535], defaulting to 443 when the URL
+ * omits it. The source string is preserved unchanged; no allowlist matching happens here.
  *
  * @param {unknown} value
  * @param {string} field
@@ -389,10 +156,17 @@ function readHttpsUrl(value, field) {
   if (parsed.username !== '' || parsed.password !== '') {
     throw sdkFail(field, 'must not embed user credentials', value);
   }
-  readDnsUrlHost(parsed.hostname, `${field} host`);
-  const port = parsed.port === '' ? HTTPS_DEFAULT_PORT : Number(parsed.port);
+  validateSdkDnsHost(parsed.hostname, `${field} host`);
+
+  const sourcePort = readSourceUrlPort(value);
+  if (sourcePort.explicitPort) {
+    if (!CANONICAL_PORT_PATTERN.test(sourcePort.text)) {
+      throw sdkFail(`${field} port`, `must be an integer in [1, ${MAX_PORT}]`, sourcePort.text);
+    }
+  }
+  const port = sourcePort.port;
   if (!Number.isInteger(port) || port < 1 || port > MAX_PORT) {
-    throw sdkFail(`${field} port`, `must be an integer in [1, ${MAX_PORT}]`, parsed.port);
+    throw sdkFail(`${field} port`, `must be an integer in [1, ${MAX_PORT}]`, sourcePort.text);
   }
   return value;
 }
@@ -475,21 +249,19 @@ function readHeaderRecord(value, field) {
  * @returns {ValidatedFetchRequest}
  */
 export function validateFetchRequest(value) {
-  if (!isPlainObject(value)) {
-    throw sdkFail('fetch request', 'must be a plain object', value);
-  }
-  checkClosedKeys(value, FETCH_REQUEST_KEYS, 'fetch request');
-  checkRequiredKeys(value, FETCH_REQUEST_REQUIRED_KEYS, 'fetch request');
+  const request = readSdkPayloadObject(value, 'fetch request');
+  checkClosedKeys(request, FETCH_REQUEST_KEYS, 'fetch request');
+  checkRequiredKeys(request, FETCH_REQUEST_REQUIRED_KEYS, 'fetch request');
 
-  const url = readHttpsUrl(value.url, 'url');
-  const method = readFetchMethod(value.method);
+  const url = readHttpsUrl(request.url, 'url');
+  const method = readFetchMethod(request.method);
   /** @type {Record<string, unknown>} */
-  const request = { url, method };
-  if ('headers' in value) {
-    request.headers = readHeaderRecord(value.headers, 'headers');
+  const validated = { url, method };
+  if ('headers' in request) {
+    validated.headers = readHeaderRecord(request.headers, 'headers');
   }
-  if ('body' in value) {
-    const body = value.body;
+  if ('body' in request) {
+    const body = request.body;
     if (typeof body !== 'string' || body.length > MAX_REQUEST_BODY_LENGTH) {
       throw sdkFail(
         'body',
@@ -497,10 +269,10 @@ export function validateFetchRequest(value) {
         body,
       );
     }
-    request.body = body;
+    validated.body = body;
   }
-  request.timeoutMs = readBoundedInteger(value.timeoutMs, 'timeoutMs', 1, MAX_TIMEOUT_MS);
-  return /** @type {ValidatedFetchRequest} */ (deepFreeze(request));
+  validated.timeoutMs = readBoundedInteger(request.timeoutMs, 'timeoutMs', 1, MAX_TIMEOUT_MS);
+  return /** @type {ValidatedFetchRequest} */ (deepFreeze(validated));
 }
 
 /**
@@ -511,15 +283,13 @@ export function validateFetchRequest(value) {
  * @returns {ValidatedFetchResponse}
  */
 export function validateFetchResponse(value) {
-  if (!isPlainObject(value)) {
-    throw sdkFail('fetch response', 'must be a plain object', value);
-  }
-  checkClosedKeys(value, FETCH_RESPONSE_KEYS, 'fetch response');
-  checkRequiredKeys(value, FETCH_RESPONSE_KEYS, 'fetch response');
+  const response = readSdkPayloadObject(value, 'fetch response');
+  checkClosedKeys(response, FETCH_RESPONSE_KEYS, 'fetch response');
+  checkRequiredKeys(response, FETCH_RESPONSE_KEYS, 'fetch response');
 
-  const status = readBoundedInteger(value.status, 'status', 100, 599);
-  const headers = readHeaderRecord(value.headers, 'headers');
-  const body = value.body;
+  const status = readBoundedInteger(response.status, 'status', 100, 599);
+  const headers = readHeaderRecord(response.headers, 'headers');
+  const body = response.body;
   if (typeof body !== 'string' || body.length > MAX_RESPONSE_BODY_LENGTH) {
     throw sdkFail(
       'body',
@@ -527,13 +297,13 @@ export function validateFetchResponse(value) {
       body,
     );
   }
-  const decisionId = value.decisionId;
+  const decisionId = response.decisionId;
   if (typeof decisionId !== 'string' || !DECISION_ID_PATTERN.test(decisionId)) {
     throw sdkFail('decisionId', 'must match the dec-0..f decision identifier shape', decisionId);
   }
   /** @type {ValidatedFetchResponse} */
-  const response = { status, headers, body, decisionId };
-  return /** @type {ValidatedFetchResponse} */ (deepFreeze(response));
+  const validated = { status, headers, body, decisionId };
+  return /** @type {ValidatedFetchResponse} */ (deepFreeze(validated));
 }
 
 /**

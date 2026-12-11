@@ -13,8 +13,8 @@
 
 import { deepFreeze } from '../manifest/canonical-json.mjs';
 import { sdkFail } from '../schema-error.mjs';
-import { cloneSdkJsonValue } from './fetch-proxy.mjs';
 import { wireDenial } from './errors.mjs';
+import { cloneSdkJsonValue, isPlainObject, readSdkPayloadObject } from './json-payload.mjs';
 
 /**
  * @typedef {Object} ValidatedUiFrame
@@ -53,17 +53,6 @@ const MAX_LIST_ITEMS = 64;
 const MAX_SPACER_SIZE = 64;
 const MAX_LABEL_KEY_LENGTH = 64;
 const MAX_GROUP_DEPTH = 8;
-
-/**
- * @param {unknown} value
- * @returns {value is Record<string, unknown>}
- */
-function isPlainObject(value) {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    return false;
-  }
-  return Object.getPrototypeOf(value) === Object.prototype;
-}
 
 /**
  * @param {Record<string, unknown>} record
@@ -407,22 +396,20 @@ function readNode(value, field, groupDepth) {
  * @returns {ValidatedUiFrame}
  */
 export function validateUiFrame(value) {
-  if (!isPlainObject(value)) {
-    throw sdkFail('ui frame', 'must be a plain object', value);
-  }
-  checkClosedKeys(value, UI_FRAME_KEYS, 'ui frame');
-  checkRequiredKeys(value, UI_FRAME_KEYS, 'ui frame');
+  const frame = readSdkPayloadObject(value, 'ui frame');
+  checkClosedKeys(frame, UI_FRAME_KEYS, 'ui frame');
+  checkRequiredKeys(frame, UI_FRAME_KEYS, 'ui frame');
 
-  const slot = value.slot;
+  const slot = frame.slot;
   if (typeof slot !== 'string' || !UI_SLOT_SET.has(slot)) {
     throw sdkFail('slot', `must be one of: ${UI_SLOTS.join(', ')}`, slot);
   }
-  const revision = readPositiveInteger(value.revision, 'revision');
-  const nodes = readNodeArray(value.nodes, 'nodes', 0);
+  const revision = readPositiveInteger(frame.revision, 'revision');
+  const nodes = readNodeArray(frame.nodes, 'nodes', 0);
 
   /** @type {ValidatedUiFrame} */
-  const frame = { slot, revision, nodes };
-  return /** @type {ValidatedUiFrame} */ (deepFreeze(frame));
+  const validated = { slot, revision, nodes };
+  return /** @type {ValidatedUiFrame} */ (deepFreeze(validated));
 }
 
 /**
@@ -438,21 +425,17 @@ export function validateUiFrame(value) {
  * @returns {void}
  */
 export function assertUiFrameQuotas(frame, quotas) {
-  if (!isPlainObject(frame)) {
-    throw sdkFail('frame', 'must be a validated ui frame object', frame);
-  }
-  if (!isPlainObject(quotas)) {
-    throw sdkFail('quotas', 'must be a plain quota record', quotas);
-  }
-  checkClosedKeys(quotas, QUOTA_KEYS, 'quotas');
-  checkRequiredKeys(quotas, QUOTA_KEYS, 'quotas');
-  const maxFrameBytes = readPositiveInteger(quotas.maxFrameBytes, 'quotas.maxFrameBytes');
-  const maxHz = readPositiveInteger(quotas.maxHz, 'quotas.maxHz');
-  const lastRevision = quotas.lastRevision;
+  const validatedFrame = readSdkPayloadObject(frame, 'frame');
+  const validatedQuotas = readSdkPayloadObject(quotas, 'quotas');
+  checkClosedKeys(validatedQuotas, QUOTA_KEYS, 'quotas');
+  checkRequiredKeys(validatedQuotas, QUOTA_KEYS, 'quotas');
+  const maxFrameBytes = readPositiveInteger(validatedQuotas.maxFrameBytes, 'quotas.maxFrameBytes');
+  const maxHz = readPositiveInteger(validatedQuotas.maxHz, 'quotas.maxHz');
+  const lastRevision = validatedQuotas.lastRevision;
   if (typeof lastRevision !== 'number' || !Number.isInteger(lastRevision) || lastRevision < 0) {
     throw sdkFail('quotas.lastRevision', 'must be a non-negative integer revision', lastRevision);
   }
-  const recentCommitTimestamps = quotas.recentCommitTimestamps;
+  const recentCommitTimestamps = validatedQuotas.recentCommitTimestamps;
   if (!Array.isArray(recentCommitTimestamps)) {
     throw sdkFail(
       'quotas.recentCommitTimestamps',
@@ -462,7 +445,7 @@ export function assertUiFrameQuotas(frame, quotas) {
   }
 
   // Serialized size in UTF-16 code units, matching the kv budget measure of this phase.
-  const serializedSize = JSON.stringify(frame).length;
+  const serializedSize = JSON.stringify(validatedFrame).length;
   if (serializedSize > maxFrameBytes) {
     throw wireDenial(
       'E_RATE_LIMITED',
@@ -471,7 +454,7 @@ export function assertUiFrameQuotas(frame, quotas) {
       `${serializedSize} code units against a ${maxFrameBytes} bound`,
     );
   }
-  const revision = frame.revision;
+  const revision = validatedFrame.revision;
   if (typeof revision !== 'number' || !Number.isInteger(revision) || revision < 1) {
     throw sdkFail('frame.revision', 'must be a positive integer', revision);
   }

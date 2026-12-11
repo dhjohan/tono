@@ -10,6 +10,7 @@
 
 import { deepFreeze } from '../manifest/canonical-json.mjs';
 import { sdkFail } from '../schema-error.mjs';
+import { readSdkPayloadObject } from './json-payload.mjs';
 
 /**
  * @typedef {Object} ValidatedConsoleEntry
@@ -26,17 +27,6 @@ const CONSOLE_ENTRY_KEYS = new Set(['level', 'message', 'pluginId', 'instanceEpo
 const IDENTIFIER_PATTERN = /^[a-z][a-z0-9-]{0,62}$/;
 const MAX_MESSAGE_LENGTH = 1024;
 const LEADING_PUNCTUATION = new Set(['"', "'", '(', '[', '{', '`', ',', ':', '=', '<']);
-
-/**
- * @param {unknown} value
- * @returns {value is Record<string, unknown>}
- */
-function isPlainObject(value) {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    return false;
-  }
-  return Object.getPrototypeOf(value) === Object.prototype;
-}
 
 /**
  * @param {Record<string, unknown>} record
@@ -198,21 +188,19 @@ function readPluginId(value) {
  * @returns {ValidatedConsoleEntry}
  */
 export function validateConsoleEntry(value) {
-  if (!isPlainObject(value)) {
-    throw sdkFail('console entry', 'must be a plain object', value);
-  }
-  checkClosedKeys(value, CONSOLE_ENTRY_KEYS, 'console entry');
-  checkRequiredKeys(value, CONSOLE_ENTRY_KEYS, 'console entry');
+  const entry = readSdkPayloadObject(value, 'console entry');
+  checkClosedKeys(entry, CONSOLE_ENTRY_KEYS, 'console entry');
+  checkRequiredKeys(entry, CONSOLE_ENTRY_KEYS, 'console entry');
 
-  const level = value.level;
+  const level = entry.level;
   if (typeof level !== 'string' || !CONSOLE_LEVEL_SET.has(level)) {
     throw sdkFail('level', `must be one of: ${CONSOLE_LEVELS.join(', ')}`, level);
   }
-  const message = readConsoleMessage(value.message);
-  const pluginId = readPluginId(value.pluginId);
-  const instanceEpoch = readPositiveInteger(value.instanceEpoch, 'instanceEpoch');
+  const message = readConsoleMessage(entry.message);
+  const pluginId = readPluginId(entry.pluginId);
+  const instanceEpoch = readPositiveInteger(entry.instanceEpoch, 'instanceEpoch');
 
   /** @type {ValidatedConsoleEntry} */
-  const entry = { level, message, pluginId, instanceEpoch };
-  return /** @type {ValidatedConsoleEntry} */ (deepFreeze(entry));
+  const validated = { level, message, pluginId, instanceEpoch };
+  return /** @type {ValidatedConsoleEntry} */ (deepFreeze(validated));
 }

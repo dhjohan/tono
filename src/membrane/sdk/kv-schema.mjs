@@ -10,8 +10,8 @@
 
 import { deepFreeze } from '../manifest/canonical-json.mjs';
 import { sdkFail } from '../schema-error.mjs';
-import { cloneSdkJsonValue } from './fetch-proxy.mjs';
 import { wireDenial } from './errors.mjs';
+import { cloneSdkJsonValue, readSdkPayloadObject } from './json-payload.mjs';
 
 /**
  * @typedef {Object} ValidatedKvOperation
@@ -34,17 +34,6 @@ const KV_PER_OPERATION_KEYS = new Map([
   ['delete', new Set(['op', 'key', 'instanceEpoch'])],
   ['list', new Set(['op', 'prefix', 'instanceEpoch'])],
 ]);
-
-/**
- * @param {unknown} value
- * @returns {value is Record<string, unknown>}
- */
-function isPlainObject(value) {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    return false;
-  }
-  return Object.getPrototypeOf(value) === Object.prototype;
-}
 
 /**
  * @param {Record<string, unknown>} record
@@ -118,15 +107,13 @@ function readKvKey(value, field) {
  * @returns {ValidatedKvOperation}
  */
 export function validateKvOperation(value) {
-  if (!isPlainObject(value)) {
-    throw sdkFail('kv operation', 'must be a plain object', value);
-  }
-  checkClosedKeys(value, KV_OPERATION_KEYS, 'kv operation');
-  checkRequiredKeys(value, new Set(['op', 'instanceEpoch']), 'kv operation');
+  const payload = readSdkPayloadObject(value, 'kv operation');
+  checkClosedKeys(payload, KV_OPERATION_KEYS, 'kv operation');
+  checkRequiredKeys(payload, new Set(['op', 'instanceEpoch']), 'kv operation');
 
-  const op = readKvOperation(value.op);
+  const op = readKvOperation(payload.op);
   const perOperationKeys = /** @type {Set<string>} */ (KV_PER_OPERATION_KEYS.get(op));
-  checkClosedKeys(value, perOperationKeys, 'kv operation');
+  checkClosedKeys(payload, perOperationKeys, 'kv operation');
   /** @type {Set<string>} */
   const requiredKeys = new Set();
   for (const key of perOperationKeys) {
@@ -134,20 +121,20 @@ export function validateKvOperation(value) {
       requiredKeys.add(key);
     }
   }
-  checkRequiredKeys(value, requiredKeys, 'kv operation');
+  checkRequiredKeys(payload, requiredKeys, 'kv operation');
 
   /** @type {Record<string, unknown>} */
   const operation = { op };
-  if ('key' in value) {
-    operation.key = readKvKey(value.key, 'key');
+  if ('key' in payload) {
+    operation.key = readKvKey(payload.key, 'key');
   }
-  if ('value' in value) {
-    operation.value = deepFreeze(cloneSdkJsonValue(value.value, 'value'));
+  if ('value' in payload) {
+    operation.value = deepFreeze(payload.value);
   }
-  if ('prefix' in value) {
-    operation.prefix = readKvKey(value.prefix, 'prefix');
+  if ('prefix' in payload) {
+    operation.prefix = readKvKey(payload.prefix, 'prefix');
   }
-  operation.instanceEpoch = readPositiveInteger(value.instanceEpoch, 'instanceEpoch');
+  operation.instanceEpoch = readPositiveInteger(payload.instanceEpoch, 'instanceEpoch');
   return /** @type {ValidatedKvOperation} */ (deepFreeze(operation));
 }
 
@@ -155,8 +142,9 @@ export function validateKvOperation(value) {
  * Check one serialized value against the remaining per-instance byte budget. An
  * over-budget write is an `E_RATE_LIMITED` budget failure (transient), not a durable
  * denial. The size measure is the JSON serialization length, matching the kv budget
- * accounting of this phase. Non-serializable values (undefined, functions, symbols,
- * bigint, cyclic structures) are validator failures, not budget failures.
+ * accounting of this phase. Values are strict-clone validated first, so functions,
+ * symbols, undefined, bigint, class instances, sparse arrays, accessors, and cyclic
+ * structures are validator failures, not quota accounting.
  *
  * @param {number} currentBytes
  * @param {unknown} value
@@ -170,15 +158,8 @@ export function assertKvBudgetAllowed(currentBytes, value, maxBytes) {
   if (typeof maxBytes !== 'number' || !Number.isInteger(maxBytes) || maxBytes < 1) {
     throw sdkFail('maxBytes', 'must be a positive integer byte bound', maxBytes);
   }
-  /** @type {string | undefined} */
-  let serialized;
-  try {
-    serialized = JSON.stringify(value);
-  } catch {
-    // Cyclic and bigint values throw during serialization: they cannot cross the
-    // boundary, so they are validator failures, never quota accounting.
-    throw sdkFail('value', 'must be a JSON-safe value', value);
-  }
+  const safeValue = cloneSdkJsonValue(value, 'value');
+  const serialized = JSON.stringify(safeValue);
   if (serialized === undefined) {
     throw sdkFail('value', 'must be a JSON-safe value', value);
   }

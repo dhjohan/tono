@@ -11,6 +11,7 @@
 import { deepFreeze } from '../manifest/canonical-json.mjs';
 import { sdkFail } from '../schema-error.mjs';
 import { wireDenial } from './errors.mjs';
+import { readSdkPayloadObject } from './json-payload.mjs';
 
 /**
  * @typedef {Object} ValidatedAbortEvent
@@ -83,17 +84,15 @@ function readPositiveInteger(value, field) {
  * @returns {ValidatedAbortEvent}
  */
 export function validateAbortEvent(value) {
-  if (!isPlainObject(value)) {
-    throw sdkFail('abort event', 'must be a plain object', value);
-  }
-  checkClosedKeys(value, ABORT_EVENT_KEYS, 'abort event');
-  checkRequiredKeys(value, ABORT_EVENT_KEYS, 'abort event');
+  const payload = readSdkPayloadObject(value, 'abort event');
+  checkClosedKeys(payload, ABORT_EVENT_KEYS, 'abort event');
+  checkRequiredKeys(payload, ABORT_EVENT_KEYS, 'abort event');
 
-  const requestId = value.requestId;
+  const requestId = payload.requestId;
   if (typeof requestId !== 'string' || !REQUEST_ID_PATTERN.test(requestId)) {
     throw sdkFail('requestId', 'must match the r-0..f request identifier shape', requestId);
   }
-  const reason = value.reason;
+  const reason = payload.reason;
   if (
     typeof reason !== 'string' ||
     reason.length < 1 ||
@@ -107,7 +106,7 @@ export function validateAbortEvent(value) {
       reason,
     );
   }
-  const instanceEpoch = readPositiveInteger(value.instanceEpoch, 'instanceEpoch');
+  const instanceEpoch = readPositiveInteger(payload.instanceEpoch, 'instanceEpoch');
 
   /** @type {ValidatedAbortEvent} */
   const event = { requestId, reason, instanceEpoch };

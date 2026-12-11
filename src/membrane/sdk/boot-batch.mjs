@@ -19,10 +19,11 @@
  * these are payload schemas only.
  */
 
-import { cloneJsonValue, deepFreeze } from '../manifest/canonical-json.mjs';
-import { SchemaError, sdkFail } from '../schema-error.mjs';
+import { deepFreeze } from '../manifest/canonical-json.mjs';
+import { sdkFail } from '../schema-error.mjs';
 import { validateCapabilityRequest } from './capability-request.mjs';
 import { validateToolRegistrationBatch } from './tool-register.mjs';
+import { isPlainObject, readSdkPayloadObject } from './json-payload.mjs';
 
 /**
  * @typedef {import('./capability-request.mjs').CapabilityRequest} CapabilityRequest
@@ -67,41 +68,6 @@ export const HOOK_NAMES = /** @type {readonly HookName[]} */ (
 const HOOK_NAME_SET = new Set(HOOK_NAMES);
 const BATCH_KEYS = new Set(['capabilities', 'hooks', 'registrations', 'initialFrame']);
 const BATCH_REQUIRED_KEYS = new Set(['capabilities', 'hooks', 'registrations']);
-
-/**
- * @param {unknown} value
- * @returns {value is Record<string, unknown>}
- */
-function isPlainObject(value) {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    return false;
-  }
-  return Object.getPrototypeOf(value) === Object.prototype;
-}
-
-/**
- * Read one SDK payload as an owned plain-object clone. The value must be a plain object
- * and is deep-cloned with `cloneJsonValue` semantics, so functions, class instances,
- * accessor properties, and forbidden keys are rejected anywhere in the payload. Every
- * failure is an `sdkFail` at stage `sdk`.
- *
- * @param {unknown} value
- * @param {string} field
- * @returns {Record<string, unknown>}
- */
-function readPayloadObject(value, field) {
-  if (!isPlainObject(value)) {
-    throw sdkFail(field, 'must be a plain object', value);
-  }
-  try {
-    return /** @type {Record<string, unknown>} */ (cloneJsonValue(value, 'rpc'));
-  } catch (error) {
-    if (error instanceof SchemaError) {
-      throw sdkFail(field, 'must contain only plain JSON data', value);
-    }
-    throw error;
-  }
-}
 
 /**
  * @param {Record<string, unknown>} record
@@ -175,7 +141,7 @@ function compareCapabilityRequests(a, b) {
  * @returns {BootInitialFrame}
  */
 function validateInitialFrameEnvelope(value, field) {
-  const frame = readPayloadObject(value, field);
+  const frame = readSdkPayloadObject(value, field);
   if (!('slot' in frame)) {
     throw sdkFail(`${field}.slot`, 'is required', undefined);
   }
@@ -223,7 +189,7 @@ function validateInitialFrameEnvelope(value, field) {
  */
 export function validateBootBatch(value, options) {
   const field = 'boot batch';
-  const input = readPayloadObject(value, field);
+  const input = readSdkPayloadObject(value, field);
   checkClosedKeys(input, BATCH_KEYS, field);
   checkRequiredKeys(input, BATCH_REQUIRED_KEYS, field);
 

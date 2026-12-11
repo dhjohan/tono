@@ -34,6 +34,13 @@ import {
   validateFetchRequest,
   validateFetchResponse,
 } from './fetch-proxy.mjs';
+import {
+  assertPlainStructuralShape,
+  cloneSdkJsonValue,
+  isPlainObject,
+  readSdkPayloadObject,
+} from './json-payload.mjs';
+import { validateSdkEgressTarget } from './sdk-dns-host.mjs';
 import { assertKvBudgetAllowed, validateKvOperation } from './kv-schema.mjs';
 import { TOOL_NAME_PATTERN, validateToolRegistrationBatch } from './tool-register.mjs';
 import { assertUiFrameQuotas, validateUiFrame } from './ui-frame.mjs';
@@ -132,11 +139,7 @@ const UI_LIMIT_KEYS = new Set(['maxFrameBytes', 'maxHz']);
 const UI_DECISION_KEYS = new Set(['decision', 'decisionId', 'reason']);
 const UI_DECISION_VALUES = new Set(['committed', 'dropped']);
 const IDENTIFIER_PATTERN = /^[a-z][a-z0-9-]{0,62}$/;
-const DNS_HOST_PATTERN =
-  /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?)*$/;
-const PORT_PATTERN = /^[1-9][0-9]{0,4}$/;
 const DECISION_ID_PATTERN = /^dec-[0-9a-f]{16}$/;
-const MAX_PORT = 65535;
 const MAX_KV_MAX_BYTES = 16777216;
 const MAX_FRAME_BYTES = 65536;
 const MAX_HZ = 10;
@@ -153,17 +156,6 @@ const WIRE_DENIAL_CODES = new Set([
   'E_TRAP_DESTROYED',
   'E_GUEST_QUARANTINED',
 ]);
-
-/**
- * @param {unknown} value
- * @returns {value is Record<string, unknown>}
- */
-function isPlainObject(value) {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    return false;
-  }
-  return Object.getPrototypeOf(value) === Object.prototype;
-}
 
 /**
  * @param {Record<string, unknown>} record
@@ -247,35 +239,33 @@ function readToolName(entry, field) {
 }
 
 /**
- * Validate one approved `host:port` egress entry: a fully qualified lowercase DNS host and
- * a canonical decimal port in [1, 65535]. Noncanonical port spellings are rejected, never
- * normalized.
+ * Read a list of unique validated strings. The caller list is strict-cloned before any
+ * entry is read, so accessor, hidden, symbol-keyed, and non-JSON entries fail closed.
  *
- * @param {unknown} entry
+ * @param {unknown} value
  * @param {string} field
- * @returns {string}
+ * @param {(entry: unknown, entryField: string) => string} readEntry
+ * @returns {string[]}
  */
-function readEgressEntry(entry, field) {
-  if (typeof entry !== 'string') {
-    throw sdkFail(field, 'must be a host:port string', entry);
+function readUniqueStringList(value, field, readEntry) {
+  const entries = cloneSdkJsonValue(value, field);
+  if (!Array.isArray(entries)) {
+    throw sdkFail(field, 'must be an array of strings', entries);
   }
-  const separator = entry.lastIndexOf(':');
-  if (separator <= 0 || separator === entry.length - 1) {
-    throw sdkFail(field, 'must be in host:port form', entry);
+  /** @type {Set<string>} */
+  const seen = new Set();
+  /** @type {string[]} */
+  const validated = [];
+  for (let index = 0; index < entries.length; index += 1) {
+    const entryField = `${field}[${index}]`;
+    const entry = readEntry(entries[index], entryField);
+    if (seen.has(entry)) {
+      throw sdkFail(entryField, 'must be unique within the list', entry);
+    }
+    seen.add(entry);
+    validated.push(entry);
   }
-  const host = entry.slice(0, separator);
-  if (!DNS_HOST_PATTERN.test(host) || !host.includes('.')) {
-    throw sdkFail(`${field} host`, 'must be a fully qualified lowercase DNS host name', host);
-  }
-  const portText = entry.slice(separator + 1);
-  if (!PORT_PATTERN.test(portText)) {
-    throw sdkFail(field, `port must be an integer in [1, ${MAX_PORT}]`, entry);
-  }
-  const port = Number(portText);
-  if (port < 1 || port > MAX_PORT) {
-    throw sdkFail(field, `port must be an integer in [1, ${MAX_PORT}]`, entry);
-  }
-  return entry;
+  return validated;
 }
 
 /**
@@ -291,34 +281,6 @@ function readScopeToken(entry, field) {
 }
 
 /**
- * Read a list of unique validated strings.
- *
- * @param {unknown} value
- * @param {string} field
- * @param {(entry: unknown, entryField: string) => string} readEntry
- * @returns {string[]}
- */
-function readUniqueStringList(value, field, readEntry) {
-  if (!Array.isArray(value)) {
-    throw sdkFail(field, 'must be an array of strings', value);
-  }
-  /** @type {Set<string>} */
-  const seen = new Set();
-  /** @type {string[]} */
-  const entries = [];
-  for (let index = 0; index < value.length; index += 1) {
-    const entryField = `${field}[${index}]`;
-    const entry = readEntry(value[index], entryField);
-    if (seen.has(entry)) {
-      throw sdkFail(entryField, 'must be unique within the list', entry);
-    }
-    seen.add(entry);
-    entries.push(entry);
-  }
-  return entries;
-}
-
-/**
  * Read the transport: the only crossing point. It must be a plain object carrying exactly
  * one `send` function; the session object itself never exposes it.
  *
@@ -327,12 +289,11 @@ function readUniqueStringList(value, field, readEntry) {
  * @returns {GuestTransport}
  */
 function readTransport(value, field) {
-  if (!isPlainObject(value)) {
-    throw sdkFail(field, 'must be a plain object with a send method', value);
-  }
-  checkClosedKeys(value, TRANSPORT_KEYS, field);
-  checkRequiredKeys(value, TRANSPORT_KEYS, field);
-  const send = value.send;
+  assertPlainStructuralShape(value, field);
+  checkClosedKeys(/** @type {Record<string, unknown>} */ (value), TRANSPORT_KEYS, field);
+  checkRequiredKeys(/** @type {Record<string, unknown>} */ (value), TRANSPORT_KEYS, field);
+  const record = /** @type {Record<string, unknown>} */ (value);
+  const send = record.send;
   if (typeof send !== 'function') {
     throw sdkFail(`${field}.send`, 'must be a function', send);
   }
@@ -345,16 +306,14 @@ function readTransport(value, field) {
  * @returns {FsScopes}
  */
 function readFsScopes(value, field) {
-  if (!isPlainObject(value)) {
-    throw sdkFail(field, 'must be a plain object', value);
-  }
-  checkClosedKeys(value, FS_SCOPE_KEYS, field);
-  checkRequiredKeys(value, FS_SCOPE_KEYS, field);
-  const scopes = {
-    read: readUniqueStringList(value.read, `${field}.read`, readScopeToken),
-    write: readUniqueStringList(value.write, `${field}.write`, readScopeToken),
+  const scopes = readSdkPayloadObject(value, field);
+  checkClosedKeys(scopes, FS_SCOPE_KEYS, field);
+  checkRequiredKeys(scopes, FS_SCOPE_KEYS, field);
+  const validated = {
+    read: readUniqueStringList(scopes.read, `${field}.read`, readScopeToken),
+    write: readUniqueStringList(scopes.write, `${field}.write`, readScopeToken),
   };
-  return /** @type {FsScopes} */ (deepFreeze(scopes));
+  return /** @type {FsScopes} */ (deepFreeze(validated));
 }
 
 /**
@@ -363,21 +322,19 @@ function readFsScopes(value, field) {
  * @returns {UiLimits}
  */
 function readUiLimits(value, field) {
-  if (!isPlainObject(value)) {
-    throw sdkFail(field, 'must be a plain object', value);
-  }
-  checkClosedKeys(value, UI_LIMIT_KEYS, field);
-  checkRequiredKeys(value, UI_LIMIT_KEYS, field);
-  const limits = {
+  const limits = readSdkPayloadObject(value, field);
+  checkClosedKeys(limits, UI_LIMIT_KEYS, field);
+  checkRequiredKeys(limits, UI_LIMIT_KEYS, field);
+  const validated = {
     maxFrameBytes: readBoundedInteger(
-      value.maxFrameBytes,
+      limits.maxFrameBytes,
       `${field}.maxFrameBytes`,
       1,
       MAX_FRAME_BYTES,
     ),
-    maxHz: readBoundedInteger(value.maxHz, `${field}.maxHz`, 1, MAX_HZ),
+    maxHz: readBoundedInteger(limits.maxHz, `${field}.maxHz`, 1, MAX_HZ),
   };
-  return /** @type {UiLimits} */ (deepFreeze(limits));
+  return /** @type {UiLimits} */ (deepFreeze(validated));
 }
 
 /**
@@ -389,16 +346,14 @@ function readUiLimits(value, field) {
  */
 function validateUiCommitDecision(value) {
   const field = 'ui commit decision';
-  if (!isPlainObject(value)) {
-    throw sdkFail(field, 'must be a plain object', value);
-  }
-  checkClosedKeys(value, UI_DECISION_KEYS, field);
-  checkRequiredKeys(value, new Set(['decision', 'decisionId']), field);
-  const decision = value.decision;
+  const record = readSdkPayloadObject(value, field);
+  checkClosedKeys(record, UI_DECISION_KEYS, field);
+  checkRequiredKeys(record, new Set(['decision', 'decisionId']), field);
+  const decision = record.decision;
   if (typeof decision !== 'string' || !UI_DECISION_VALUES.has(decision)) {
     throw sdkFail(`${field}.decision`, 'must be one of: committed, dropped', decision);
   }
-  const decisionId = value.decisionId;
+  const decisionId = record.decisionId;
   if (typeof decisionId !== 'string' || !DECISION_ID_PATTERN.test(decisionId)) {
     throw sdkFail(
       `${field}.decisionId`,
@@ -407,9 +362,9 @@ function validateUiCommitDecision(value) {
     );
   }
   /** @type {UiCommitDecision} */
-  const record = { decision: /** @type {'committed' | 'dropped'} */ (decision), decisionId };
-  if ('reason' in value) {
-    const reason = value.reason;
+  const validated = { decision: /** @type {'committed' | 'dropped'} */ (decision), decisionId };
+  if ('reason' in record) {
+    const reason = record.reason;
     if (
       typeof reason !== 'string' ||
       reason.length < 1 ||
@@ -423,9 +378,9 @@ function validateUiCommitDecision(value) {
         reason,
       );
     }
-    record.reason = reason;
+    validated.reason = reason;
   }
-  return /** @type {UiCommitDecision} */ (deepFreeze(record));
+  return /** @type {UiCommitDecision} */ (deepFreeze(validated));
 }
 
 /**
@@ -472,6 +427,7 @@ function readIncomingFrame(raw, expectedId, method) {
   if (!isPlainObject(raw)) {
     throw sdkFail('transport response', 'must be a plain membrane.v1 frame object', raw);
   }
+  assertPlainStructuralShape(raw, 'transport response');
   /** @type {ValidatedFrame} */
   let response;
   try {
@@ -528,6 +484,7 @@ export function createGuestSession(options) {
   if (!isPlainObject(options)) {
     throw sdkFail(field, 'must be a plain object', options);
   }
+  assertPlainStructuralShape(options, field);
   checkClosedKeys(options, OPTIONS_KEYS, field);
   checkRequiredKeys(options, OPTIONS_REQUIRED_KEYS, field);
   const pluginId = readPluginId(options.pluginId, `${field}.pluginId`);
@@ -541,7 +498,7 @@ export function createGuestSession(options) {
   const egressEntries = readUniqueStringList(
     options.egressEntries,
     `${field}.egressEntries`,
-    readEgressEntry,
+    validateSdkEgressTarget,
   );
   const fsScopes = readFsScopes(options.fsScopes, `${field}.fsScopes`);
   const kvMaxBytes =

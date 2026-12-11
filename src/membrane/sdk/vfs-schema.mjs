@@ -10,6 +10,7 @@
 import { deepFreeze } from '../manifest/canonical-json.mjs';
 import { sdkFail } from '../schema-error.mjs';
 import { wireDenial } from './errors.mjs';
+import { isPlainObject, readSdkPayloadObject } from './json-payload.mjs';
 
 /**
  * @typedef {Object} ValidatedVfsOperation
@@ -31,17 +32,6 @@ const WRITE_OPERATIONS = new Set(['writeFile', 'mkdir', 'delete']);
 const ENTRY_OVERWRITING_OPERATIONS = new Set(['writeFile', 'delete']);
 const ENTRY_EXTENSION_PATTERN = /\.(?:mjs|cjs)$/;
 const DRIVE_SEGMENT_PATTERN = /^[A-Za-z]:$/;
-
-/**
- * @param {unknown} value
- * @returns {value is Record<string, unknown>}
- */
-function isPlainObject(value) {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    return false;
-  }
-  return Object.getPrototypeOf(value) === Object.prototype;
-}
 
 /**
  * @param {Record<string, unknown>} record
@@ -180,19 +170,17 @@ function assertNotEntryShape(path, op) {
  * @returns {ValidatedVfsOperation}
  */
 export function validateVfsOperation(value) {
-  if (!isPlainObject(value)) {
-    throw sdkFail('vfs operation', 'must be a plain object', value);
-  }
-  checkClosedKeys(value, VFS_OPERATION_KEYS, 'vfs operation');
-  checkRequiredKeys(value, VFS_OPERATION_KEYS, 'vfs operation');
+  const payload = readSdkPayloadObject(value, 'vfs operation');
+  checkClosedKeys(payload, VFS_OPERATION_KEYS, 'vfs operation');
+  checkRequiredKeys(payload, VFS_OPERATION_KEYS, 'vfs operation');
 
-  const op = readVfsOperation(value.op);
-  const scope = readVfsScope(value.scope);
-  const path = readVfsPath(value.path, 'path');
+  const op = readVfsOperation(payload.op);
+  const scope = readVfsScope(payload.scope);
+  const path = readVfsPath(payload.path, 'path');
   if (ENTRY_OVERWRITING_OPERATIONS.has(op)) {
     assertNotEntryShape(path, op);
   }
-  const instanceEpoch = readPositiveInteger(value.instanceEpoch, 'instanceEpoch');
+  const instanceEpoch = readPositiveInteger(payload.instanceEpoch, 'instanceEpoch');
 
   /** @type {ValidatedVfsOperation} */
   const operation = { op, scope, path, instanceEpoch };

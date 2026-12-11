@@ -10,12 +10,12 @@
  * Two documented, narrow exceptions keep the guards free of false positives on
  * legitimate SDK code:
  *
- * - `node:net` may appear only as `import { isIP } from 'node:net'` in the two
- *   DNS-host validators (`capability-request.mjs`, `fetch-proxy.mjs`), mirroring the
- *   manifest schema: `isIP` is a pure string classifier, not a socket API. Every other
- *   `node:net` occurrence, and every socket-capable form (`createConnection(`,
- *   `createServer(`, `new WebSocket`, `new XMLHttpRequest`), is forbidden, so only the
- *   single-identifier import can ever satisfy this exception.
+ * - `node:net` is forbidden in every SDK source. The pure `isIP` classifier lives in the
+ *   shared membrane dependency leaf `src/membrane/dns-host.mjs`; the SDK imports the
+ *   stage-aware `validateSdkDnsHost`/`validateSdkEgressTarget` wrappers from
+ *   `sdk-dns-host.mjs`, never a socket API. Every socket-capable form
+ *   (`createConnection(`, `createServer(`, `new WebSocket`, `new XMLHttpRequest`) is
+ *   separately forbidden.
  * - `fetch(` is not substring-checked: the validator name `validateFetchRequest` and
  *   payload text legitimately contain that word shape. Actual egress capability is
  *   guarded instead by the absence of the network modules and the socket call forms.
@@ -41,11 +41,19 @@ import { validateConsoleEntry } from '../../src/membrane/sdk/console-capture.mjs
 import { SdkWireError, wireDenial } from '../../src/membrane/sdk/errors.mjs';
 import {
   assertEgressAllowed,
-  cloneSdkJsonValue,
   validateFetchRequest,
   validateFetchResponse,
 } from '../../src/membrane/sdk/fetch-proxy.mjs';
 import { assertKvBudgetAllowed, validateKvOperation } from '../../src/membrane/sdk/kv-schema.mjs';
+import {
+  assertPlainStructuralShape,
+  cloneSdkJsonValue,
+  readSdkPayloadObject,
+} from '../../src/membrane/sdk/json-payload.mjs';
+import {
+  validateSdkDnsHost,
+  validateSdkEgressTarget,
+} from '../../src/membrane/sdk/sdk-dns-host.mjs';
 import { validateToolRegistrationBatch } from '../../src/membrane/sdk/tool-register.mjs';
 import { assertUiFrameQuotas, validateUiFrame } from '../../src/membrane/sdk/ui-frame.mjs';
 import { assertVfsScopeAllowed, validateVfsOperation } from '../../src/membrane/sdk/vfs-schema.mjs';
@@ -62,7 +70,9 @@ const SDK_SOURCE_FILES = [
   '../../src/membrane/sdk/console-capture.mjs',
   '../../src/membrane/sdk/errors.mjs',
   '../../src/membrane/sdk/fetch-proxy.mjs',
+  '../../src/membrane/sdk/json-payload.mjs',
   '../../src/membrane/sdk/kv-schema.mjs',
+  '../../src/membrane/sdk/sdk-dns-host.mjs',
   '../../src/membrane/sdk/session.mjs',
   '../../src/membrane/sdk/tool-register.mjs',
   '../../src/membrane/sdk/ui-frame.mjs',
@@ -129,6 +139,8 @@ const VALIDATOR_FILE_EXPORTS = new Map([
     { assertEgressAllowed, cloneSdkJsonValue, validateFetchRequest, validateFetchResponse },
   ],
   ['kv-schema.mjs', { assertKvBudgetAllowed, validateKvOperation }],
+  ['json-payload.mjs', { assertPlainStructuralShape, cloneSdkJsonValue, readSdkPayloadObject }],
+  ['sdk-dns-host.mjs', { validateSdkDnsHost, validateSdkEgressTarget }],
   ['tool-register.mjs', { validateToolRegistrationBatch }],
   ['ui-frame.mjs', { assertUiFrameQuotas, validateUiFrame }],
   ['vfs-schema.mjs', { assertVfsScopeAllowed, validateVfsOperation }],
@@ -136,13 +148,6 @@ const VALIDATOR_FILE_EXPORTS = new Map([
 
 /** The exact `sdkFail` import every validator file must carry. */
 const SDK_FAIL_IMPORT = /^import\s*\{[^}]*\bsdkFail\b[^}]*\}\s*from\s*'\.\.\/schema-error\.mjs';$/m;
-
-/**
- * The only permitted shape of a `node:net` reference: a named import of the pure
- * `isIP` classifier, and only in the DNS-host validators.
- */
-const ISIP_IMPORT = /^import\s*\{\s*isIP\s*\}\s*from\s*'node:net';$/m;
-const NODE_NET_ISIP_FILES = new Set(['capability-request.mjs', 'fetch-proxy.mjs']);
 
 /**
  * @param {string} relativePath
@@ -189,22 +194,15 @@ test('sdk modules never evaluate, require, spawn, or reach the host process', ()
   }
 });
 
-test('node:net appears only as the pure isIP import in the DNS-host validators', () => {
+test('sdk modules never import node:net directly', () => {
   for (const file of SDK_SOURCE_FILES) {
-    const name = basename(file);
     const source = stripComments(read(file));
-    const occurrences = source.match(/node:net/g) ?? [];
 
-    if (NODE_NET_ISIP_FILES.has(name)) {
-      assert.equal(occurrences.length, 1, `${name} must reference node:net exactly once`);
-      assert.match(
-        source,
-        ISIP_IMPORT,
-        `${name} may import only isIP from node:net, never a socket API`,
-      );
-    } else {
-      assert.equal(occurrences.length, 0, `${name} must not reference node:net`);
-    }
+    assert.equal(
+      source.includes('node:net'),
+      false,
+      `${file} must not reference node:net; DNS classification belongs to the membrane leaf`,
+    );
   }
 });
 
