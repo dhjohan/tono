@@ -45,9 +45,8 @@ fix/membrane-canonical-ingestion canonical ingestion remediation: merged
 fix/bootstrap-evidence-contract bootstrap evidence contract: merged
 ```
 
-The `feat/guest-sdk-core` guest SDK schema slice is present on the
-`feat/guest-sdk-core` branch and included in `sec/membrane-regression-hardening`. It
-remains pending review and is not merged into `main`.
+The `feat/guest-sdk-core` guest SDK schema slice is merged into `main`
+(`sec/membrane-regression-hardening`, PR #19).
 
 Current lifecycle evidence covers:
 
