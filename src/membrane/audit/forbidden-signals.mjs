@@ -36,6 +36,9 @@ const FINDING_IDS = Object.freeze([
 const MAX_EVIDENCE_BYTES = 200;
 
 const NATIVE_ARTIFACT_PATTERN = /(^|[/\\])[\w.-]+\.node($|[/\\"'])/;
+// Template literal chunks carry their delimiters and escaped interpolation
+// braces, so the acceptable boundary characters differ from string literals.
+const TEMPLATE_NATIVE_PATTERN = /(^|[`\s"'({,=:/\\])[\w.-]+\.node($|[`\s"')\]}<>,;:?\\])/;
 
 /**
  * Sorted unique finding IDs for a taxonomy set.
@@ -132,6 +135,20 @@ function finding(id, token, evidenceLine) {
 }
 
 /**
+ * Detect a native addon artifact reference inside template literal text. A path
+ * is only expressible as text, and template chunks are not string literals, so
+ * the documented exception in `docs/static-audit-spec.md` §4 covers both token
+ * kinds.
+ *
+ * @param {ScanToken} token
+ * @returns {boolean}
+ */
+function templateNativeArtifact(token) {
+  const text = token.value.replace(/\\/g, '');
+  return TEMPLATE_NATIVE_PATTERN.test(text);
+}
+
+/**
  * Detect forbidden signals in a conservative token stream.
  *
  * @param {ScanToken[]} tokens tokens from `scanJavaScriptSource`
@@ -167,6 +184,13 @@ export function detectForbiddenSignals(tokens, sourceLines) {
       continue;
     }
 
+    if (token.type === 'template-chunk') {
+      if (templateNativeArtifact(token)) {
+        findings.push(finding('SA-NATIVE-ADDON', token, evidenceLine));
+      }
+      continue;
+    }
+
     if (token.type !== 'identifier') {
       continue;
     }
@@ -182,9 +206,29 @@ export function detectForbiddenSignals(tokens, sourceLines) {
       return previous !== null && previous.type === 'punct' && previous.value === '.';
     }
 
+    /**
+     * True when this identifier is the right-hand side of a known global
+     * object's property access, for example `globalThis.fetch` or
+     * `window.eval`. Property access through these aliases is still global
+     * access, so the class applies.
+     *
+     * @returns {boolean}
+     */
+    function aliasedFromGlobal() {
+      if (!precededByDot()) {
+        return false;
+      }
+      const beforeDot = at(index - 2);
+      return (
+        beforeDot !== null &&
+        beforeDot.type === 'identifier' &&
+        (beforeDot.value === 'globalThis' || beforeDot.value === 'window')
+      );
+    }
+
     switch (token.value) {
       case 'eval':
-        if (!precededByDot()) {
+        if (!precededByDot() || aliasedFromGlobal()) {
           findings.push(finding('SA-DYNAMIC-EVAL', token, evidenceLine));
         }
         break;
@@ -208,12 +252,7 @@ export function detectForbiddenSignals(tokens, sourceLines) {
           break;
         }
         if (precededByDot()) {
-          const beforeDot = at(index - 2);
-          const isGlobalThis =
-            beforeDot !== null &&
-            beforeDot.type === 'identifier' &&
-            beforeDot.value === 'globalThis';
-          if (isGlobalThis) {
+          if (aliasedFromGlobal()) {
             findings.push(finding('SA-PROCESS-GLOBAL', token, evidenceLine));
           }
           break;
@@ -235,13 +274,13 @@ export function detectForbiddenSignals(tokens, sourceLines) {
       case 'fetch':
       case 'XMLHttpRequest':
       case 'WebSocket':
-        if (!precededByDot()) {
+        if (!precededByDot() || aliasedFromGlobal()) {
           findings.push(finding('SA-NETWORK-DIRECT', token, evidenceLine));
         }
         break;
       case 'Worker':
       case 'MessageChannel':
-        if (!precededByDot()) {
+        if (!precededByDot() || aliasedFromGlobal()) {
           findings.push(finding('SA-WORKER-THREAD', token, evidenceLine));
         }
         break;

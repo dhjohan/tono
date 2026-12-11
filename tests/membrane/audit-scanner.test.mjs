@@ -167,6 +167,30 @@ test('an escaped node: specifier string still decodes and flags', () => {
   assert.deepEqual(signalsIn(text), ['SA-IMPORT-BUILTIN']);
 });
 
+test('globalThis and window aliases do not bypass the classes', () => {
+  assert.deepEqual(signalsIn('export const r = globalThis.fetch("/x");'), ['SA-NETWORK-DIRECT']);
+  assert.deepEqual(signalsIn('export const r = window.eval("1+1");'), ['SA-DYNAMIC-EVAL']);
+  assert.deepEqual(signalsIn('export const e = globalThis.process.env;'), ['SA-PROCESS-GLOBAL']);
+  assert.deepEqual(signalsIn('export const e = window.process.env;'), ['SA-PROCESS-GLOBAL']);
+  assert.deepEqual(signalsIn('export const s = new globalThis.WebSocket("/ws");'), [
+    'SA-NETWORK-DIRECT',
+  ]);
+  assert.deepEqual(signalsIn('export const w = new window.Worker("a");'), ['SA-WORKER-THREAD']);
+});
+
+test('ordinary property access still does not raise a class', () => {
+  assert.deepEqual(signalsIn('export const r = client.fetch("/x");'), []);
+  assert.deepEqual(signalsIn('export const e = host.process;'), []);
+  assert.deepEqual(signalsIn('export const f = obj.eval("1+1");'), []);
+});
+
+test('native addon paths inside template literal text are flagged', () => {
+  assert.deepEqual(signalsIn('const p = `./build/addon.node`;\nexport default p;'), [
+    'SA-NATIVE-ADDON',
+  ]);
+  assert.deepEqual(signalsIn('const q = `./build/bundle.mjs`;\nexport default q;'), []);
+});
+
 test('sanitizeEvidenceLine caps length and redacts absolute paths', () => {
   const line = 'const p = "C:\\Users\\PC\\secrets.txt" + "/home/user/keys" + x;';
 
