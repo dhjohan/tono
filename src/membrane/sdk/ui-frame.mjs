@@ -14,7 +14,14 @@
 import { deepFreeze } from '../manifest/canonical-json.mjs';
 import { sdkFail } from '../schema-error.mjs';
 import { wireDenial } from './errors.mjs';
-import { cloneSdkJsonValue, isPlainObject, readSdkPayloadObject } from './json-payload.mjs';
+import {
+  cloneSdkJsonValue,
+  isPlainObject,
+  jsonUtf8ByteLength,
+  readSdkPayloadObject,
+  stringifySdkKey,
+  utf8ByteLength,
+} from './json-payload.mjs';
 
 /**
  * @typedef {Object} ValidatedUiFrame
@@ -146,15 +153,15 @@ function assertDenseCanonicalArray(value, field) {
     if (descriptor.get !== undefined || descriptor.set !== undefined) {
       throw sdkFail(
         field,
-        `property ${JSON.stringify(key)} must be a data property, not an accessor`,
+        `property ${stringifySdkKey(key)} must be a data property, not an accessor`,
         key,
       );
     }
     if (!descriptor.enumerable) {
-      throw sdkFail(field, `property ${JSON.stringify(key)} must be enumerable`, key);
+      throw sdkFail(field, `property ${stringifySdkKey(key)} must be enumerable`, key);
     }
     if (!isCanonicalArrayIndex(key)) {
-      throw sdkFail(field, `must not have the non-index own property ${JSON.stringify(key)}`, key);
+      throw sdkFail(field, `must not have the non-index own property ${stringifySdkKey(key)}`, key);
     }
     indexCount += 1;
   }
@@ -224,8 +231,8 @@ function readTextNode(value, field) {
   checkClosedKeys(value, TEXT_NODE_KEYS, field);
   checkRequiredKeys(value, new Set(['kind', 'text']), field);
   const text = value.text;
-  if (typeof text !== 'string' || text.length < 1 || text.length > MAX_TEXT_LENGTH) {
-    throw sdkFail(`${field}.text`, `must be a string of 1-${MAX_TEXT_LENGTH} characters`, text);
+  if (typeof text !== 'string' || text.length < 1 || utf8ByteLength(text) > MAX_TEXT_LENGTH) {
+    throw sdkFail(`${field}.text`, `must be a string of 1-${MAX_TEXT_LENGTH} UTF-8 bytes`, text);
   }
   for (let index = 0; index < text.length; index += 1) {
     if (text.charCodeAt(index) <= 0x1f) {
@@ -444,14 +451,14 @@ export function assertUiFrameQuotas(frame, quotas) {
     );
   }
 
-  // Serialized size in UTF-16 code units, matching the kv budget measure of this phase.
-  const serializedSize = JSON.stringify(validatedFrame).length;
+  // Serialized size in UTF-8 bytes, matching the kv budget measure of this phase.
+  const serializedSize = jsonUtf8ByteLength(validatedFrame, 'frame');
   if (serializedSize > maxFrameBytes) {
     throw wireDenial(
       'E_RATE_LIMITED',
       'ui.maxFrameBytes',
       'serialized frame is over the byte bound',
-      `${serializedSize} code units against a ${maxFrameBytes} bound`,
+      `${serializedSize} UTF-8 bytes against a ${maxFrameBytes} bound`,
     );
   }
   const revision = validatedFrame.revision;

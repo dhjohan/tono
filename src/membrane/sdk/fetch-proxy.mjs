@@ -15,8 +15,13 @@
 import { deepFreeze } from '../manifest/canonical-json.mjs';
 import { sdkFail } from '../schema-error.mjs';
 import { wireDenial } from './errors.mjs';
-import { isPlainObject, cloneSdkJsonValue, readSdkPayloadObject } from './json-payload.mjs';
-import { validateSdkDnsHost } from './sdk-dns-host.mjs';
+import {
+  isPlainObject,
+  cloneSdkJsonValue,
+  readSdkPayloadObject,
+  utf8ByteLength,
+} from './json-payload.mjs';
+import { validateSdkDnsHost, validateSdkEgressTarget } from './sdk-dns-host.mjs';
 
 export { cloneSdkJsonValue };
 
@@ -136,6 +141,33 @@ function readSourceUrlPort(value) {
 }
 
 /**
+ * Read the explicit source-authority host. `new URL()` normalizes host casing, which
+ * can disagree with SDK DNS grammar validation, so fetch validation must inspect the
+ * original source text while the source URL is preserved unchanged.
+ *
+ * @param {string} value
+ * @returns {string}
+ */
+function readSourceUrlHost(value) {
+  const delimiterStart = value.indexOf('://') + 3;
+  let authorityEnd = value.length;
+  for (let index = delimiterStart; index < value.length; index += 1) {
+    const char = value[index];
+    if (char === '/' || char === '?' || char === '#') {
+      authorityEnd = index;
+      break;
+    }
+  }
+  const authority = value.slice(delimiterStart, authorityEnd);
+  if (authority.startsWith('[')) {
+    const bracketEnd = authority.indexOf(']');
+    return bracketEnd === -1 ? authority.slice(1) : authority.slice(0, bracketEnd + 1);
+  }
+  const portSeparator = authority.lastIndexOf(':');
+  return portSeparator === -1 ? authority : authority.slice(0, portSeparator);
+}
+
+/**
  * Validate one absolute `https://` URL for a fetch request. The host must be a fully
  * qualified DNS name under the manifest rules, credentials must not be embedded, and the
  * port must be a canonical decimal integer in [1, 65535], defaulting to 443 when the URL
@@ -156,7 +188,7 @@ function readHttpsUrl(value, field) {
   if (parsed.username !== '' || parsed.password !== '') {
     throw sdkFail(field, 'must not embed user credentials', value);
   }
-  validateSdkDnsHost(parsed.hostname, `${field} host`);
+  validateSdkDnsHost(readSourceUrlHost(value), `${field} host`);
 
   const sourcePort = readSourceUrlPort(value);
   if (sourcePort.explicitPort) {
@@ -219,13 +251,13 @@ function readHeaderRecord(value, field) {
     if (
       typeof headerValue !== 'string' ||
       headerValue.length < 1 ||
-      headerValue.length > MAX_HEADER_VALUE_LENGTH ||
+      utf8ByteLength(headerValue) > MAX_HEADER_VALUE_LENGTH ||
       headerValue.includes('\n') ||
       headerValue.includes('\r')
     ) {
       throw sdkFail(
         `${field}.${key}`,
-        `must be a header value string of 1-${MAX_HEADER_VALUE_LENGTH} characters without line breaks`,
+        `must be a header value string of 1-${MAX_HEADER_VALUE_LENGTH} UTF-8 bytes without line breaks`,
         headerValue,
       );
     }
@@ -262,10 +294,10 @@ export function validateFetchRequest(value) {
   }
   if ('body' in request) {
     const body = request.body;
-    if (typeof body !== 'string' || body.length > MAX_REQUEST_BODY_LENGTH) {
+    if (typeof body !== 'string' || utf8ByteLength(body) > MAX_REQUEST_BODY_LENGTH) {
       throw sdkFail(
         'body',
-        `must be a string of at most ${MAX_REQUEST_BODY_LENGTH} characters`,
+        `must be a string of at most ${MAX_REQUEST_BODY_LENGTH} UTF-8 bytes`,
         body,
       );
     }
@@ -290,10 +322,10 @@ export function validateFetchResponse(value) {
   const status = readBoundedInteger(response.status, 'status', 100, 599);
   const headers = readHeaderRecord(response.headers, 'headers');
   const body = response.body;
-  if (typeof body !== 'string' || body.length > MAX_RESPONSE_BODY_LENGTH) {
+  if (typeof body !== 'string' || utf8ByteLength(body) > MAX_RESPONSE_BODY_LENGTH) {
     throw sdkFail(
       'body',
-      `must be a string of at most ${MAX_RESPONSE_BODY_LENGTH} characters`,
+      `must be a string of at most ${MAX_RESPONSE_BODY_LENGTH} UTF-8 bytes`,
       body,
     );
   }
@@ -317,6 +349,11 @@ export function validateFetchResponse(value) {
  */
 function readEgressEntryParts(entry) {
   if (typeof entry !== 'string') {
+    return null;
+  }
+  try {
+    validateSdkEgressTarget(entry, 'net.egress entry');
+  } catch {
     return null;
   }
   const separator = entry.lastIndexOf(':');

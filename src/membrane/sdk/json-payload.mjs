@@ -9,6 +9,8 @@
  * `sdk` stage.
  */
 
+import { Buffer } from 'node:buffer';
+
 import { SchemaError, sdkFail } from '../schema-error.mjs';
 
 const FORBIDDEN_JSON_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -107,15 +109,15 @@ function assertSdkJsonArray(value, field, depth) {
     if (descriptor.get !== undefined || descriptor.set !== undefined) {
       throw sdkFail(
         field,
-        `property ${JSON.stringify(key)} must be a data property, not an accessor`,
+        `property ${stringifySdkKey(key)} must be a data property, not an accessor`,
         key,
       );
     }
     if (!descriptor.enumerable) {
-      throw sdkFail(field, `property ${JSON.stringify(key)} must be enumerable`, key);
+      throw sdkFail(field, `property ${stringifySdkKey(key)} must be enumerable`, key);
     }
     if (!isCanonicalArrayIndex(key)) {
-      throw sdkFail(field, `must not have the non-index own property ${JSON.stringify(key)}`, key);
+      throw sdkFail(field, `must not have the non-index own property ${stringifySdkKey(key)}`, key);
     }
     indexCount += 1;
   }
@@ -148,12 +150,12 @@ function assertSdkJsonObject(record, field, depth) {
     if (descriptor.get !== undefined || descriptor.set !== undefined) {
       throw sdkFail(
         field,
-        `property ${JSON.stringify(key)} must be a data property, not an accessor`,
+        `property ${stringifySdkKey(key)} must be a data property, not an accessor`,
         key,
       );
     }
     if (!descriptor.enumerable) {
-      throw sdkFail(field, `property ${JSON.stringify(key)} must be enumerable`, key);
+      throw sdkFail(field, `property ${stringifySdkKey(key)} must be enumerable`, key);
     }
     if (FORBIDDEN_JSON_KEYS.has(key)) {
       throw sdkFail(field, `must not contain the key ${key}`, key);
@@ -161,7 +163,7 @@ function assertSdkJsonObject(record, field, depth) {
     if (hasC0ControlCharacter(key)) {
       throw sdkFail(
         field,
-        `key ${JSON.stringify(key)} must not contain C0 control characters`,
+        `key ${stringifySdkKey(key)} must not contain C0 control characters`,
         key,
       );
     }
@@ -254,6 +256,45 @@ function cloneSdkValue(value) {
 export function cloneSdkJsonValue(value, field) {
   assertSdkJsonSafeValue(value, field, 1);
   return cloneSdkValue(value);
+}
+
+/**
+ * Serialize one object or array key for diagnostic text. This is the only SDK
+ * caller permitted to invoke `JSON.stringify`, so all raw-stringify usage has one
+ * auditable home.
+ *
+ * @param {string | symbol} key
+ * @returns {string}
+ */
+export function stringifySdkKey(key) {
+  return JSON.stringify(key);
+}
+
+/**
+ * Byte length of one UTF-16 JavaScript string when encoded as UTF-8.
+ *
+ * @param {string} value
+ * @returns {number}
+ */
+export function utf8ByteLength(value) {
+  return Buffer.byteLength(value, 'utf8');
+}
+
+/**
+ * UTF-8 byte length of one JSON-serializable SDK value. The value is strict-clone
+ * validated before serialization; no accessor is executed and no non-JSON value
+ * is accepted.
+ *
+ * @param {unknown} value
+ * @param {string} field
+ * @returns {number}
+ */
+export function jsonUtf8ByteLength(value, field) {
+  const serialized = JSON.stringify(cloneSdkJsonValue(value, field));
+  if (serialized === undefined) {
+    throw sdkFail(field, 'must be a JSON-serializable value', value);
+  }
+  return Buffer.byteLength(serialized, 'utf8');
 }
 
 /**

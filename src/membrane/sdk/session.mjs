@@ -38,6 +38,7 @@ import {
   assertPlainStructuralShape,
   cloneSdkJsonValue,
   isPlainObject,
+  jsonUtf8ByteLength,
   readSdkPayloadObject,
 } from './json-payload.mjs';
 import { validateSdkEgressTarget } from './sdk-dns-host.mjs';
@@ -710,11 +711,7 @@ export function createGuestSession(options) {
     }
     let serializedSize = 0;
     if (op.op === 'set') {
-      const serialized = JSON.stringify(op.value);
-      if (serialized === undefined) {
-        throw sdkFail('kv operation.value', 'must be a JSON-safe value', op.value);
-      }
-      serializedSize = serialized.length;
+      serializedSize = jsonUtf8ByteLength(op.value, 'kv operation.value');
       if (kvMaxBytes < 1) {
         throw wireDenial(
           'E_RATE_LIMITED',

@@ -10,7 +10,7 @@
 
 import { deepFreeze } from '../manifest/canonical-json.mjs';
 import { sdkFail } from '../schema-error.mjs';
-import { readSdkPayloadObject } from './json-payload.mjs';
+import { readSdkPayloadObject, utf8ByteLength } from './json-payload.mjs';
 
 /**
  * @typedef {Object} ValidatedConsoleEntry
@@ -146,11 +146,11 @@ function readConsoleMessage(value) {
   if (typeof value !== 'string' || value.length === 0) {
     throw sdkFail('message', 'must be a non-empty string', value);
   }
-  if (value.length > MAX_MESSAGE_LENGTH) {
+  if (utf8ByteLength(value) > MAX_MESSAGE_LENGTH) {
     throw sdkFail(
       'message',
-      `must be at most ${MAX_MESSAGE_LENGTH} characters`,
-      `${value.length} characters`,
+      `must be at most ${MAX_MESSAGE_LENGTH} UTF-8 bytes`,
+      `${utf8ByteLength(value)} UTF-8 bytes`,
     );
   }
   if (value.includes('\n') || value.includes('\r')) {
