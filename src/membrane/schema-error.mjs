@@ -1,6 +1,6 @@
 /**
  * @typedef {'E_SCHEMA_INVALID' | 'E_INTEGRITY_MISMATCH' | 'E_AUDIT_BLOCKED' | 'E_TIER_MISMATCH'} SchemaErrorCode
- * @typedef {'manifest' | 'lockfile' | 'rpc' | 'static-audit'} SchemaErrorStage
+ * @typedef {'manifest' | 'lockfile' | 'rpc' | 'static-audit' | 'sdk'} SchemaErrorStage
  * @typedef {Object} SchemaErrorJson
  * @property {string} membrane
  * @property {SchemaErrorCode} code
@@ -15,7 +15,7 @@ const SCHEMA_ERROR_CODES = new Set([
   'E_AUDIT_BLOCKED',
   'E_TIER_MISMATCH',
 ]);
-const SCHEMA_ERROR_STAGES = new Set(['manifest', 'lockfile', 'rpc', 'static-audit']);
+const SCHEMA_ERROR_STAGES = new Set(['manifest', 'lockfile', 'rpc', 'static-audit', 'sdk']);
 
 /**
  * @param {unknown} value
@@ -182,6 +182,25 @@ export function auditIntegrityFail(field, expectation, actual) {
   return new SchemaError(
     'E_INTEGRITY_MISMATCH',
     'static-audit',
+    `${field} ${expectation}`,
+    describeJsonValue(actual),
+  );
+}
+
+/**
+ * Build an SDK validator failure. The `sdk` stage is a validator stage, not a wire
+ * error code: SDK code must never send this shape as an `error` frame. Denials use
+ * the frozen wire taxonomy (`E_CAP_DENIED`, `E_RESERVED_TOOL`, ...).
+ *
+ * @param {string} field
+ * @param {string} expectation
+ * @param {unknown} actual
+ * @returns {SchemaError}
+ */
+export function sdkFail(field, expectation, actual) {
+  return new SchemaError(
+    'E_SCHEMA_INVALID',
+    'sdk',
     `${field} ${expectation}`,
     describeJsonValue(actual),
   );
