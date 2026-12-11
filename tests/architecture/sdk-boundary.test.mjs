@@ -63,6 +63,7 @@ const SDK_SOURCE_FILES = [
   '../../src/membrane/sdk/errors.mjs',
   '../../src/membrane/sdk/fetch-proxy.mjs',
   '../../src/membrane/sdk/kv-schema.mjs',
+  '../../src/membrane/sdk/session.mjs',
   '../../src/membrane/sdk/tool-register.mjs',
   '../../src/membrane/sdk/ui-frame.mjs',
   '../../src/membrane/sdk/vfs-schema.mjs',
