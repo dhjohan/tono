@@ -26,7 +26,7 @@ Rules that govern every payload in this document:
    tool.register         tool registration batches
    tool.call             host-side tool invocation (host->guest direction uses events)
    event.subscribe       hook subscriptions; host->guest events including abort
-   ui.commitFrame        declarative UI frames (see docs/declarative-ui-spec.md)
+   ui.commit_frame        declarative UI frames (see docs/declarative-ui-spec.md)
    manifest.validate     reserved, deferred, rejected at mount until implemented
    tier2.consent         Tier 2 consent flow (later phase; payload unused here)
    tier2.process.start   Tier 2 process start (later phase; payload unused here)
@@ -202,7 +202,7 @@ Host publishes:
 - The guest never receives a raw terminal writer. Captured entries are host-side records,
   sanitized at capture, quota-counted per epoch.
 
-## 9. UI frame commit (`ui.commitFrame`)
+## 9. UI frame commit (`ui.commit_frame`)
 
 Params are exactly the declarative tree from `docs/declarative-ui-spec.md` §3 plus envelope
 fields:
@@ -231,7 +231,7 @@ Boot sequence (all in `membrane.v1` order):
 2. Capability requests for declared groups are resolved against approved scope; denials are recorded, not fatal to boot unless a required capability is denied.
 3. `event.subscribe` for declared hooks; subscription names must be inside the manifest `hooks.subscribe` enum (`session_start`, `session_end`, `tool_call`, `tool_result`, `install`, `unload`).
 4. `tool.register` batch commits atomically (§3).
-5. Optional initial `ui.commitFrame` for declared slots.
+5. Optional initial `ui.commit_frame` for declared slots.
 
 Determinism invariant: for the same approved manifest and the same declared inputs, the boot
 batch commits the same registrations in the same sorted order, with the same decision IDs

@@ -58,7 +58,7 @@ sequence and no phase may skip a failing step.
 | Capability decisions | `capability.request` requests/decisions | core specification §2           |
 | Hook subscription    | `event.subscribe` and host-guest events | core specification §7, §10      |
 | Registration batch   | `tool.register` batch                   | core specification §3           |
-| Optional UI commit   | `ui.commitFrame` frames                 | core specification §9           |
+| Optional UI commit   | `ui.commit_frame` frames                | core specification §9           |
 
 Rules that hold at every phase:
 
@@ -82,7 +82,7 @@ Specifically, the guest never receives:
 
 The pi TUI is explicitly unclaimed. This mapping carries no interactive smoke test, no
 rendering evidence, and no claim that declarative frames render correctly in the pi
-interface. A `committed` decision from `ui.commitFrame` means the frame passed validation
+interface. A `committed` decision from `ui.commit_frame` means the frame passed validation
 and quota checks; it is not a rendering result. Any future TUI claim requires its own
 surface-specific evidence on the retained matrix.
 

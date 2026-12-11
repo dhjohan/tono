@@ -28,7 +28,7 @@ RPC wire rules (`validateFrame`). Frames are values, not host objects.
   "frame": "membrane.v1",
   "type": "request",
   "id": "r-0123456789abcdef",
-  "method": "ui.commitFrame",
+  "method": "ui.commit_frame",
   "params": {
     "slot": "statusline",
     "revision": 1,
@@ -41,7 +41,7 @@ The `data` payload is the declarative tree in §3. Frame-level validation (envel
 payload rules) belongs to the RPC schema; node-tree validation belongs to this document and
 is implemented in Phase D.
 
-Wire-format note: frames travel as the `ui.commitFrame` request method already present in
+Wire-format note: frames travel as the `ui.commit_frame` request method already present in
 the frozen RPC method namespace, with the payload in §3 as `params`. No wire-spec change is
 required for Tier 0/1 admission; the contract in this document is the node-tree and quota
 validation the host performs on `params`. Nothing here amends
@@ -88,7 +88,7 @@ Ordering rules:
 
 ## 5. Lifecycle
 
-- **Commit**: the guest calls `ui.commitFrame`; the host validates the tree, applies
+- **Commit**: the guest calls `ui.commit_frame`; the host validates the tree, applies
   quotas, renders, and emits `ui_frame_commit` or `ui_frame_drop` traces.
 - **Install**: the slot is reserved at adapter readiness from the approved manifest; a
   guest cannot claim a slot it did not declare.

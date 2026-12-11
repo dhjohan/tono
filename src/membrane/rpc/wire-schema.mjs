@@ -34,7 +34,7 @@ export const RPC_METHODS = Object.freeze([
   'tool.register',
   'tool.call',
   'event.subscribe',
-  'ui.commitFrame',
+  'ui.commit_frame',
   'tier2.consent',
   'tier2.process.start',
 ]);

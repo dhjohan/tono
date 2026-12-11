@@ -44,7 +44,7 @@ have to re-derive, per exact host version:
 - Which public plugin surface carries adapter readiness and how it is authenticated.
 - Which phases resolve `capability.request` decisions from approved scope only.
 - Which phases carry `event.subscribe`, the atomic `tool.register` batch, and optional
-  `ui.commitFrame` traffic, in the frozen boot order.
+  `ui.commit_frame` traffic, in the frozen boot order.
 - What the guest never receives, mirroring the pi mapping's boundary list.
 
 ## 4. Evidence boundaries

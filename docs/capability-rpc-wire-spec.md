@@ -99,10 +99,17 @@ capability.request     Guest requests a capability; host answers from approved s
 tool.register          Guest registers declared tools; host hashes them
 tool.call              Host invokes a guest tool; guest invokes a permitted host tool
 event.subscribe        Guest subscribes to declared hooks
-ui.commitFrame         Guest submits one declarative UI frame
+ui.commit_frame         Guest submits one declarative UI frame
 tier2.consent          Tier 2 explicit consent flow
 tier2.process.start    Tier 2 external process start
 ```
+
+Every listed method name must match the §4 dotted-lowercase grammar. An earlier draft listed
+`ui.commitFrame` in camelCase, which the grammar itself forbids and the frame validator
+rejects; that spelling was a defect and is corrected here to `ui.commit_frame`. This is a
+defect fix in the frozen list, not a schema version bump: the grammar is unchanged.
+
+````
 
 Unknown methods are rejected with `E_SCHEMA_INVALID` by the frame validator
 (`E_PROTOCOL_INVALID` is the code a peer sends back in an `error` frame, not the code the
@@ -124,7 +131,7 @@ An `error` frame carries exactly `code` and `message`:
   "id": "r-0123456789abcdef",
   "error": { "code": "E_CAP_DENIED", "message": "capability denied: net.egress" }
 }
-```
+````
 
 `message` must be a non-empty string, at most 256 characters, containing no line breaks, no
 host absolute paths, and no environment or secret values. Sanitized means: a message may

@@ -3,7 +3,7 @@
  *
  * Boot is one declarative batch over the frozen `membrane.v1` method namespace: the
  * declared capability requests, the hook subscriptions, the atomic `tool.register`
- * batch, and an optional initial `ui.commitFrame`. `validateBootBatch` validates the
+ * batch, and an optional initial `ui.commit_frame`. `validateBootBatch` validates the
  * whole batch before anything is returned, so a failed step throws and leaves zero
  * partial registration state — no normalized batch is ever partially returned.
  * `planBootOrder` then emits the frozen execution plan in the exact §10 order

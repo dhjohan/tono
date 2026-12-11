@@ -46,6 +46,18 @@ test('validateFrame uses the documented local validator error code', () => {
   assertLocalSchemaFailure(() => validateFrame(frame));
 });
 
+test('every frozen RPC method name matches the documented dotted-lowercase grammar', () => {
+  // Regression guard: `ui.commitFrame` was listed in camelCase and rejected by
+  // the grammar itself. Every listed method must satisfy the §4 pattern.
+  const grammar = /^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*){1,3}$/;
+
+  for (const method of RPC_METHODS) {
+    assert.match(method, grammar, `RPC method '${method}' violates the §4 method grammar`);
+  }
+  assert.equal(RPC_METHODS.includes('ui.commit_frame'), true);
+  assert.equal(RPC_METHODS.includes('ui.commitFrame'), false);
+});
+
 test('the frozen RPC namespaces remain documented and frozen', () => {
   assert.equal(RPC_FRAME_VERSION, 'membrane.v1');
   assert.equal(Object.isFrozen(RPC_FRAME_TYPES), true);
