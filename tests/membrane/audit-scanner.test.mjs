@@ -184,6 +184,89 @@ test('ordinary property access still does not raise a class', () => {
   assert.deepEqual(signalsIn('export const f = obj.eval("1+1");'), []);
 });
 
+test('computed and optional global aliases do not bypass forbidden classes', () => {
+  const quote = String.fromCharCode(34);
+
+  /**
+   * @param {string} globalObject
+   * @param {string} property
+   * @returns {string}
+   */
+  const direct = (globalObject, property) => `export const x = ${globalObject}.${property};`;
+
+  /**
+   * @param {string} globalObject
+   * @param {string} property
+   * @returns {string}
+   */
+  const optional = (globalObject, property) => `export const x = ${globalObject}?.${property};`;
+
+  /**
+   * @param {string} globalObject
+   * @param {string} property
+   * @returns {string}
+   */
+  const computed = (globalObject, property) =>
+    `export const x = ${globalObject}[${quote}${property}${quote}];`;
+
+  /**
+   * @param {string} globalObject
+   * @param {string} property
+   * @returns {string}
+   */
+  const optionalComputed = (globalObject, property) =>
+    `export const x = ${globalObject}?.[${quote}${property}${quote}];`;
+  const cases = [
+    ['SA-NETWORK-DIRECT', 'globalThis', 'fetch'],
+    ['SA-NETWORK-DIRECT', 'window', 'fetch'],
+    ['SA-NETWORK-DIRECT', 'globalThis', 'XMLHttpRequest'],
+    ['SA-NETWORK-DIRECT', 'globalThis', 'WebSocket'],
+    ['SA-PROCESS-GLOBAL', 'globalThis', 'process'],
+    ['SA-PROCESS-GLOBAL', 'window', 'process'],
+    ['SA-DYNAMIC-EVAL', 'globalThis', 'eval'],
+    ['SA-DYNAMIC-EVAL', 'window', 'eval'],
+    ['SA-WORKER-THREAD', 'globalThis', 'Worker'],
+    ['SA-WORKER-THREAD', 'window', 'Worker'],
+    ['SA-WORKER-THREAD', 'globalThis', 'MessageChannel'],
+  ];
+
+  for (const [expectedId, globalObject, property] of cases) {
+    for (const source of [
+      direct(globalObject, property),
+      optional(globalObject, property),
+      computed(globalObject, property),
+      optionalComputed(globalObject, property),
+    ]) {
+      assert.deepEqual(signalsIn(source), [expectedId], `${source} must raise ${expectedId}`);
+    }
+  }
+
+  assert.deepEqual(
+    signalsIn(`export const f = new globalThis.Function(${quote}return 1${quote});`),
+    ['SA-DYNAMIC-EVAL'],
+  );
+  assert.deepEqual(signalsIn(`export const f = new window.Function(${quote}return 1${quote});`), [
+    'SA-DYNAMIC-EVAL',
+  ]);
+  assert.deepEqual(
+    signalsIn(
+      `export const f = new globalThis[${quote}Function${quote}](${quote}return 1${quote});`,
+    ),
+    ['SA-DYNAMIC-EVAL'],
+  );
+});
+
+test('computed and optional property access on ordinary objects raises no class', () => {
+  const quote = String.fromCharCode(34);
+
+  assert.deepEqual(signalsIn(`export const r = client[${quote}fetch${quote}];`), []);
+  assert.deepEqual(signalsIn(`export const r = client?.fetch;`), []);
+  assert.deepEqual(signalsIn(`export const e = host?.[${quote}process${quote}];`), []);
+  assert.deepEqual(signalsIn(`export const f = obj?.[${quote}eval${quote}];`), []);
+  assert.deepEqual(signalsIn(`export const g = globalThis[${quote}fetchLabel${quote}];`), []);
+  assert.deepEqual(signalsIn(`export const h = window?.fetchLabel;`), []);
+});
+
 test('native addon paths inside template literal text are flagged', () => {
   assert.deepEqual(signalsIn('const p = `./build/addon.node`;\nexport default p;'), [
     'SA-NATIVE-ADDON',

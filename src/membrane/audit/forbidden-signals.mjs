@@ -40,6 +40,24 @@ const NATIVE_ARTIFACT_PATTERN = /(^|[/\\])[\w.-]+\.node($|[/\\"'])/;
 // braces, so the acceptable boundary characters differ from string literals.
 const TEMPLATE_NATIVE_PATTERN = /(^|[`\s"'({,=:/\\])[\w.-]+\.node($|[`\s"')\]}<>,;:?\\])/;
 
+/** Global-object aliases through which host globals remain reachable. */
+const GLOBAL_OBJECT_NAMES = new Set(['globalThis', 'window']);
+
+/**
+ * A global alias still reaches the host globals, so `globalThis.fetch` and
+ * `window["fetch"]` are class members rather than ordinary property access.
+ */
+const GLOBAL_PROPERTY_FINDING_IDS = new Map([
+  ['eval', 'SA-DYNAMIC-EVAL'],
+  ['Function', 'SA-DYNAMIC-EVAL'],
+  ['process', 'SA-PROCESS-GLOBAL'],
+  ['fetch', 'SA-NETWORK-DIRECT'],
+  ['XMLHttpRequest', 'SA-NETWORK-DIRECT'],
+  ['WebSocket', 'SA-NETWORK-DIRECT'],
+  ['Worker', 'SA-WORKER-THREAD'],
+  ['MessageChannel', 'SA-WORKER-THREAD'],
+]);
+
 /**
  * Sorted unique finding IDs for a taxonomy set.
  *
@@ -207,10 +225,19 @@ export function detectForbiddenSignals(tokens, sourceLines) {
     }
 
     /**
+     * @param {ScanToken | null} token
+     * @returns {boolean}
+     */
+    function isGlobalObject(token) {
+      return token !== null && token.type === 'identifier' && GLOBAL_OBJECT_NAMES.has(token.value);
+    }
+
+    /**
      * True when this identifier is the right-hand side of a known global
-     * object's property access, for example `globalThis.fetch` or
-     * `window.eval`. Property access through these aliases is still global
-     * access, so the class applies.
+     * object's property access, for example `globalThis.fetch`,
+     * `window.eval`, `globalThis?.fetch`, or `window?.process`. Optional
+     * chaining lexes as `?` and `.`, so the global object may sit after the
+     * optional-chain punctuation.
      *
      * @returns {boolean}
      */
@@ -219,11 +246,117 @@ export function detectForbiddenSignals(tokens, sourceLines) {
         return false;
       }
       const beforeDot = at(index - 2);
-      return (
-        beforeDot !== null &&
-        beforeDot.type === 'identifier' &&
-        (beforeDot.value === 'globalThis' || beforeDot.value === 'window')
-      );
+      if (isGlobalObject(beforeDot)) {
+        return true;
+      }
+      if (beforeDot !== null && beforeDot.type === 'punct' && beforeDot.value === '?') {
+        return isGlobalObject(at(index - 3));
+      }
+      return false;
+    }
+
+    /**
+     * True when this `Function` identifier is the constructor operand of `new`,
+     * including `new globalThis.Function` and `new window?.Function`.
+     *
+     * @returns {boolean}
+     */
+    function constructsFromGlobalAlias() {
+      if (!precededByDot()) {
+        return false;
+      }
+      const beforeDot = at(index - 2);
+      const globalIndex =
+        beforeDot !== null && beforeDot.type === 'punct' && beforeDot.value === '?'
+          ? index - 3
+          : index - 2;
+      if (!isGlobalObject(at(globalIndex))) {
+        return false;
+      }
+      const newToken = at(globalIndex - 1);
+      return newToken !== null && newToken.type === 'identifier' && newToken.value === 'new';
+    }
+
+    /**
+     * Decode the property name of one global-alias computed property access,
+     * including optional computed access. A non-forbidden property returns null.
+     *
+     * @param {number} tokenIndex
+     * @returns {string | null}
+     */
+    function computedGlobalProperty(tokenIndex) {
+      const globalToken = at(tokenIndex);
+      if (!isGlobalObject(globalToken)) {
+        return null;
+      }
+
+      let bracketIndex = tokenIndex + 1;
+      const optionalToken = at(bracketIndex);
+      if (optionalToken !== null && optionalToken.type === 'punct' && optionalToken.value === '?') {
+        bracketIndex += 1;
+        const dotToken = at(bracketIndex);
+        if (dotToken !== null && dotToken.type === 'punct' && dotToken.value === '.') {
+          bracketIndex += 1;
+        }
+      }
+
+      const bracket = at(bracketIndex);
+      const property = at(bracketIndex + 1);
+      const close = at(bracketIndex + 2);
+      if (
+        bracket === null ||
+        bracket.type !== 'punct' ||
+        bracket.value !== '[' ||
+        property === null ||
+        property.type !== 'string' ||
+        close === null ||
+        close.type !== 'punct' ||
+        close.value !== ']'
+      ) {
+        return null;
+      }
+
+      return stringValue(property);
+    }
+
+    /**
+     * True when a computed `Function` access is the operand of `new`.
+     *
+     * @param {number} tokenIndex
+     * @returns {boolean}
+     */
+    function constructsComputedFromGlobal(tokenIndex) {
+      const globalToken = at(tokenIndex);
+      if (!isGlobalObject(globalToken)) {
+        return false;
+      }
+      const newToken = at(tokenIndex - 1);
+      return newToken !== null && newToken.type === 'identifier' && newToken.value === 'new';
+    }
+
+    /**
+     * Class finding for a `globalThis[...]` or `window?.[...]` access. Findings
+     * are raised on the global-object token so the rule never raises a finding
+     * on string-literal content.
+     *
+     * @param {number} tokenIndex
+     * @returns {string | null}
+     */
+    function computedGlobalPropertyFinding(tokenIndex) {
+      const property = computedGlobalProperty(tokenIndex);
+      if (property === null) {
+        return null;
+      }
+      if (property === 'Function' && !constructsComputedFromGlobal(tokenIndex)) {
+        return null;
+      }
+      return GLOBAL_PROPERTY_FINDING_IDS.get(property) ?? null;
+    }
+
+    const globalPropertyFinding = computedGlobalPropertyFinding(index);
+    if (globalPropertyFinding !== null) {
+      findings.push(finding(globalPropertyFinding, token, evidenceLine));
+      continue;
     }
 
     switch (token.value) {
@@ -232,11 +365,14 @@ export function detectForbiddenSignals(tokens, sourceLines) {
           findings.push(finding('SA-DYNAMIC-EVAL', token, evidenceLine));
         }
         break;
-      case 'Function':
-        if (previous !== null && previous.type === 'identifier' && previous.value === 'new') {
+      case 'Function': {
+        const directNew =
+          previous !== null && previous.type === 'identifier' && previous.value === 'new';
+        if (directNew || constructsFromGlobalAlias()) {
           findings.push(finding('SA-DYNAMIC-EVAL', token, evidenceLine));
         }
         break;
+      }
       case 'process': {
         // `process.dlopen(...)` is the native-addon class, not the process-global
         // class: the Tier 2 positive fixture must classify, not fail globally.
