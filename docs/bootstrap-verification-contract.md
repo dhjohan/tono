@@ -57,10 +57,10 @@ This is evidence for managed pi bootstrap ordering and RPC lifecycle preservatio
 
 ## Executable as schema-layer integration tests
 
-The static-audit and tier-classification cases below execute in `node --test` on the
-retained matrix. They are pre-flight analysis evidence, not host-launch evidence, and
-they prove nothing about capability enforcement, guest confinement, isolation, tier
-enforcement, or host support:
+The static-audit, tier-classification, and guest SDK payload-schema cases below are
+schema-layer integration tests executing in `node --test` on the retained matrix. They are
+not host-launch evidence, and they prove no capability enforcement, confinement, isolation,
+tier enforcement, or host support:
 
 ```text
 MI-STATIC-001
@@ -73,6 +73,16 @@ MI-STATIC-007
 MI-CLASSIFY-001
 MI-CLASSIFY-002
 MI-CLASSIFY-003
+MI-SDK-001
+MI-SDK-002
+MI-SDK-003
+MI-SDK-004
+MI-SDK-005
+MI-SDK-006
+MI-SDK-007
+MI-SDK-008
+MI-SDK-009
+MI-SDK-010
 ```
 
 ## Not yet implemented
@@ -386,6 +396,27 @@ enforcement, guest confinement, isolation, tier enforcement, or host support.
 | `MI-CLASSIFY-001` | Tier 0 manifest whose bundle carries native-addon signals  | `E_TIER_MISMATCH`; required tier 2 with explainable reasons     |
 | `MI-CLASSIFY-002` | Native fixture declared as Tier 2                          | Audit passes; required tier equals declared tier 2              |
 | `MI-CLASSIFY-003` | Lock entry does not match the manifest (tier or digest)    | `E_INTEGRITY_MISMATCH` at stage `lockfile`                      |
+
+## Guest SDK payload-schema cases
+
+These cases are schema-layer integration tests executing in `node --test` on the retained
+matrix, covering the guest SDK payload contracts of `docs/guest-sdk-core.md`
+(`docs/capability-schema-invariants.md` §6.6). They are not host-launch evidence. They prove
+no capability enforcement, confinement, isolation, tier enforcement, or host support. A case
+that fails an assertion is `fail`; a case whose fixture is absent is `not-run`, never a pass.
+
+| Test case    | Simulated condition                                                          | Expected result                                                          |
+| ------------ | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| `MI-SDK-001` | Duplicate or reserved tool name in a registration batch                      | Zero committed registrations; reserved name uses `E_RESERVED_TOOL`       |
+| `MI-SDK-002` | Capability request outside approved manifest+lockfile scope                  | Durable `E_CAP_DENIED` with a decision record; not a validation error    |
+| `MI-SDK-003` | Fake host returns a function or class instance in a frame                    | Rejected by `validateFrame`; never reaches the guest                     |
+| `MI-SDK-004` | Fetch request to a non-allowlisted host or private IP                        | `E_CAP_DENIED`; no request emitted                                       |
+| `MI-SDK-005` | VFS op with a raw path or unknown scope token                                | `E_SCHEMA_INVALID` at stage `sdk`                                        |
+| `MI-SDK-006` | KV write above `kv.maxBytes`                                                 | `E_RATE_LIMITED` (budget accounting, not a policy denial)                |
+| `MI-SDK-007` | Abort for another instance's request                                         | Rejected; epoch scoped                                                   |
+| `MI-SDK-008` | UI frame with unknown node kind, escape chars, stale revision, or over-quota | `E_SCHEMA_INVALID` or `E_RATE_LIMITED` at `sdk`; dropped, never repaired |
+| `MI-SDK-009` | Registration batch with one invalid entry mid-batch                          | Atomic abort; zero partial state                                         |
+| `MI-SDK-010` | Console entry over cap or with line breaks                                   | Sanitized rejection at `sdk`                                             |
 
 ---
 
