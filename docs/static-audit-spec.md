@@ -60,7 +60,8 @@ dependency). The scanner emits a token stream that records, for each recognized 
 
 Findings may only be raised on tokens that are matched on **source code positions**, never
 inside string literals, template literal text, or comments, with the documented exception in
-§4 for addon-file references that can only be expressed as strings (`SA-NATIVE-ADDON`).
+§4 for addon-file references that can only be expressed as text (`SA-NATIVE-ADDON`; the
+implementation applies it to both string literals and template literal text).
 
 Ambiguity that the scanner cannot resolve fails closed:
 
