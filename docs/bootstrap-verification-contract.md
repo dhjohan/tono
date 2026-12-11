@@ -83,6 +83,16 @@ MI-SDK-007
 MI-SDK-008
 MI-SDK-009
 MI-SDK-010
+MI-POL-001
+MI-POL-002
+MI-POL-003
+MI-POL-004
+MI-POL-005
+MI-POL-006
+MI-POL-007
+MI-POL-008
+MI-POL-009
+MI-POL-010
 ```
 
 ## Not yet implemented
@@ -417,6 +427,27 @@ that fails an assertion is `fail`; a case whose fixture is absent is `not-run`, 
 | `MI-SDK-008` | UI frame with unknown node kind, escape chars, stale revision, or over-quota | `E_SCHEMA_INVALID` or `E_RATE_LIMITED` at `sdk`; dropped, never repaired |
 | `MI-SDK-009` | Registration batch with one invalid entry mid-batch                          | Atomic abort; zero partial state                                         |
 | `MI-SDK-010` | Console entry over cap or with line breaks                                   | Sanitized rejection at `sdk`                                             |
+
+## Host policy cases
+
+These cases are schema-layer integration tests executing in `node --test` on the retained
+matrix, covering the host policy contracts of `docs/capability-schema-invariants.md` §6.7
+(Phase D, `docs/membrane-roadmap.md`). They are not host-launch evidence. They prove no
+capability enforcement, confinement, isolation, tier enforcement, or host support. A case
+that fails an assertion is `fail`; a case whose fixture is absent is `not-run`, never a pass.
+
+| Test case    | Simulated condition                                                       | Expected result                                                      |
+| ------------ | ------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| `MI-POL-001` | Capability request outside approved manifest scope                        | Durable `E_CAP_DENIED` decision record; never a validation error     |
+| `MI-POL-002` | Tool override without signed lockfile authorization                       | Denied; zero committed registrations                                 |
+| `MI-POL-003` | Reserved tool name registration                                           | `E_RESERVED_TOOL`; zero committed registrations                      |
+| `MI-POL-004` | Disposer sweep after reload or crash                                      | Deterministic order; zero retained registrations for the swept epoch |
+| `MI-POL-005` | Disposer sweep scoped to one instance epoch                               | Another live instance's registrations are untouched                  |
+| `MI-POL-006` | Circuit breaker failure threshold reached                                 | Open state denies fail-closed; half-open probe is a single trial     |
+| `MI-POL-007` | UI frame over byte, revision, or rate limit on the host render path       | `E_RATE_LIMITED`; dropped synchronously, never repaired              |
+| `MI-POL-008` | Secret placeholder read as the real secret by a guest payload             | Fails closed; substitution happens only at the host egress boundary  |
+| `MI-POL-009` | Egress request to a non-allowlisted host or private range                 | `E_CAP_DENIED`; no request emitted                                   |
+| `MI-POL-010` | Malformed decision record (bad `decisionId`, empty `scope`, duplicate id) | `E_SCHEMA_INVALID` at the policy stage                               |
 
 ---
 
