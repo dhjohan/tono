@@ -241,6 +241,7 @@ pattern. Any step failing closed leaves no partial registration state.
 
 - SDK validator failures: `SchemaError` shape `{ membrane: "schema-fail", code: "E_SCHEMA_INVALID", stage: "sdk", expected, actual }`. The `sdk` stage is a validator stage, not a wire code; SDK code never sends it as an `error` frame.
 - Wire-visible denials use the frozen codes: `E_CAP_DENIED` (durable), `E_RESERVED_TOOL`, `E_TOOL_OWNERSHIP`, `E_BACKPRESSURE`, `E_RATE_LIMITED` (transient budget), `E_TRAP_DESTROYED`, `E_GUEST_QUARANTINED`.
+- Denial stage. A wire denial carries a second, distinct label: `stage`, naming the emitting layer. The guest SDK layer emits `sdk` only; `policy` is accepted for host policy surfaces (`docs/host-policy-spec.md` §10). This section freezes the _code_ list above, not the stage list: the stage is a diagnostic label, and a new layer's stage is a code change plus that layer's own specification citing this one, never a silent widening of either list.
 - A guest must never be able to turn a denial into a validation error or vice versa; the two
   shapes are distinct and tested.
 

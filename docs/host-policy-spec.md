@@ -186,6 +186,9 @@ wildcard, suffix, or subdomain widening.
   declarative UI specification §6; the other systems record at stage `policy`. Traces and
   records never contain secret material, raw frame content beyond sanitized size counts,
   host absolute paths, or environment values.
+- The `policy` stage these records carry is not a new failure shape and does not widen the
+  frozen code list: it is cross-noted in the guest SDK core specification §11, which freezes
+  the wire codes and leaves the per-layer stages to each layer's own specification.
 - Evidence keeps the repository discipline: a surface without target-specific passing
   evidence is recorded `not-run` or `unsupported`, and neither status is ever a pass.
 
