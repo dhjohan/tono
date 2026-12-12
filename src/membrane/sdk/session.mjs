@@ -528,6 +528,33 @@ export function createGuestSession(options) {
   const consoleQuotaDrops = [];
 
   /**
+   * Session-state mutation queue. Quota and rate checks read mutable state, await
+   * one transport call, then commit the resulting accounting. Running those
+   * operations concurrently would let multiple tasks approve against stale state.
+   * The queue makes each state-changing session method observe the committed state
+   * of its predecessor, and it continues after a rejected predecessor.
+   *
+   * @type {Promise<void>}
+   */
+  let stateQueue = Promise.resolve();
+
+  /**
+   * Run one state-changing task behind the session mutation queue.
+   *
+   * @template T
+   * @param {() => Promise<T>} task
+   * @returns {Promise<T>}
+   */
+  function enqueueStateMutation(task) {
+    const run = stateQueue.then(task, task);
+    stateQueue = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
+  /**
    * Send one validated request frame through the transport and validate the response with
    * `validateFrame` in both directions. The request ID is tracked as pending while the call
    * is in flight so `abort` can prove ownership.
@@ -846,18 +873,43 @@ export function createGuestSession(options) {
     );
   }
 
+  /**
+   * Exposed quota/rate session methods run behind the state queue. `requestCapability`
+   * and `abort` remain direct: abort must interleave with an in-flight request instead of
+   * waiting behind the queue it needs to cancel.
+   *
+   * Boot remains sequential and calls the raw methods so a boot step cannot deadlock on a
+   * queue it already owns.
+   */
+  /**
+   * @param {unknown} registrations
+   * @returns {Promise<void>}
+   */
+  const guardedRegisterTools = (registrations) =>
+    enqueueStateMutation(() => registerTools(registrations));
+  /**
+   * @param {unknown} op
+   * @returns {Promise<unknown>}
+   */
+  const guardedKv = (op) => enqueueStateMutation(() => kv(op));
+  /**
+   * @param {unknown} frame
+   * @returns {Promise<UiCommitDecision>}
+   */
+  const guardedCommitUiFrame = (frame) => enqueueStateMutation(() => commitUiFrame(frame));
+
   /** @type {GuestSession} */
   const session = {
     pluginId,
     instanceEpoch,
     requestCapability,
-    registerTools,
+    registerTools: guardedRegisterTools,
     getCommittedRegistrations,
     boot,
     fetch: fetchProxy,
     vfs,
-    kv,
-    commitUiFrame,
+    kv: guardedKv,
+    commitUiFrame: guardedCommitUiFrame,
     abort,
     console: recordConsoleEntry,
     getDecisionIds,
