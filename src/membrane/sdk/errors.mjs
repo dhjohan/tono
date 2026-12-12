@@ -39,22 +39,27 @@ export const SDK_WIRE_CODES = Object.freeze([
 /** @type {Set<string>} */
 const SDK_WIRE_CODE_SET = new Set(SDK_WIRE_CODES);
 
-/** Frozen wire-code denial at stage `sdk`. */
+/** Frozen wire-code denial at a schema layer stage (`sdk` or `policy`). */
 export class SdkWireError extends Error {
   /**
    * @param {SdkWireCode} code
    * @param {string} expected
    * @param {string} actual
+   * @param {string} [stage] the emitting layer; `sdk` for guest SDK surfaces,
+   *   `policy` for host policy surfaces (`docs/host-policy-spec.md` §10)
    */
-  constructor(code, expected, actual) {
+  constructor(code, expected, actual, stage = 'sdk') {
     if (!SDK_WIRE_CODE_SET.has(code)) {
       throw new TypeError(`unsupported SDK wire error code: ${String(code)}`);
     }
-    super(`${code} sdk: ${expected} (actual: ${actual})`);
+    if (stage !== 'sdk' && stage !== 'policy') {
+      throw new TypeError(`unsupported SDK wire error stage: ${String(stage)}`);
+    }
+    super(`${code} ${stage}: ${expected} (actual: ${actual})`);
     this.name = 'SdkWireError';
     this.membrane = 'wire-fail';
     this.code = code;
-    this.stage = 'sdk';
+    this.stage = stage;
     this.expected = expected;
     this.actual = actual;
     Object.freeze(this);
@@ -75,16 +80,18 @@ export class SdkWireError extends Error {
 }
 
 /**
- * Build a wire-code denial at the `sdk` stage. `actual` is described by type,
- * never by value, and both text fields are non-empty and single-line.
+ * Build a wire-code denial at a schema layer stage. `actual` is described by type,
+ * never by value, and both text fields are non-empty and single-line. The stage
+ * defaults to `sdk`; host policy surfaces pass `policy`.
  *
  * @param {SdkWireCode} code
  * @param {string} field
  * @param {string} expectation
  * @param {unknown} actual
+ * @param {string} [stage]
  * @returns {SdkWireError}
  */
-export function wireDenial(code, field, expectation, actual) {
+export function wireDenial(code, field, expectation, actual, stage = 'sdk') {
   const expected = `${field} ${expectation}`;
   const actualText = describeJsonValue(actual).slice(0, 200);
   if (expected.length === 0 || /[\r\n]/.test(expected)) {
@@ -93,5 +100,5 @@ export function wireDenial(code, field, expectation, actual) {
   if (actualText.length === 0 || /[\r\n]/.test(actualText)) {
     throw new TypeError('wire denial actual text must be a non-empty single-line string');
   }
-  return new SdkWireError(code, expected, actualText);
+  return new SdkWireError(code, expected, actualText, stage);
 }

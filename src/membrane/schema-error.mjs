@@ -1,6 +1,6 @@
 /**
  * @typedef {'E_SCHEMA_INVALID' | 'E_INTEGRITY_MISMATCH' | 'E_AUDIT_BLOCKED' | 'E_TIER_MISMATCH'} SchemaErrorCode
- * @typedef {'manifest' | 'lockfile' | 'rpc' | 'static-audit' | 'sdk'} SchemaErrorStage
+ * @typedef {'manifest' | 'lockfile' | 'rpc' | 'static-audit' | 'sdk' | 'policy'} SchemaErrorStage
  * @typedef {Object} SchemaErrorJson
  * @property {string} membrane
  * @property {SchemaErrorCode} code
@@ -15,7 +15,14 @@ const SCHEMA_ERROR_CODES = new Set([
   'E_AUDIT_BLOCKED',
   'E_TIER_MISMATCH',
 ]);
-const SCHEMA_ERROR_STAGES = new Set(['manifest', 'lockfile', 'rpc', 'static-audit', 'sdk']);
+const SCHEMA_ERROR_STAGES = new Set([
+  'manifest',
+  'lockfile',
+  'rpc',
+  'static-audit',
+  'sdk',
+  'policy',
+]);
 
 /**
  * @param {unknown} value
@@ -201,6 +208,26 @@ export function sdkFail(field, expectation, actual) {
   return new SchemaError(
     'E_SCHEMA_INVALID',
     'sdk',
+    `${field} ${expectation}`,
+    describeJsonValue(actual),
+  );
+}
+
+/**
+ * Build a policy-engine validator failure. The `policy` stage is a validator stage,
+ * not a wire error code: policy code must never send this shape as an `error` frame.
+ * Denials use the frozen wire taxonomy (`E_CAP_DENIED`, ...) via `wireDenial` in
+ * `src/membrane/sdk/errors.mjs`.
+ *
+ * @param {string} field
+ * @param {string} expectation
+ * @param {unknown} actual
+ * @returns {SchemaError}
+ */
+export function policyFail(field, expectation, actual) {
+  return new SchemaError(
+    'E_SCHEMA_INVALID',
+    'policy',
     `${field} ${expectation}`,
     describeJsonValue(actual),
   );
