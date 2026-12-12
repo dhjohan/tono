@@ -278,3 +278,95 @@ test('rejects frames that are not plain objects', () => {
     assertSchemaFail(() => validateFrame(value), 'E_SCHEMA_INVALID', 'rpc');
   }
 });
+
+/**
+ * Build a container whose own fields look well-formed but whose prototype is not
+ * `Object.prototype`. Such a value must never pass a boundary container check, even
+ * though every field it carries is individually valid. Pass `null` for a
+ * null-prototype object; the default parameter only substitutes for `undefined`.
+ *
+ * @param {Record<string, unknown>} fields
+ * @param {object | null} [proto]
+ * @returns {Record<string, unknown>}
+ */
+function nonPlainContainer(fields, proto = Object.prototype) {
+  return Object.assign(Object.create(proto), fields);
+}
+
+test('rejects non-plain frame containers at the boundary', () => {
+  const responseFields = {
+    frame: 'membrane.v1',
+    type: 'response',
+    id: FRAME_ID,
+    result: { ok: true },
+  };
+  class ResponseFrame {
+    constructor() {
+      this.frame = 'membrane.v1';
+      this.type = 'response';
+      this.id = FRAME_ID;
+      this.result = { ok: true };
+    }
+  }
+
+  for (const value of [
+    new ResponseFrame(),
+    nonPlainContainer(responseFields, null),
+    nonPlainContainer(responseFields, { inherited: true }),
+    new Map(Object.entries(responseFields)),
+  ]) {
+    assertSchemaFail(() => validateFrame(value), 'E_SCHEMA_INVALID', 'rpc');
+  }
+});
+
+test('rejects non-plain error and event payload containers', () => {
+  class ErrorPayload {
+    constructor() {
+      this.code = 'E_CAP_DENIED';
+      this.message = 'capability denied: net.egress';
+    }
+  }
+  class EventPayload {
+    constructor() {
+      this.type = 'hook.tool_call';
+      this.data = { toolName: 'activity_status' };
+    }
+  }
+
+  const errorFields = { code: 'E_CAP_DENIED', message: 'capability denied: net.egress' };
+  const eventFields = { type: 'hook.tool_call', data: { toolName: 'activity_status' } };
+
+  for (const payload of [
+    new ErrorPayload(),
+    nonPlainContainer(errorFields, null),
+    nonPlainContainer(errorFields, { inherited: true }),
+  ]) {
+    assertSchemaFail(
+      () => validateFrame({ frame: 'membrane.v1', type: 'error', id: FRAME_ID, error: payload }),
+      'E_SCHEMA_INVALID',
+      'rpc',
+    );
+  }
+
+  for (const payload of [
+    new EventPayload(),
+    nonPlainContainer(eventFields, null),
+    nonPlainContainer(eventFields, { inherited: true }),
+  ]) {
+    assertSchemaFail(
+      () => validateFrame({ frame: 'membrane.v1', type: 'event', id: FRAME_ID, event: payload }),
+      'E_SCHEMA_INVALID',
+      'rpc',
+    );
+  }
+});
+
+test('the plain-object boundary check still accepts plain payload containers', () => {
+  const error = validateFrame(clone(errorFrame()));
+  assert.deepEqual(error.error, { code: 'E_CAP_DENIED', message: 'capability denied: net.egress' });
+  assert.equal(Object.isFrozen(error.error), true);
+
+  const event = validateFrame(clone(eventFrame()));
+  assert.deepEqual(event.event, { type: 'hook.tool_call', data: { toolName: 'activity_status' } });
+  assert.equal(Object.isFrozen(event.event), true);
+});

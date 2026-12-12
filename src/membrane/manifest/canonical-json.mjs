@@ -16,7 +16,17 @@ const MAX_ARRAY_INDEX = 2 ** 32 - 1;
  * @param {unknown} value
  * @returns {value is Record<string, unknown>}
  */
-function isPlainObject(value) {
+/**
+ * Whether `value` is a plain object with `Object.prototype` as its prototype. The
+ * structural form of the boundary rule that no host object crosses: class instances,
+ * `Map`, `Set`, `Buffer`, sockets, streams, timers, and `Object.create(null)` values are
+ * all rejected by this predicate. Shared by every layer that reads a container at a
+ * trust boundary (`rpc` frames and payloads, manifest and lockfile data, SDK payloads).
+ *
+ * @param {unknown} value
+ * @returns {value is Record<string, unknown>}
+ */
+export function isPlainObject(value) {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     return false;
   }
