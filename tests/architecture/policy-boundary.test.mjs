@@ -32,6 +32,7 @@ import {
   assertRegistrationAllowed,
   assertRegistrationBatchAllowed,
 } from '../../src/membrane/policy/tool-namespace.mjs';
+import { createDisposerArena } from '../../src/membrane/policy/disposer-arena.mjs';
 import {
   POLICY_SCOPE_LABELS,
   POLICY_STAGE,
@@ -279,6 +280,44 @@ test('policy schema failures and wire denials are distinct and non-convertible',
     badStage instanceof TypeError,
     `expected a TypeError for a bad stage, got ${String(badStage)}`,
   );
+});
+
+test('host-side policy inputs record ingestion failures at stage policy, guest payloads at stage sdk', () => {
+  const approval = {
+    pluginId: PLUGIN_ID,
+    instanceEpoch: INSTANCE_EPOCH,
+    allowedNames: ['activity_status'],
+  };
+  const entry = {
+    name: 'activity_status',
+    description: 'status',
+    parameters: { type: 'object' },
+    pluginId: PLUGIN_ID,
+    instanceEpoch: INSTANCE_EPOCH,
+  };
+
+  // Host-side inputs: a function value inside an approval is a policy failure.
+  const approvalFunction = captureThrow(() =>
+    assertRegistrationAllowed(entry, [], { ...approval, allowedNames: () => ['activity_status'] }),
+  );
+  assertSchemaErrorShape(approvalFunction, 'E_SCHEMA_INVALID', 'policy');
+
+  // Guest payloads: a function value inside a registration entry stays at stage sdk.
+  const entryFunction = captureThrow(() =>
+    assertRegistrationAllowed({ ...entry, parameters: () => ({}) }, [], approval),
+  );
+  assertSchemaErrorShape(entryFunction, 'E_SCHEMA_INVALID', 'sdk');
+
+  // Disposer-arena inputs are host-side throughout.
+  const arenaFunction = captureThrow(() =>
+    createDisposerArena().register({
+      kind: 'tool',
+      key: () => 'x',
+      pluginId: PLUGIN_ID,
+      instanceEpoch: INSTANCE_EPOCH,
+    }),
+  );
+  assertSchemaErrorShape(arenaFunction, 'E_SCHEMA_INVALID', 'policy');
 });
 
 test('decision evaluation returns frozen records and never widens approved scope', () => {

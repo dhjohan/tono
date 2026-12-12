@@ -26,7 +26,7 @@
  */
 
 import { deepFreeze } from '../manifest/canonical-json.mjs';
-import { policyFail, sdkFail } from '../schema-error.mjs';
+import { policyFail, SchemaError, sdkFail } from '../schema-error.mjs';
 import { wireDenial } from '../sdk/errors.mjs';
 import { isPlainObject, readSdkPayloadObject } from '../sdk/json-payload.mjs';
 import {
@@ -75,13 +75,44 @@ const IDENTIFIER_PATTERN = /^[a-z][a-z0-9-]{0,62}$/;
 const ENTRY_FIELD = 'tool register params.registrations[0]';
 
 /**
+ * Read one host-side approval or registry payload as an owned plain-object
+ * clone, re-raising the shared ingestion's structural failures at stage
+ * `policy`: approval and registry are host-side inputs, so their failures
+ * belong to the policy stage (`docs/host-policy-spec.md` §10), never to the SDK
+ * stage. The caller's value is never mutated or frozen. Registration entries
+ * are guest payloads and are read by `readEntryPayload` at the SDK stage.
+ *
  * @param {unknown} value
  * @param {string} field
  * @returns {Record<string, unknown>}
  */
-function readPayload(value, field) {
+function readHostPayload(value, field) {
   if (!isPlainObject(value)) {
     throw policyFail(field, 'must be a plain object', value);
+  }
+  try {
+    return readSdkPayloadObject(value, field);
+  } catch (error) {
+    if (error instanceof SchemaError) {
+      throw policyFail(field, 'must contain only plain JSON data', value);
+    }
+    throw error;
+  }
+}
+
+/**
+ * Read one registration entry at the SDK stage: an entry is a guest payload, so
+ * its structural failures stay at stage `sdk` — the shared guest-SDK validator
+ * stage — and are never converted into policy failures. Only host-side inputs
+ * use `readHostPayload`.
+ *
+ * @param {unknown} value
+ * @param {string} field
+ * @returns {Record<string, unknown>}
+ */
+function readEntryPayload(value, field) {
+  if (!isPlainObject(value)) {
+    throw sdkFail(field, 'must be a plain object', value);
   }
   return readSdkPayloadObject(value, field);
 }
@@ -145,7 +176,7 @@ function readAllowedNames(value) {
  */
 function readApproval(value) {
   const field = 'tool namespace approval';
-  const record = readPayload(value, field);
+  const record = readHostPayload(value, field);
   checkClosedKeys(record, APPROVAL_KEYS, field);
   checkRequiredKeys(record, APPROVAL_KEYS, field);
   const pluginId = record.pluginId;
@@ -185,7 +216,7 @@ function readRegistry(value) {
   const entries = [];
   for (let index = 0; index < value.length; index += 1) {
     const entryField = `${field}[${index}]`;
-    const entry = readPayload(value[index], entryField);
+    const entry = readHostPayload(value[index], entryField);
     checkClosedKeys(entry, REGISTRY_ENTRY_KEYS, entryField);
     checkRequiredKeys(entry, REGISTRY_ENTRY_KEYS, entryField);
     const name = entry.name;
@@ -229,7 +260,7 @@ function readRegistry(value) {
  * @returns {ToolRegistration}
  */
 function validateEntryStructure(entry) {
-  const record = readPayload(entry, ENTRY_FIELD);
+  const record = readEntryPayload(entry, ENTRY_FIELD);
   const name = record.name;
   if (typeof name !== 'string' || !TOOL_NAME_PATTERN.test(name)) {
     throw sdkFail(
@@ -258,8 +289,8 @@ function validateEntryStructure(entry) {
  * @returns {number}
  */
 function compareEntries(left, right) {
-  const leftName = readPayload(left, ENTRY_FIELD).name;
-  const rightName = readPayload(right, ENTRY_FIELD).name;
+  const leftName = readEntryPayload(left, ENTRY_FIELD).name;
+  const rightName = readEntryPayload(right, ENTRY_FIELD).name;
   const leftText = typeof leftName === 'string' ? leftName : String(leftName);
   const rightText = typeof rightName === 'string' ? rightName : String(rightName);
   if (leftText < rightText) {
