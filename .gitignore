@@ -61,3 +61,7 @@ scratch/
 Thumbs.db
 Desktop.ini
 $RECYCLE.BIN/
+
+# Local session handoff notes: deliberately not part of the public repository.
+# Not tracked anywhere; keep it out of staging and of a hand-written `git add`.
+HANDOFF.md
