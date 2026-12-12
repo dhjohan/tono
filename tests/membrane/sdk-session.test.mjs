@@ -959,6 +959,42 @@ test('boot executes the frozen plan order and returns the committed result', asy
   assert.equal(Object.isFrozen(result), true);
 });
 
+test('boot rejects an invalid initial frame before any step is dispatched', async () => {
+  const transport = createTransport(successResponse);
+  const session = createSession(transport, { uiLimits: { maxFrameBytes: 1024, maxHz: 4 } });
+
+  const error = await captureThrowAsync(() =>
+    session.boot({
+      capabilities: [
+        {
+          capability: 'tools',
+          target: 'activity_status',
+          pluginId: PLUGIN_ID,
+          instanceEpoch: INSTANCE_EPOCH,
+        },
+      ],
+      hooks: ['session_start'],
+      registrations: [
+        {
+          name: 'run_task',
+          description: 'run',
+          parameters: {},
+          pluginId: PLUGIN_ID,
+          instanceEpoch: INSTANCE_EPOCH,
+        },
+      ],
+      // An unknown node kind has a valid envelope but fails the UI frame schema,
+      // so the whole batch must be rejected before the first frame is sent.
+      initialFrame: { slot: 'statusline', revision: 1, nodes: [{ kind: 'gauge' }] },
+    }),
+  );
+
+  assertSchemaFailShape(error, 'sdk');
+  assert.equal(transport.frames.length, 0, 'an invalid batch must dispatch zero frames');
+  assert.deepEqual(session.getCommittedRegistrations(), []);
+  assert.deepEqual(session.getDecisionIds(), []);
+});
+
 test('a failed boot leaves a previously committed boot untouched', async () => {
   let registrationsSeen = 0;
   const transport = createTransport((frame) => {

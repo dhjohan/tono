@@ -22,8 +22,9 @@
 import { deepFreeze } from '../manifest/canonical-json.mjs';
 import { sdkFail } from '../schema-error.mjs';
 import { validateCapabilityRequest } from './capability-request.mjs';
-import { validateToolRegistrationBatch } from './tool-register.mjs';
 import { isPlainObject, readSdkPayloadObject } from './json-payload.mjs';
+import { validateToolRegistrationBatch } from './tool-register.mjs';
+import { validateUiFrame } from './ui-frame.mjs';
 
 /**
  * @typedef {import('./capability-request.mjs').CapabilityRequest} CapabilityRequest
@@ -130,11 +131,13 @@ function compareCapabilityRequests(a, b) {
 }
 
 /**
- * Validate the optional initial-frame envelope of a boot batch. Only envelope presence
- * is checked here: the value must be a plain object carrying a `slot` string and a
- * `revision` positive integer, and every other field passes through unchanged as
- * JSON-safe data. Full UI-frame validation lives in `ui-frame.mjs` and is not this
- * module's job. Returns an owned deep clone; the caller's value is never mutated.
+ * Validate the optional initial-frame envelope of a boot batch. The value must be a
+ * plain object carrying a `slot` string and a `revision` positive integer, and the
+ * whole payload is then validated by `validateUiFrame` so the frame schema is proven
+ * *before* any boot step is dispatched: a frame that would fail
+ * `ui.commit_frame` must reject the batch instead of leaving capabilities,
+ * subscriptions, and registrations already committed. Returns an owned deep clone;
+ * the caller's value is never mutated.
  *
  * @param {unknown} value
  * @param {string} field
@@ -156,9 +159,7 @@ function validateInitialFrameEnvelope(value, field) {
   if (typeof revision !== 'number' || !Number.isInteger(revision) || revision < 1) {
     throw sdkFail(`${field}.revision`, 'must be a positive integer', revision);
   }
-  frame.slot = slot;
-  frame.revision = revision;
-  return /** @type {BootInitialFrame} */ (frame);
+  return /** @type {BootInitialFrame} */ (validateUiFrame(frame));
 }
 
 /**
@@ -176,7 +177,9 @@ function validateInitialFrameEnvelope(value, field) {
  *   (`E_RESERVED_TOOL`, `E_CAP_DENIED`) propagate unchanged. The normalized batch
  *   carries the registrations sorted by `name`.
  * - `initialFrame` is optional; when present it must be an envelope with a `slot`
- *   string and a `revision` positive integer, other fields passing through unchanged.
+ *   string and a `revision` positive integer, and its whole payload is validated by
+ *   `validateUiFrame` here so an invalid frame fails the batch before dispatch
+ *   instead of after earlier steps already committed.
  *
  * Every step is validated before the normalized batch is assembled, so a failed step
  * throws before anything is returned: no partial normalized batch exists. Malformed
