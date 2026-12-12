@@ -45,6 +45,11 @@ yarn-error.log*
 tmp/
 scratch/
 
+# Local session handoff: scratch state, not public history. Ignored so an
+# accidental `git add` cannot publish it; `git add -f` still commits it
+# deliberately once the maintainer decides how it ships.
+HANDOFF.md
+
 # Local databases
 *.db
 *.db-shm
