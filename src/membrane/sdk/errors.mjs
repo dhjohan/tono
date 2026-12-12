@@ -15,7 +15,18 @@ import { describeJsonValue } from '../schema-error.mjs';
  * @typedef {'E_CAP_DENIED' | 'E_RESERVED_TOOL' | 'E_TOOL_OWNERSHIP' | 'E_BACKPRESSURE' | 'E_RATE_LIMITED' | 'E_TRAP_DESTROYED' | 'E_GUEST_QUARANTINED'} SdkWireCode
  */
 
-const SDK_WIRE_CODES = new Set([
+/**
+ * The frozen wire-code taxonomy of `docs/guest-sdk-core.md` §11, exported so every
+ * consumer reads one list. A hand-mirrored copy (the session transport crossing
+ * previously kept its own set) can silently drift: a newly approved code would then be
+ * rejected as a non-denial schema failure instead of surfacing as its denial, which is
+ * fail-closed but misclassified. `E_SCHEMA_INVALID`, `E_INTEGRITY_MISMATCH`, and
+ * `E_PROTOCOL_INVALID` are deliberately absent: they belong to the local validator and
+ * RPC protocol taxonomies, not to SDK policy denials.
+ *
+ * @type {readonly SdkWireCode[]}
+ */
+export const SDK_WIRE_CODES = Object.freeze([
   'E_CAP_DENIED',
   'E_RESERVED_TOOL',
   'E_TOOL_OWNERSHIP',
@@ -25,6 +36,9 @@ const SDK_WIRE_CODES = new Set([
   'E_GUEST_QUARANTINED',
 ]);
 
+/** @type {Set<string>} */
+const SDK_WIRE_CODE_SET = new Set(SDK_WIRE_CODES);
+
 /** Frozen wire-code denial at stage `sdk`. */
 export class SdkWireError extends Error {
   /**
@@ -33,7 +47,7 @@ export class SdkWireError extends Error {
    * @param {string} actual
    */
   constructor(code, expected, actual) {
-    if (!SDK_WIRE_CODES.has(code)) {
+    if (!SDK_WIRE_CODE_SET.has(code)) {
       throw new TypeError(`unsupported SDK wire error code: ${String(code)}`);
     }
     super(`${code} sdk: ${expected} (actual: ${actual})`);

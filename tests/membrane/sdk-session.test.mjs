@@ -17,7 +17,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { createGuestSession } from '../../src/membrane/sdk/session.mjs';
-import { SdkWireError } from '../../src/membrane/sdk/errors.mjs';
+import { SdkWireError, SDK_WIRE_CODES } from '../../src/membrane/sdk/errors.mjs';
 import { RPC_FRAME_VERSION } from '../../src/membrane/rpc/wire-schema.mjs';
 import { SchemaError } from '../../src/membrane/schema-error.mjs';
 
@@ -1159,6 +1159,37 @@ test('the session rejects unshaped and mismatched transport responses', async ()
     }),
   );
   assertSchemaFailShape(codeError, 'sdk');
+});
+
+test('every denial taxonomy code crosses the transport as its own wire error', async () => {
+  for (const code of SDK_WIRE_CODES) {
+    const harness = createTransport((frame) => errorFrame(frame, code, 'denied by host policy'));
+    const session = createSession(harness);
+    const error = await captureThrowAsync(() =>
+      session.requestCapability({
+        capability: 'tools',
+        target: 'activity_status',
+        pluginId: PLUGIN_ID,
+        instanceEpoch: INSTANCE_EPOCH,
+      }),
+    );
+    assertWireErrorShape(error, code);
+    assert.equal(harness.frames.length, 1);
+  }
+});
+
+test('a host protocol code that is not a denial still fails closed', async () => {
+  const harness = createTransport((frame) => errorFrame(frame, 'E_PROTOCOL_INVALID', 'boom'));
+  const session = createSession(harness);
+  const error = await captureThrowAsync(() =>
+    session.requestCapability({
+      capability: 'tools',
+      target: 'activity_status',
+      pluginId: PLUGIN_ID,
+      instanceEpoch: INSTANCE_EPOCH,
+    }),
+  );
+  assertSchemaFailShape(error, 'sdk');
 });
 
 test('the session emits only frozen wire method names, never the camelCase defect name', async () => {
