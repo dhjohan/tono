@@ -1,4 +1,4 @@
-import { cloneJsonValue, deepFreeze } from '../manifest/canonical-json.mjs';
+import { cloneJsonValue, deepFreeze, isPlainObject } from '../manifest/canonical-json.mjs';
 import { schemaFail } from '../schema-error.mjs';
 import { sanitizeDiagnosticMessage } from './sanitize-diagnostic.mjs';
 
@@ -74,6 +74,24 @@ function isRecord(value) {
 }
 
 /**
+ * Read one container at the frame boundary. A container that is not a plain object with
+ * `Object.prototype` is rejected here rather than after its fields are read: a class
+ * instance, a `Map`, a `Buffer`, or a null-prototype object must never reach a consumer
+ * of this validator, even when its own `code`/`message`/`type`/`data` fields happen to
+ * look well-formed.
+ *
+ * @param {unknown} value
+ * @param {string} field
+ * @returns {Record<string, unknown>}
+ */
+function readBoundaryContainer(value, field) {
+  if (!isPlainObject(value)) {
+    throw schemaFail('rpc', field, 'must be a plain object', value);
+  }
+  return value;
+}
+
+/**
  * @param {Record<string, unknown>} frame
  * @param {string} type
  */
@@ -121,30 +139,28 @@ function validateMethodName(value) {
  * @returns {{ code: string, message: string }}
  */
 function validateErrorPayload(value) {
-  if (!isRecord(value)) {
-    throw schemaFail('rpc', 'error payload', 'must be a plain object', value);
-  }
-  for (const key of Object.keys(value)) {
+  const payload = readBoundaryContainer(value, 'error payload');
+  for (const key of Object.keys(payload)) {
     if (key !== 'code' && key !== 'message') {
       throw schemaFail('rpc', `error payload field ${key}`, 'is not a permitted error field', key);
     }
   }
-  if (!('code' in value) || !('message' in value)) {
-    throw schemaFail('rpc', 'error payload', 'must contain code and message', value);
+  if (!('code' in payload) || !('message' in payload)) {
+    throw schemaFail('rpc', 'error payload', 'must contain code and message', payload);
   }
-  if (typeof value.code !== 'string' || !ERROR_CODE_SET.has(value.code)) {
+  if (typeof payload.code !== 'string' || !ERROR_CODE_SET.has(payload.code)) {
     throw schemaFail(
       'rpc',
       'error code',
       `must be one of: ${RPC_ERROR_CODES.join(', ')}`,
-      value.code,
+      payload.code,
     );
   }
-  if (typeof value.message !== 'string') {
-    throw schemaFail('rpc', 'error message', 'must be a string', value.message);
+  if (typeof payload.message !== 'string') {
+    throw schemaFail('rpc', 'error message', 'must be a string', payload.message);
   }
-  const message = sanitizeDiagnosticMessage(value.message);
-  return { code: value.code, message };
+  const message = sanitizeDiagnosticMessage(payload.message);
+  return { code: payload.code, message };
 }
 
 /**
@@ -152,21 +168,19 @@ function validateErrorPayload(value) {
  * @returns {{ type: string, data: unknown }}
  */
 function validateEventPayload(value) {
-  if (!isRecord(value)) {
-    throw schemaFail('rpc', 'event payload', 'must be a plain object', value);
-  }
-  for (const key of Object.keys(value)) {
+  const payload = readBoundaryContainer(value, 'event payload');
+  for (const key of Object.keys(payload)) {
     if (key !== 'type' && key !== 'data') {
       throw schemaFail('rpc', `event payload field ${key}`, 'is not a permitted event field', key);
     }
   }
-  if (!('type' in value) || !('data' in value)) {
-    throw schemaFail('rpc', 'event payload', 'must contain type and data', value);
+  if (!('type' in payload) || !('data' in payload)) {
+    throw schemaFail('rpc', 'event payload', 'must contain type and data', payload);
   }
-  if (typeof value.type !== 'string' || !NAME_PATTERN.test(value.type)) {
-    throw schemaFail('rpc', 'event type', 'must be a dotted lowercase event name', value.type);
+  if (typeof payload.type !== 'string' || !NAME_PATTERN.test(payload.type)) {
+    throw schemaFail('rpc', 'event type', 'must be a dotted lowercase event name', payload.type);
   }
-  return { type: value.type, data: cloneJsonValue(value.data, 'rpc') };
+  return { type: payload.type, data: cloneJsonValue(payload.data, 'rpc') };
 }
 
 /**
@@ -178,11 +192,7 @@ function validateEventPayload(value) {
  * @returns {ValidatedFrame}
  */
 export function validateFrame(value) {
-  if (!isRecord(value)) {
-    throw schemaFail('rpc', 'frame', 'must be a plain object', value);
-  }
-
-  const frame = value;
+  const frame = readBoundaryContainer(value, 'frame');
   if (frame.frame !== RPC_FRAME_VERSION) {
     throw schemaFail('rpc', 'frame version', `must be exactly "${RPC_FRAME_VERSION}"`, frame.frame);
   }
