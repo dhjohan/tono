@@ -52,6 +52,7 @@ import { SdkWireError, wireDenial } from '../../src/membrane/sdk/errors.mjs';
 /** Every file of the host policy layer, listed explicitly so a new file cannot silently escape the guards below. */
 const POLICY_SOURCE_FILES = [
   '../../src/membrane/policy/decision.mjs',
+  '../../src/membrane/policy/disposer-arena.mjs',
   '../../src/membrane/policy/group-evaluation.mjs',
   '../../src/membrane/policy/tool-namespace.mjs',
 ];
