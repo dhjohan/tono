@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
 import { validateManifest } from '../../src/membrane/manifest/manifest-schema.mjs';
@@ -166,4 +168,22 @@ test('rejects IPv6 literals as proxy header hosts', () => {
       'manifest',
     );
   }
+});
+
+test('the manifest reads the shared dns leaf instead of importing node:net', () => {
+  // The manifest used to import `isIP` from `node:net` and redeclare the host grammar,
+  // so the manifest and guest SDK egress rules were two copies that could drift. DNS
+  // classification and the host pattern now live only in `src/membrane/dns-host.mjs`.
+  const source = readFileSync(
+    fileURLToPath(new URL('../../src/membrane/manifest/manifest-schema.mjs', import.meta.url)),
+    'utf8',
+  );
+
+  assert.equal(source.includes('node:net'), false, 'manifest must not import node:net');
+  assert.equal(
+    /const DNS_HOST_PATTERN\s*=/.test(source),
+    false,
+    'manifest must not redeclare the DNS host pattern',
+  );
+  assert.match(source, /from '\.\.\/dns-host\.mjs'/);
 });

@@ -10,6 +10,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { validateDnsHost } from '../../src/membrane/manifest/manifest-schema.mjs';
 import { validateCapabilityRequest } from '../../src/membrane/sdk/capability-request.mjs';
 import {
   validateSdkDnsHost,
@@ -179,4 +180,63 @@ test('malformed session egress options do not become dns-valid targets', () => {
 test('sdk egress validation rejects a trailing dot and a bare host', () => {
   assertSdkSchemaError(() => validateSdkDnsHost('api.example.com.', 'host'), 'trailing dot');
   assertSdkSchemaError(() => validateSdkDnsHost('example', 'host'), 'bare host');
+});
+
+/**
+ * One shared host corpus for the manifest and guest SDK DNS grammars. Both layers must
+ * reach the same verdict on every entry: a manifest entry the SDK would accept (or the
+ * reverse) is an egress grammar split between two rules.
+ */
+const DNS_HOST_CORPUS = Object.freeze([
+  'api.example.com',
+  'a.b.example.com',
+  'a1-b2.example.com',
+  '1.2.3.4',
+  '999.999.999.999',
+  '256.1.1.1',
+  '2001:db8::1',
+  '[::1]',
+  'example',
+  'api.example.com.',
+  'a..b.example.com',
+  '-api.example.com',
+  'api.-example.com',
+  'API.example.com',
+  'api.example.com ',
+  'api_example.com',
+]);
+
+/**
+ * @param {() => unknown} fn
+ * @returns {unknown}
+ */
+function capture(fn) {
+  try {
+    fn();
+    return undefined;
+  } catch (error) {
+    return error;
+  }
+}
+
+test('the manifest and guest sdk dns grammars agree on the shared host corpus', () => {
+  for (const host of DNS_HOST_CORPUS) {
+    const manifestError = capture(() => validateDnsHost(host, 'net.egress host', true, 'manifest'));
+    const sdkError = capture(() => validateSdkDnsHost(host, 'host'));
+
+    assert.equal(
+      manifestError === undefined,
+      sdkError === undefined,
+      `manifest and sdk disagree about '${host}': manifest=${String(manifestError)} sdk=${String(sdkError)}`,
+    );
+    if (manifestError === undefined) {
+      continue;
+    }
+    assert.ok(manifestError instanceof SchemaError, `manifest error for '${host}'`);
+    assert.equal(manifestError.stage, 'manifest');
+    assert.equal(manifestError.code, 'E_SCHEMA_INVALID');
+    assert.ok(sdkError instanceof SchemaError, `sdk error for '${host}'`);
+    assert.equal(sdkError.stage, 'sdk');
+    assert.equal(sdkError.code, 'E_SCHEMA_INVALID');
+  }
 });

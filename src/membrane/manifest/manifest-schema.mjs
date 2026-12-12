@@ -1,5 +1,4 @@
-import { isIP } from 'node:net';
-
+import { isAllDecimalDigitLabels, isIpHost, matchesDnsHostPattern } from '../dns-host.mjs';
 import { schemaFail } from '../schema-error.mjs';
 import { parseStrictJson } from '../json/strict-json.mjs';
 import { canonicalJsonStringify, computeDigest, deepFreeze } from './canonical-json.mjs';
@@ -40,8 +39,6 @@ const IDENTIFIER_PATTERN = /^[a-z][a-z0-9-]{0,62}$/;
 const ENTRY_PATTERN = /^(?:[A-Za-z0-9._-]+\/)*[A-Za-z0-9._-]+\.(?:mjs|cjs)$/;
 const TOOL_NAME_PATTERN = /^[a-z][a-z0-9_]{0,63}$/;
 const SHA256_PATTERN = /^[0-9a-f]{64}$/;
-const DNS_HOST_PATTERN =
-  /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?)*$/;
 const HEADER_NAME_PATTERN = /^[A-Za-z0-9-]{1,64}$/;
 const SECRET_REF_PATTERN = /^[A-Z][A-Z0-9_]{0,63}$/;
 // Canonical decimal port spellings only: no leading zero, no zero value. `0443`, `00`,
@@ -293,34 +290,13 @@ export function validateSha256Literal(value, field, stage) {
 }
 
 /**
- * Check whether every dot-separated label of a host consists only of ASCII decimal
- * digits. Such a host is an IP literal in malformed form (for example `256.1.1.1`) or a
- * malformed numeric DNS candidate (for example `999.999.999.999`) and is rejected
- * instead of being interpreted as a numeric-looking DNS name.
- *
- * @param {string} host
- * @returns {boolean}
- */
-function isAllDecimalDigitLabels(host) {
-  for (const label of host.split('.')) {
-    if (label.length === 0) {
-      return false;
-    }
-    for (let index = 0; index < label.length; index += 1) {
-      const code = label.charCodeAt(index);
-      if (code < 0x30 || code > 0x39) {
-        return false;
-      }
-    }
-  }
-  return true;
-}
-
-/**
- * Validate a lowercase DNS host name. IPv4 and IPv6 literals are rejected through the
- * `node:net` `isIP` check, and hosts whose labels are all decimal digits are rejected as
- * IP literals in malformed form or malformed numeric candidates. The source string is
- * returned unchanged on success: no lowercasing, trimming, or other normalization.
+ * Validate a lowercase DNS host name against the shared grammar in
+ * `src/membrane/dns-host.mjs`, so the manifest and the guest SDK egress grammar stay
+ * one rule rather than two copies that can drift apart. IPv4 and IPv6 literals are
+ * rejected through the shared `isIpHost` classifier, and hosts whose labels are all
+ * decimal digits are rejected as IP literals in malformed form or malformed numeric
+ * candidates. The source string is returned unchanged on success: no lowercasing,
+ * trimming, or other normalization.
  *
  * @param {unknown} value
  * @param {string} field
@@ -329,14 +305,11 @@ function isAllDecimalDigitLabels(host) {
  * @returns {string}
  */
 export function validateDnsHost(value, field, requireDot, stage) {
-  const host = readPattern(
-    value,
-    field,
-    DNS_HOST_PATTERN,
-    'must be a lowercase DNS host name',
-    stage,
-  );
-  if (isIP(host) !== 0) {
+  if (typeof value !== 'string' || !matchesDnsHostPattern(value)) {
+    throw schemaFail(stage, field, 'must be a lowercase DNS host name', value);
+  }
+  const host = value;
+  if (isIpHost(host)) {
     throw schemaFail(stage, field, 'must be a DNS host name, not an IP literal', host);
   }
   if (isAllDecimalDigitLabels(host)) {
