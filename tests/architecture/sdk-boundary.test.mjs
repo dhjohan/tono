@@ -38,7 +38,7 @@ import {
   validateCapabilityRequest,
 } from '../../src/membrane/sdk/capability-request.mjs';
 import { validateConsoleEntry } from '../../src/membrane/sdk/console-capture.mjs';
-import { SdkWireError, wireDenial } from '../../src/membrane/sdk/errors.mjs';
+import { SdkWireError, SDK_WIRE_CODES, wireDenial } from '../../src/membrane/sdk/errors.mjs';
 import {
   assertEgressAllowed,
   validateFetchRequest,
@@ -60,6 +60,7 @@ import {
 import { validateToolRegistrationBatch } from '../../src/membrane/sdk/tool-register.mjs';
 import { assertUiFrameQuotas, validateUiFrame } from '../../src/membrane/sdk/ui-frame.mjs';
 import { assertVfsScopeAllowed, validateVfsOperation } from '../../src/membrane/sdk/vfs-schema.mjs';
+import { RPC_ERROR_CODES } from '../../src/membrane/rpc/wire-schema.mjs';
 import { SchemaError, sdkFail } from '../../src/membrane/schema-error.mjs';
 
 /**
@@ -128,6 +129,13 @@ const FETCH_CALL_PATTERN = /\bfetch\s*\(/;
 
 /** Raw JSON stringify must have one centralized SDK home. */
 const RAW_JSON_STRINGIFY_PATTERN = /JSON\s*\.\s*stringify\s*\(/;
+
+/**
+ * A redeclared wire-code taxonomy: an array literal starting at a wire-code string.
+ * Usage sites (`wireDenial('E_CAP_DENIED', ...)`) are call arguments, not array
+ * literals, so they do not match.
+ */
+const WIRE_CODE_TAXONOMY_REDECLARATION = /\[\s*'E_[A-Z_]+'/;
 
 /**
  * The validator files of the SDK and the exports each one must provide. Values are
@@ -281,6 +289,52 @@ test('validator files export their payload validators and helper guards', () => 
 test('errors.mjs exports the wire denial class and builder', () => {
   assert.equal(typeof SdkWireError, 'function');
   assert.equal(typeof wireDenial, 'function');
+});
+
+test('no sdk source redeclares the wire code taxonomy', () => {
+  // The session transport crossing previously kept its own mirrored code set. A
+  // mirrored list drifts silently: a newly approved code would then be reported as a
+  // non-denial schema failure instead of its own denial. Only errors.mjs may declare
+  // the taxonomy; every other module reads the exported list.
+  for (const file of SDK_SOURCE_FILES) {
+    if (basename(file) === 'errors.mjs') {
+      continue;
+    }
+    const source = stripComments(read(file));
+    assert.equal(
+      WIRE_CODE_TAXONOMY_REDECLARATION.test(source),
+      false,
+      `${file} must read the SDK_WIRE_CODES taxonomy instead of redeclaring it`,
+    );
+  }
+});
+
+test('the wire denial taxonomy is frozen, unique, and host-representable', () => {
+  assert.equal(Object.isFrozen(SDK_WIRE_CODES), true);
+  assert.ok(SDK_WIRE_CODES.length > 0);
+  assert.equal(new Set(SDK_WIRE_CODES).size, SDK_WIRE_CODES.length, 'codes must be unique');
+  for (const code of SDK_WIRE_CODES) {
+    assert.match(code, /^E_[A-Z_]+$/, `${code} must match the wire code shape`);
+    assert.equal(
+      RPC_ERROR_CODES.includes(code),
+      true,
+      `${code} must be a code a host peer can legally return in an error frame`,
+    );
+    const denial = wireDenial(code, 'field', 'is denied by approved host policy', 'value');
+    assert.ok(denial instanceof SdkWireError);
+    assert.equal(denial.code, code);
+    assert.equal(denial.stage, 'sdk');
+  }
+
+  // Local validator and protocol codes are not SDK policy denials: they must stay
+  // non-constructible here so the two failure membranes never conflate.
+  for (const code of ['E_SCHEMA_INVALID', 'E_INTEGRITY_MISMATCH', 'E_PROTOCOL_INVALID']) {
+    assert.equal(SDK_WIRE_CODES.includes(/** @type {never} */ (code)), false);
+    assert.throws(
+      () => new SdkWireError(/** @type {never} */ (code), 'expected', 'actual'),
+      TypeError,
+    );
+  }
 });
 
 test('SdkWireError instances are frozen wire-fail records at stage sdk', () => {

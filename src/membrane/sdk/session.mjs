@@ -28,7 +28,7 @@ import { ABORT_EVENT_TYPE, assertAbortAllowed, validateAbortEvent } from './abor
 import { planBootOrder, validateBootBatch } from './boot-batch.mjs';
 import { validateCapabilityDecision, validateCapabilityRequest } from './capability-request.mjs';
 import { validateConsoleEntry } from './console-capture.mjs';
-import { wireDenial } from './errors.mjs';
+import { wireDenial, SDK_WIRE_CODES } from './errors.mjs';
 import {
   assertEgressAllowed,
   validateFetchRequest,
@@ -147,16 +147,12 @@ const MAX_HZ = 10;
 const MAX_REASON_LENGTH = 256;
 const CONSOLE_LOG_CAP = 100;
 const UI_RATE_WINDOW_MS = 1000;
-/** The frozen wire codes `wireDenial` accepts; mirrored from `errors.mjs`. */
-const WIRE_DENIAL_CODES = new Set([
-  'E_CAP_DENIED',
-  'E_RESERVED_TOOL',
-  'E_TOOL_OWNERSHIP',
-  'E_BACKPRESSURE',
-  'E_RATE_LIMITED',
-  'E_TRAP_DESTROYED',
-  'E_GUEST_QUARANTINED',
-]);
+/**
+ * The frozen wire codes `wireDenial` accepts, read from the single exported
+ * taxonomy in `errors.mjs`. Deriving the set here instead of mirroring the list
+ * keeps the transport crossing in step with the taxonomy by construction.
+ */
+const WIRE_DENIAL_CODES = new Set(/** @type {readonly string[]} */ (SDK_WIRE_CODES));
 
 /**
  * @param {Record<string, unknown>} record
