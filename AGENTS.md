@@ -25,6 +25,7 @@ npm run check                # format, lint, types, and tests
 npm run check:ci             # complete required local verification
 npm run kernel:quickjs       # QuickJS direct baselines and admitted runtime evidence
 npm run kernel:wasmtime      # build the pinned Rust daemon and run Wasmtime evidence
+npm run kernel:parity        # compare normalized decisions/effects across both kernels
 cargo fmt --manifest-path runtime/wasmtime-daemon/Cargo.toml -- --check
 cargo clippy --locked --manifest-path runtime/wasmtime-daemon/Cargo.toml --all-targets -- -D warnings
 cargo test --locked --manifest-path runtime/wasmtime-daemon/Cargo.toml

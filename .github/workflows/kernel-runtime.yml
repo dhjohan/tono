@@ -73,6 +73,8 @@ jobs:
         run: cargo test --locked --manifest-path runtime/wasmtime-daemon/Cargo.toml
       - name: Build and run Wasmtime direct/protected evidence
         run: npm run kernel:wasmtime
+      - name: Run cross-kernel parity evidence
+        run: npm run kernel:parity
 
   rust-audit:
     name: Rust dependency audit

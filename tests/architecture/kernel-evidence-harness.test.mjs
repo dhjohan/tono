@@ -13,6 +13,10 @@ const wasmtimeEvidenceSource = readFileSync(
   new URL('../../scripts/kernel/wasmtime-evidence.mjs', import.meta.url),
   'utf8',
 );
+const paritySource = readFileSync(
+  new URL('../../scripts/kernel/kernel-parity.mjs', import.meta.url),
+  'utf8',
+);
 const admissionSource = readFileSync(
   new URL('../../scripts/kernel/fixture-admission.mjs', import.meta.url),
   'utf8',
@@ -26,6 +30,7 @@ const gitignore = readFileSync(new URL('../../.gitignore', import.meta.url), 'ut
 test('the kernel evidence commands are exact package scripts', () => {
   assert.equal(packageJson.scripts['kernel:quickjs'], 'node scripts/kernel/quickjs-evidence.mjs');
   assert.equal(packageJson.scripts['kernel:wasmtime'], 'node scripts/kernel/wasmtime-evidence.mjs');
+  assert.equal(packageJson.scripts['kernel:parity'], 'node scripts/kernel/kernel-parity.mjs');
 });
 
 test('both harnesses supply direct baselines and admitted protected runs', () => {
@@ -42,6 +47,11 @@ test('both harnesses supply direct baselines and admitted protected runs', () =>
   assert.match(wasmtimeEvidenceSource, /runDirectBaseline/);
   assert.match(wasmtimeEvidenceSource, /createWasmtimeBackend/);
   assert.match(wasmtimeEvidenceSource, /createKernelEvidenceReport/);
+  assert.match(paritySource, /createKernelParityReport/);
+  assert.match(paritySource, /compareNormalized/);
+  assert.match(paritySource, /isDeepStrictEqual/);
+  assert.match(paritySource, /createQuickJSBackend/);
+  assert.match(paritySource, /createWasmtimeBackend/);
   assert.match(admissionSource, /runMountPreflight/);
   assert.match(admissionSource, /computeManifestDigest/);
   assert.equal(
@@ -60,6 +70,7 @@ test('the kernel workflow covers both backends on the retained CI target matrix'
   assert.match(workflow, /npm ci/);
   assert.match(workflow, /npm run kernel:quickjs/);
   assert.match(workflow, /npm run kernel:wasmtime/);
+  assert.match(workflow, /npm run kernel:parity/);
   assert.match(workflow, /rustup toolchain install 1\.100\.1/);
   assert.match(workflow, /actions\/checkout@[0-9a-f]{40}/);
   assert.match(workflow, /actions\/setup-node@[0-9a-f]{40}/);
@@ -68,7 +79,7 @@ test('the kernel workflow covers both backends on the retained CI target matrix'
 
 test('raw kernel reports stay ignored and no generated report is tracked evidence', () => {
   assert.match(gitignore, /reports\/kernel\/raw\//);
-  for (const source of [evidenceSource, wasmtimeEvidenceSource]) {
+  for (const source of [evidenceSource, wasmtimeEvidenceSource, paritySource]) {
     assert.match(source, /writeFileSync/);
     assert.match(source, /reports\/kernel\/raw/);
   }

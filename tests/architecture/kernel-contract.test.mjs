@@ -19,6 +19,7 @@ import test from 'node:test';
  * @property {string} artifactSha256
  * @property {string} caseId
  * @property {string} [variant]
+ * @property {string} [parityKey]
  * @property {number} instanceEpoch
  * @property {Record<string, number>} [limits]
  * @property {ScenarioExpectation} expected
@@ -44,6 +45,7 @@ const SCENARIO_KEYS = new Set([
   'artifactSha256',
   'caseId',
   'variant',
+  'parityKey',
   'instanceEpoch',
   'limits',
   'expected',
@@ -138,6 +140,23 @@ test('both kernels declare the frozen Phase E resource cases', () => {
         `${backend} is missing ${caseId}`,
       );
     }
+  }
+});
+
+test('the parity corpus contains one scenario per backend for every parity key', () => {
+  /** @type {Map<string, Set<string>>} */
+  const byKey = new Map();
+  for (const scenario of catalog.scenarios) {
+    if (scenario.parityKey === undefined) {
+      continue;
+    }
+    const backends = byKey.get(scenario.parityKey) ?? new Set();
+    backends.add(scenario.backend);
+    byKey.set(scenario.parityKey, backends);
+  }
+  assert.ok(byKey.size >= 10);
+  for (const [key, backends] of byKey) {
+    assert.deepEqual([...backends].sort(), ['quickjs', 'wasmtime'], `parity key ${key}`);
   }
 });
 

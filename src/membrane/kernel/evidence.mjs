@@ -299,5 +299,136 @@ export function createKernelEvidenceReport(input) {
   );
 }
 
+/**
+ * @typedef {Object} KernelParityInput
+ * @property {string} [generatedAtUtc]
+ * @property {string} pairId
+ * @property {'quickjs' | 'wasmtime'} leftBackend
+ * @property {'quickjs' | 'wasmtime'} rightBackend
+ * @property {string} leftRuntimeArtifactDigest
+ * @property {string} rightRuntimeArtifactDigest
+ * @property {string} guestArtifactDigest
+ * @property {'pass' | 'fail' | 'not-run' | 'unsupported'} status
+ * @property {string} expectedResult
+ * @property {string} actualResult
+ * @property {string | null} [trapClass]
+ * @property {number} decisionCount
+ * @property {boolean} disposed
+ * @property {boolean} exitObserved
+ * @property {number} retainedResources
+ * @property {string} nodeVersion
+ * @property {string | null} [rustVersion]
+ * @property {string} os
+ * @property {string} architecture
+ * @property {string | null} [notRunReason]
+ */
+
+/**
+ * Create one frozen cross-kernel parity report. This report describes the normalized
+ * comparison only; backend-specific traces and generated decision IDs stay in raw local
+ * evidence.
+ *
+ * @param {KernelParityInput} input
+ * @returns {Readonly<Record<string, unknown>>}
+ */
+export function createKernelParityReport(input) {
+  const generatedAtUtc =
+    input.generatedAtUtc === undefined ? new Date().toISOString() : input.generatedAtUtc;
+  if (Number.isNaN(Date.parse(generatedAtUtc))) {
+    throw kernelFail(
+      'kernel parity.generatedAtUtc',
+      'must be an ISO-8601 date-time',
+      generatedAtUtc,
+    );
+  }
+  const leftBackend = readKernelBackend(input.leftBackend, 'kernel parity.leftBackend');
+  const rightBackend = readKernelBackend(input.rightBackend, 'kernel parity.rightBackend');
+  if (leftBackend === rightBackend) {
+    throw kernelFail('kernel parity backends', 'must name two different backends', leftBackend);
+  }
+  const status = readKernelString(input.status, 'kernel parity.status', 16);
+  if (!EVIDENCE_STATUS_SET.has(status)) {
+    throw kernelFail(
+      'kernel parity.status',
+      `must be one of: ${KERNEL_EVIDENCE_STATUSES.join(', ')}`,
+      status,
+    );
+  }
+  const notRunReason = input.notRunReason ?? null;
+  if (status === 'not-run' && notRunReason === null) {
+    throw kernelFail(
+      'kernel parity.notRunReason',
+      "must be non-null when status is 'not-run'",
+      null,
+    );
+  }
+  if (status !== 'not-run' && notRunReason !== null) {
+    throw kernelFail(
+      'kernel parity.notRunReason',
+      `must be null when status is '${status}'`,
+      notRunReason,
+    );
+  }
+  const trapClass = input.trapClass ?? null;
+  if (trapClass !== null && !TRAP_CLASS_SET.has(trapClass)) {
+    throw kernelFail('kernel parity.trapClass', 'must be a frozen trap class or null', trapClass);
+  }
+  if (typeof input.disposed !== 'boolean' || typeof input.exitObserved !== 'boolean') {
+    throw kernelFail(
+      'kernel parity lifecycle fields',
+      'disposed and exitObserved must be booleans',
+      `${String(input.disposed)}/${String(input.exitObserved)}`,
+    );
+  }
+  return /** @type {Readonly<Record<string, unknown>>} */ (
+    deepFreeze({
+      schemaVersion: 1,
+      generatedAtUtc,
+      surface: 'kernel-parity',
+      pairId: readKernelString(input.pairId, 'kernel parity.pairId', 64),
+      leftBackend,
+      rightBackend,
+      leftRuntimeArtifactDigest: readKernelDigest(
+        input.leftRuntimeArtifactDigest,
+        'kernel parity.leftRuntimeArtifactDigest',
+      ),
+      rightRuntimeArtifactDigest: readKernelDigest(
+        input.rightRuntimeArtifactDigest,
+        'kernel parity.rightRuntimeArtifactDigest',
+      ),
+      guestArtifactDigest: readKernelDigest(
+        input.guestArtifactDigest,
+        'kernel parity.guestArtifactDigest',
+      ),
+      status,
+      expectedResult: readKernelString(input.expectedResult, 'kernel parity.expectedResult', 1024),
+      actualResult: readKernelString(input.actualResult, 'kernel parity.actualResult', 1024),
+      trapClass,
+      decisionCount: readKernelInteger(
+        input.decisionCount,
+        'kernel parity.decisionCount',
+        0,
+        Number.MAX_SAFE_INTEGER,
+      ),
+      disposed: input.disposed,
+      exitObserved: input.exitObserved,
+      retainedResources: readKernelInteger(
+        input.retainedResources,
+        'kernel parity.retainedResources',
+        0,
+        Number.MAX_SAFE_INTEGER,
+      ),
+      nodeVersion: readKernelString(input.nodeVersion, 'kernel parity.nodeVersion', 64),
+      rustVersion:
+        input.rustVersion === undefined || input.rustVersion === null
+          ? null
+          : readKernelString(input.rustVersion, 'kernel parity.rustVersion', 64),
+      os: readKernelString(input.os, 'kernel parity.os', 64),
+      architecture: readKernelString(input.architecture, 'kernel parity.architecture', 64),
+      notRunReason,
+    })
+  );
+}
+
 /** Exported for architecture guards that verify the closed backend vocabulary. */
 export const KERNEL_EVIDENCE_BACKENDS = KERNEL_BACKENDS;

@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import {
   createKernelEvidenceReport,
+  createKernelParityReport,
   createKernelTrace,
 } from '../../src/membrane/kernel/evidence.mjs';
 import { SchemaError } from '../../src/membrane/schema-error.mjs';
@@ -114,9 +115,52 @@ test('a not-run report preserves its reason and never becomes a pass', () => {
   const report = createKernelEvidenceReport({
     ...evidenceInput(),
     status: 'not-run',
-    notRunReason: 'Wasmtime JavaScript compatibility is not implemented',
+    notRunReason: 'target matrix has not executed this backend',
     trapClass: null,
   });
   assert.equal(report.status, 'not-run');
-  assert.equal(report.notRunReason, 'Wasmtime JavaScript compatibility is not implemented');
+  assert.equal(report.notRunReason, 'target matrix has not executed this backend');
+});
+
+test('kernel parity reports require distinct backends, digests, and honest status', () => {
+  const input = {
+    generatedAtUtc: '2026-12-13T00:00:00.000Z',
+    pairId: 'benign',
+    leftBackend: /** @type {const} */ ('quickjs'),
+    rightBackend: /** @type {const} */ ('wasmtime'),
+    leftRuntimeArtifactDigest: digest,
+    rightRuntimeArtifactDigest: 'b'.repeat(64),
+    guestArtifactDigest: digest,
+    status: /** @type {const} */ ('pass'),
+    expectedResult: 'normalized decisions and effects match',
+    actualResult: 'normalized decisions and effects match',
+    trapClass: null,
+    decisionCount: 2,
+    disposed: true,
+    exitObserved: true,
+    retainedResources: 0,
+    nodeVersion: '22.19.0',
+    rustVersion: '1.100.1',
+    os: 'linux',
+    architecture: 'x64',
+    notRunReason: null,
+  };
+  const report = createKernelParityReport(input);
+  assert.equal(report.surface, 'kernel-parity');
+  assert.equal(report.pairId, 'benign');
+  assert.equal(Object.isFrozen(report), true);
+
+  assert.throws(
+    () => createKernelParityReport({ ...input, rightBackend: 'quickjs' }),
+    (error) => error instanceof SchemaError && error.stage === 'kernel',
+  );
+  assert.throws(
+    () =>
+      createKernelParityReport({
+        ...input,
+        status: 'not-run',
+        notRunReason: null,
+      }),
+    (error) => error instanceof SchemaError && error.stage === 'kernel',
+  );
 });

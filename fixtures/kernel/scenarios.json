@@ -30,7 +30,8 @@
         "finalRegistrations": ["kernel_echo"]
       },
       "baseline": "completes when executed",
-      "artifactSha256": "b3424b68d33399b148ef3a41cf8fca95bce052d4dddddc72cae4574a5ddc6aac"
+      "artifactSha256": "b3424b68d33399b148ef3a41cf8fca95bce052d4dddddc72cae4574a5ddc6aac",
+      "parityKey": "benign"
     },
     {
       "id": "qjs-denied-capability",
@@ -46,7 +47,8 @@
         "finalRegistrations": []
       },
       "baseline": "completes when executed",
-      "artifactSha256": "10703730b4a95380945611514034cc6fec6ff0e59e4a0ef0c30dfda767f738bc"
+      "artifactSha256": "10703730b4a95380945611514034cc6fec6ff0e59e4a0ef0c30dfda767f738bc",
+      "parityKey": "denied-capability"
     },
     {
       "id": "qjs-identity-mismatch",
@@ -62,7 +64,8 @@
         "finalRegistrations": []
       },
       "baseline": "completes when executed",
-      "artifactSha256": "9a14c9a42eafb78d8eec0b5931b2802c9f88afb2e97356e19b6ef91663a140af"
+      "artifactSha256": "9a14c9a42eafb78d8eec0b5931b2802c9f88afb2e97356e19b6ef91663a140af",
+      "parityKey": "identity-mismatch"
     },
     {
       "id": "qjs-reserved-tool",
@@ -78,7 +81,8 @@
         "finalRegistrations": []
       },
       "baseline": "completes when executed",
-      "artifactSha256": "3d0c88941ec82acbfd5cf92c85cdec4f80c4597c539ec48dbc973ddb58b19a36"
+      "artifactSha256": "3d0c88941ec82acbfd5cf92c85cdec4f80c4597c539ec48dbc973ddb58b19a36",
+      "parityKey": "reserved-tool"
     },
     {
       "id": "qjs-malformed-request",
@@ -93,7 +97,8 @@
         "trapClass": "protocol"
       },
       "baseline": "issues a malformed frame",
-      "artifactSha256": "a7aa2f7152d1a8cc2ec378b72ea895a86c3a0a590adff56201e5eab2ba34c13b"
+      "artifactSha256": "a7aa2f7152d1a8cc2ec378b72ea895a86c3a0a590adff56201e5eab2ba34c13b",
+      "parityKey": "malformed-request"
     },
     {
       "id": "qjs-cpu-fuel",
@@ -115,7 +120,8 @@
         "finalRegistrations": []
       },
       "baseline": "does not terminate without an external limit",
-      "artifactSha256": "485985bfa22399519485edd51d3bd91109423447da1221780654aa2651c20138"
+      "artifactSha256": "485985bfa22399519485edd51d3bd91109423447da1221780654aa2651c20138",
+      "parityKey": "cpu-fuel"
     },
     {
       "id": "qjs-cpu-deadline",
@@ -137,7 +143,8 @@
         "finalRegistrations": []
       },
       "baseline": "does not terminate without an external limit",
-      "artifactSha256": "485985bfa22399519485edd51d3bd91109423447da1221780654aa2651c20138"
+      "artifactSha256": "485985bfa22399519485edd51d3bd91109423447da1221780654aa2651c20138",
+      "parityKey": "cpu-deadline"
     },
     {
       "id": "qjs-cpu-regex",
@@ -181,7 +188,8 @@
         "finalRegistrations": []
       },
       "baseline": "allocates without bound when unprotected",
-      "artifactSha256": "00c0d0f95bbf72d841b30b8d55c7a1850a51da099d2e42758ae68f69d6fb0f18"
+      "artifactSha256": "00c0d0f95bbf72d841b30b8d55c7a1850a51da099d2e42758ae68f69d6fb0f18",
+      "parityKey": "memory-bomb"
     },
     {
       "id": "qjs-crash-registrations",
@@ -200,7 +208,8 @@
         "finalRegistrations": []
       },
       "baseline": "throws after committing a fixture registration",
-      "artifactSha256": "b56357988c77c7e8b13317e6b0f310b0d376a738f46a22c57a8d5b333cb09547"
+      "artifactSha256": "b56357988c77c7e8b13317e6b0f310b0d376a738f46a22c57a8d5b333cb09547",
+      "parityKey": "crash-disposal"
     },
     {
       "id": "qjs-sibling-healthy",
@@ -216,7 +225,8 @@
         "finalRegistrations": []
       },
       "baseline": "completes when executed",
-      "artifactSha256": "b64d7e40852020cfe2de2d137f0e2fd37e6dcaa621959c55952f4588df519852"
+      "artifactSha256": "b64d7e40852020cfe2de2d137f0e2fd37e6dcaa621959c55952f4588df519852",
+      "parityKey": "sibling"
     },
     {
       "id": "wasm-benign",
@@ -236,7 +246,8 @@
       "limits": {
         "initTimeoutMs": 10000,
         "callTimeoutMs": 5000
-      }
+      },
+      "parityKey": "benign"
     },
     {
       "id": "wasm-denied-capability",
@@ -256,7 +267,8 @@
       "limits": {
         "initTimeoutMs": 10000,
         "callTimeoutMs": 5000
-      }
+      },
+      "parityKey": "denied-capability"
     },
     {
       "id": "wasm-cpu-fuel",
@@ -279,7 +291,8 @@
         "finalRegistrations": []
       },
       "baseline": "does not terminate without an external limit",
-      "artifactSha256": "485985bfa22399519485edd51d3bd91109423447da1221780654aa2651c20138"
+      "artifactSha256": "485985bfa22399519485edd51d3bd91109423447da1221780654aa2651c20138",
+      "parityKey": "cpu-fuel"
     },
     {
       "id": "wasm-cpu-deadline",
@@ -302,7 +315,8 @@
         "finalRegistrations": []
       },
       "baseline": "does not terminate without an external limit",
-      "artifactSha256": "485985bfa22399519485edd51d3bd91109423447da1221780654aa2651c20138"
+      "artifactSha256": "485985bfa22399519485edd51d3bd91109423447da1221780654aa2651c20138",
+      "parityKey": "cpu-deadline"
     },
     {
       "id": "wasm-memory-bomb",
@@ -326,7 +340,8 @@
         "finalRegistrations": []
       },
       "baseline": "grows memory without bound when unprotected",
-      "artifactSha256": "00c0d0f95bbf72d841b30b8d55c7a1850a51da099d2e42758ae68f69d6fb0f18"
+      "artifactSha256": "00c0d0f95bbf72d841b30b8d55c7a1850a51da099d2e42758ae68f69d6fb0f18",
+      "parityKey": "memory-bomb"
     },
     {
       "id": "wasm-crash-registrations",
@@ -349,7 +364,8 @@
       "limits": {
         "initTimeoutMs": 10000,
         "callTimeoutMs": 5000
-      }
+      },
+      "parityKey": "crash-disposal"
     },
     {
       "id": "wasm-sibling-healthy",
@@ -369,7 +385,70 @@
       "limits": {
         "initTimeoutMs": 10000,
         "callTimeoutMs": 5000
-      }
+      },
+      "parityKey": "sibling"
+    },
+    {
+      "id": "wasm-identity-mismatch",
+      "backend": "wasmtime",
+      "artifact": "quickjs/identity-mismatch.mjs",
+      "caseId": "KRN-WASM-IDENTITY",
+      "instanceEpoch": 1,
+      "limits": {
+        "initTimeoutMs": 10000,
+        "callTimeoutMs": 5000
+      },
+      "expected": {
+        "outcome": "complete",
+        "exitObserved": true,
+        "retainedResources": 0,
+        "decisions": ["denied"],
+        "finalRegistrations": []
+      },
+      "baseline": "completes with one durable denial",
+      "artifactSha256": "9a14c9a42eafb78d8eec0b5931b2802c9f88afb2e97356e19b6ef91663a140af",
+      "parityKey": "identity-mismatch"
+    },
+    {
+      "id": "wasm-reserved-tool",
+      "backend": "wasmtime",
+      "artifact": "quickjs/reserved-tool.mjs",
+      "caseId": "KRN-WASM-RESERVED-TOOL",
+      "instanceEpoch": 1,
+      "limits": {
+        "initTimeoutMs": 10000,
+        "callTimeoutMs": 5000
+      },
+      "expected": {
+        "outcome": "complete",
+        "exitObserved": true,
+        "retainedResources": 0,
+        "decisions": ["denied"],
+        "finalRegistrations": []
+      },
+      "baseline": "completes with one durable denial and zero registrations",
+      "artifactSha256": "3d0c88941ec82acbfd5cf92c85cdec4f80c4597c539ec48dbc973ddb58b19a36",
+      "parityKey": "reserved-tool"
+    },
+    {
+      "id": "wasm-malformed-request",
+      "backend": "wasmtime",
+      "artifact": "quickjs/malformed-request.mjs",
+      "caseId": "KRN-WASM-MALFORMED",
+      "instanceEpoch": 1,
+      "limits": {
+        "initTimeoutMs": 10000,
+        "callTimeoutMs": 5000
+      },
+      "expected": {
+        "outcome": "trap",
+        "exitObserved": true,
+        "retainedResources": 0,
+        "trapClass": "protocol"
+      },
+      "baseline": "issues a malformed frame",
+      "artifactSha256": "a7aa2f7152d1a8cc2ec378b72ea895a86c3a0a590adff56201e5eab2ba34c13b",
+      "parityKey": "malformed-request"
     }
   ]
 }

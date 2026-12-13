@@ -18,7 +18,8 @@
     "check": "npm run format:check && npm run lint && npm run typecheck && npm test",
     "check:ci": "npm run check && npm run audit",
     "kernel:quickjs": "node scripts/kernel/quickjs-evidence.mjs",
-    "kernel:wasmtime": "node scripts/kernel/wasmtime-evidence.mjs"
+    "kernel:wasmtime": "node scripts/kernel/wasmtime-evidence.mjs",
+    "kernel:parity": "node scripts/kernel/kernel-parity.mjs"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

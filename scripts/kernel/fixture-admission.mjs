@@ -25,6 +25,7 @@ const FIXTURE_ROOT = fileURLToPath(new URL('../../fixtures/kernel/', import.meta
  * @property {string} artifactSha256
  * @property {string} caseId
  * @property {string} [variant]
+ * @property {string} [parityKey]
  * @property {number} instanceEpoch
  * @property {Record<string, number>} [limits]
  * @property {Record<string, unknown>} expected
