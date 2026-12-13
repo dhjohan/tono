@@ -9,13 +9,13 @@
  * @property {string} actual
  */
 
-const SCHEMA_ERROR_CODES = new Set([
+export const SCHEMA_ERROR_CODES = Object.freeze([
   'E_SCHEMA_INVALID',
   'E_INTEGRITY_MISMATCH',
   'E_AUDIT_BLOCKED',
   'E_TIER_MISMATCH',
 ]);
-const SCHEMA_ERROR_STAGES = new Set([
+export const SCHEMA_ERROR_STAGES = Object.freeze([
   'manifest',
   'lockfile',
   'rpc',
@@ -23,6 +23,9 @@ const SCHEMA_ERROR_STAGES = new Set([
   'sdk',
   'policy',
 ]);
+
+const SCHEMA_ERROR_CODE_SET = new Set(SCHEMA_ERROR_CODES);
+const SCHEMA_ERROR_STAGE_SET = new Set(SCHEMA_ERROR_STAGES);
 
 /**
  * @param {unknown} value
@@ -93,10 +96,10 @@ export class SchemaError extends Error {
    * @param {string} actual
    */
   constructor(code, stage, expected, actual) {
-    if (!SCHEMA_ERROR_CODES.has(code)) {
+    if (!SCHEMA_ERROR_CODE_SET.has(code)) {
       throw new TypeError(`unsupported SchemaError code: ${String(code)}`);
     }
-    if (!SCHEMA_ERROR_STAGES.has(stage)) {
+    if (!SCHEMA_ERROR_STAGE_SET.has(stage)) {
       throw new TypeError(`unsupported SchemaError stage: ${String(stage)}`);
     }
     const expectedText = readCleanText(expected, 'expected');

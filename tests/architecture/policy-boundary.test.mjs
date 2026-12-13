@@ -52,6 +52,7 @@ import { SdkWireError, wireDenial } from '../../src/membrane/sdk/errors.mjs';
 
 /** Every file of the host policy layer, listed explicitly so a new file cannot silently escape the guards below. */
 const POLICY_SOURCE_FILES = [
+  '../../src/membrane/policy/circuit-breaker.mjs',
   '../../src/membrane/policy/decision-journal.mjs',
   '../../src/membrane/policy/decision.mjs',
   '../../src/membrane/policy/disposer-arena.mjs',
@@ -67,6 +68,7 @@ const POLICY_SOURCE_FILES = [
  */
 const ALLOWED_POLICY_IMPORTS = [
   '../manifest/canonical-json.mjs',
+  '../rpc/wire-schema.mjs',
   '../schema-error.mjs',
   '../sdk/capability-request.mjs',
   '../sdk/errors.mjs',
@@ -94,6 +96,11 @@ const FORBIDDEN_POLICY_TOKENS = [
   'process.env',
   'process.argv',
   'globalThis.process',
+  'process.hrtime',
+  'process.uptime',
+  'Date.now',
+  'new Date(',
+  'performance.now',
 ];
 
 /** Disk, timer, and socket call forms a pure decision layer must never contain. */
@@ -113,6 +120,8 @@ const IO_CALL_FORMS = [
   'new XMLHttpRequest',
   'setInterval(',
   'setTimeout(',
+  'setImmediate(',
+  'queueMicrotask(',
 ];
 
 /** The single narrow `node:crypto` allowance, in exactly one file. */
