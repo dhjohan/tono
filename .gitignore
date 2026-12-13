@@ -34,6 +34,7 @@ coverage/
 **/.pi-agent/
 **/.pi-session/
 reports/bootstrap/raw/
+reports/kernel/raw/
 *.jsonl
 
 # Logs and scratch state

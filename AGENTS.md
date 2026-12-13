@@ -21,6 +21,7 @@ npm test                     # all Node built-in unit/integration tests
 npm run audit                # fail on high/critical dependency advisories
 npm run check                # format, lint, types, and tests
 npm run check:ci             # complete required local verification
+npm run kernel:quickjs       # QuickJS direct baselines and admitted runtime evidence
 ```
 
 There is no build step yet; Node executes `.mjs` sources directly. Do not add a transpiler or alternate test runner without a concrete requirement and ADR.

@@ -6,9 +6,10 @@
   mediation, trap/disposal ordering, trace vocabulary, and evidence builder are
   implemented. The QuickJS-WASI worker backend now executes approved fixture source inside
   QuickJS with host interrupt, heap/stack limits, external deadlines, and observed worker
-  termination. Runtime tests cover `MI-CPU-001`, `MI-MEM-001`, and `MI-CRASH-001` for
-  QuickJS; no Wasmtime backend exists and no Phase E cross-kernel gate, target support, or
-  confinement claim is complete.
+  termination. `npm run kernel:quickjs` runs direct negative baselines plus admitted
+  protected cases and covers `MI-CPU-001`, `MI-MEM-001`, and `MI-CRASH-001` for QuickJS;
+  raw reports stay under the ignored `reports/kernel/raw/` path. No Wasmtime backend exists
+  and no Phase E cross-kernel gate, target support, or confinement claim is complete.
 - Roadmap: `docs/membrane-roadmap.md` Phase E
 - Supply chain: `docs/adr/0004-kernel-runtime-and-supply-chain.md`
 - Wire contract: `docs/capability-rpc-wire-spec.md`

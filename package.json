@@ -16,7 +16,8 @@
     "test": "node --test",
     "audit": "npm audit --audit-level=high",
     "check": "npm run format:check && npm run lint && npm run typecheck && npm test",
-    "check:ci": "npm run check && npm run audit"
+    "check:ci": "npm run check && npm run audit",
+    "kernel:quickjs": "node scripts/kernel/quickjs-evidence.mjs"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

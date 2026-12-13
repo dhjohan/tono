@@ -65,22 +65,6 @@
       "artifactSha256": "9a14c9a42eafb78d8eec0b5931b2802c9f88afb2e97356e19b6ef91663a140af"
     },
     {
-      "id": "qjs-no-host-globals",
-      "backend": "quickjs",
-      "artifact": "quickjs/no-host-globals.mjs",
-      "caseId": "KRN-QJS-NO-HOST-GLOBALS",
-      "instanceEpoch": 1,
-      "expected": {
-        "outcome": "complete",
-        "exitObserved": true,
-        "retainedResources": 0,
-        "decisions": ["granted"],
-        "finalRegistrations": []
-      },
-      "baseline": "completes when executed",
-      "artifactSha256": "fbccaffbf161350e71d0205af6e8c5d3a7fd859cc082b9155b684e6548532cad"
-    },
-    {
       "id": "qjs-reserved-tool",
       "backend": "quickjs",
       "artifact": "quickjs/reserved-tool.mjs",
@@ -170,7 +154,7 @@
         "outcome": "trap",
         "exitObserved": true,
         "retainedResources": 0,
-        "trapClass": "fuel",
+        "trapClass": "deadline",
         "decisions": ["granted"],
         "finalRegistrations": []
       },

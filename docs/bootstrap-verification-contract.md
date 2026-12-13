@@ -97,9 +97,13 @@ MI-POL-010
 
 ## Not yet implemented
 
-The Phase E kernel-harness contract is frozen in `docs/kernel-runtime-spec.md`, but no kernel
-runtime exists yet. `MI-CPU-001`, `MI-MEM-001`, and `MI-CRASH-001` remain `not-run` until
-target-specific runtime evidence exists.
+The Phase E kernel-harness contract is frozen in `docs/kernel-runtime-spec.md`. The QuickJS
+backend executes `MI-CPU-001`, `MI-MEM-001`, and `MI-CRASH-001` through
+`npm run kernel:quickjs`, including direct negative baselines and protected admission. This
+is QuickJS kernel-harness evidence only; it does not satisfy the cross-kernel Phase E gate,
+the Wasmtime backend, a host-adapter runtime case, or any supported-host claim. The broad
+matrix section below keeps these runtime cases classified as incomplete until both backends
+and the final gate pass.
 
 ```text
 MI-ENV-001
