@@ -9,6 +9,10 @@ const evidenceSource = readFileSync(
   new URL('../../scripts/kernel/quickjs-evidence.mjs', import.meta.url),
   'utf8',
 );
+const wasmtimeEvidenceSource = readFileSync(
+  new URL('../../scripts/kernel/wasmtime-evidence.mjs', import.meta.url),
+  'utf8',
+);
 const admissionSource = readFileSync(
   new URL('../../scripts/kernel/fixture-admission.mjs', import.meta.url),
   'utf8',
@@ -19,11 +23,12 @@ const workflow = readFileSync(
 );
 const gitignore = readFileSync(new URL('../../.gitignore', import.meta.url), 'utf8');
 
-test('the QuickJS evidence command is an exact package script', () => {
+test('the kernel evidence commands are exact package scripts', () => {
   assert.equal(packageJson.scripts['kernel:quickjs'], 'node scripts/kernel/quickjs-evidence.mjs');
+  assert.equal(packageJson.scripts['kernel:wasmtime'], 'node scripts/kernel/wasmtime-evidence.mjs');
 });
 
-test('the QuickJS harness supplies direct baselines and admitted protected runs', () => {
+test('both harnesses supply direct baselines and admitted protected runs', () => {
   assert.match(evidenceSource, /KRN-QJS-DIRECT-CPU/);
   assert.match(evidenceSource, /KRN-QJS-DIRECT-MEMORY/);
   assert.match(evidenceSource, /KRN-QJS-DIRECT-CRASH/);
@@ -31,6 +36,12 @@ test('the QuickJS harness supplies direct baselines and admitted protected runs'
   assert.match(evidenceSource, /approveQuickJSFixture/);
   assert.match(evidenceSource, /createQuickJSBackend/);
   assert.match(evidenceSource, /createKernelEvidenceReport/);
+  assert.match(wasmtimeEvidenceSource, /KRN-WASM-DIRECT-CPU/);
+  assert.match(wasmtimeEvidenceSource, /KRN-WASM-DIRECT-MEMORY/);
+  assert.match(wasmtimeEvidenceSource, /KRN-WASM-DIRECT-CRASH/);
+  assert.match(wasmtimeEvidenceSource, /runDirectBaseline/);
+  assert.match(wasmtimeEvidenceSource, /createWasmtimeBackend/);
+  assert.match(wasmtimeEvidenceSource, /createKernelEvidenceReport/);
   assert.match(admissionSource, /runMountPreflight/);
   assert.match(admissionSource, /computeManifestDigest/);
   assert.equal(
@@ -41,13 +52,15 @@ test('the QuickJS harness supplies direct baselines and admitted protected runs'
   );
 });
 
-test('the QuickJS workflow covers the retained CI target matrix with pinned actions', () => {
+test('the kernel workflow covers both backends on the retained CI target matrix', () => {
   assert.match(workflow, /ubuntu-24\.04/);
   assert.match(workflow, /windows-latest/);
   assert.match(workflow, /22\.19\.0/);
   assert.match(workflow, /24\.9\.0/);
   assert.match(workflow, /npm ci/);
   assert.match(workflow, /npm run kernel:quickjs/);
+  assert.match(workflow, /npm run kernel:wasmtime/);
+  assert.match(workflow, /rustup toolchain install 1\.100\.1/);
   assert.match(workflow, /actions\/checkout@[0-9a-f]{40}/);
   assert.match(workflow, /actions\/setup-node@[0-9a-f]{40}/);
   assert.doesNotMatch(workflow, /continue-on-error/);
@@ -55,10 +68,8 @@ test('the QuickJS workflow covers the retained CI target matrix with pinned acti
 
 test('raw kernel reports stay ignored and no generated report is tracked evidence', () => {
   assert.match(gitignore, /reports\/kernel\/raw\//);
-  const source = readFileSync(
-    new URL('../../scripts/kernel/quickjs-evidence.mjs', import.meta.url),
-    'utf8',
-  );
-  assert.match(source, /writeFileSync/);
-  assert.match(source, /reports\/kernel\/raw/);
+  for (const source of [evidenceSource, wasmtimeEvidenceSource]) {
+    assert.match(source, /writeFileSync/);
+    assert.match(source, /reports\/kernel\/raw/);
+  }
 });

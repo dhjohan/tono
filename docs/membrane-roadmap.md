@@ -316,15 +316,21 @@ Purpose: isolate guests without pretending in-process isolation is sufficient.
 Status (2026-12-13): the runtime and supply-chain contract is frozen in
 `docs/kernel-runtime-spec.md` and `docs/adr/0004-kernel-runtime-and-supply-chain.md`.
 The backend-neutral supervisor, bounded envelope, policy mediation, terminal disposal
-ordering, trace records, and evidence builder are implemented. The QuickJS-WASI worker
-backend now executes approved fixture source with host interrupt, heap/stack limits,
-external deadlines, and observed termination. `npm run kernel:quickjs` runs sacrificial
-direct baselines plus admitted protected scenarios and writes ignored raw evidence; its
-`MI-CPU-001`, `MI-MEM-001`, and `MI-CRASH-001` QuickJS cases pass locally and in the Kernel
-Runtime CI matrix. No Wasmtime backend exists, the cross-kernel Phase E gate is incomplete,
-and no tier enforcement, host support, or confinement claim is made. The selected runtime
-dependencies are exact-pinned in the ADR; Wasmtime `51.0.1` was reviewed against the
-upstream advisories fixed in that patch release.
+ordering, trace records, and evidence builder are implemented. Both backends execute the
+same admitted `.mjs` scenario corpus:
+
+- `npm run kernel:quickjs` runs a QuickJS-WASI worker with host interrupt, heap/stack limits,
+  external deadlines, and observed termination.
+- `npm run kernel:wasmtime` builds the pinned Rust daemon and runs the QuickJS-WASI reactor
+  under Wasmtime `51.0.1`, with fuel, epoch deadlines, store/JS memory limits, and observed
+  process termination.
+
+Both harnesses run sacrificial direct baselines plus protected cases and write ignored raw
+evidence; their `MI-CPU-001`, `MI-MEM-001`, and `MI-CRASH-001` cases pass locally. The
+cross-kernel parity run and final CI gate are not merged yet, so the Phase E gate remains
+incomplete and no tier enforcement, host support, or confinement claim is made. Runtime
+dependencies are exact-pinned in ADR 0004 and Cargo/npm lockfiles; Wasmtime `51.0.1` was
+reviewed against the upstream advisories fixed in that patch release.
 
 Order:
 

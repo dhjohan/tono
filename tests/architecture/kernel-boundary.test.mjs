@@ -11,6 +11,7 @@ const KERNEL_SOURCE_FILES = [
   '../../src/membrane/kernel/quickjs/bridge.mjs',
   '../../src/membrane/kernel/quickjs/worker.mjs',
   '../../src/membrane/kernel/supervisor.mjs',
+  '../../src/membrane/kernel/wasmtime/backend.mjs',
 ];
 
 const WORKER_IMPORT_ALLOWLIST = new Set([
@@ -18,16 +19,25 @@ const WORKER_IMPORT_ALLOWLIST = new Set([
   '../../src/membrane/kernel/quickjs/worker.mjs',
 ]);
 
+const CHILD_PROCESS_IMPORT_ALLOWLIST = new Set(['../../src/membrane/kernel/wasmtime/backend.mjs']);
+
 const ALLOWED_IMPORT_PREFIXES = [
   'node:buffer',
+  'node:child_process',
   'node:crypto',
   'node:fs',
+  'node:os',
+  'node:path',
+  'node:readline',
   'node:url',
   'node:util',
   'node:worker_threads',
   '@jitl/quickjs-wasmfile-release-sync',
   'quickjs-emscripten-core',
+  'quickjs-wasi',
   '../diagnostics.mjs',
+  '../../json/strict-json.mjs',
+  '../envelope.mjs',
   '../json/strict-json.mjs',
   '../manifest/canonical-json.mjs',
   '../policy/',
@@ -112,6 +122,9 @@ test('kernel sources do not evaluate guest code, parse raw JSON, or touch host p
   for (const file of KERNEL_SOURCE_FILES) {
     const source = stripComments(readSource(file));
     for (const token of FORBIDDEN_SOURCE_TOKENS) {
+      if (token === 'node:child_process' && CHILD_PROCESS_IMPORT_ALLOWLIST.has(file)) {
+        continue;
+      }
       assert.equal(
         source.includes(token),
         false,
@@ -138,8 +151,26 @@ test('worker_threads is imported only by the exact QuickJS backend boundary', ()
         `${file} imports worker_threads outside the exact kernel boundary`,
       );
     }
-    assert.equal(source.includes('node:child_process'), false, `${file} imports child_process`);
     assert.equal(source.includes('node:vm'), false, `${file} imports node:vm`);
+  }
+});
+
+test('child_process is imported only by the exact Wasmtime daemon boundary', () => {
+  for (const file of KERNEL_SOURCE_FILES) {
+    const source = stripComments(readSource(file));
+    if (CHILD_PROCESS_IMPORT_ALLOWLIST.has(file)) {
+      assert.equal(
+        source.includes('node:child_process'),
+        true,
+        `${file} is missing its reviewed child-process import`,
+      );
+    } else {
+      assert.equal(
+        source.includes('node:child_process'),
+        false,
+        `${file} imports child_process outside the exact kernel boundary`,
+      );
+    }
   }
 });
 

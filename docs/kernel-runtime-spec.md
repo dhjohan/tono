@@ -3,13 +3,14 @@
 - Status: Frozen for Phase E implementation
 - Date: 2026-12-13
 - Implementation status: the backend-neutral supervisor, bounded envelope, decision
-  mediation, trap/disposal ordering, trace vocabulary, and evidence builder are
-  implemented. The QuickJS-WASI worker backend now executes approved fixture source inside
-  QuickJS with host interrupt, heap/stack limits, external deadlines, and observed worker
-  termination. `npm run kernel:quickjs` runs direct negative baselines plus admitted
-  protected cases and covers `MI-CPU-001`, `MI-MEM-001`, and `MI-CRASH-001` for QuickJS;
-  raw reports stay under the ignored `reports/kernel/raw/` path. No Wasmtime backend exists
-  and no Phase E cross-kernel gate, target support, or confinement claim is complete.
+  mediation, trap/disposal ordering, trace vocabulary, and evidence builder are implemented.
+  Both backends now execute the same admitted `.mjs` scenario corpus. `npm run kernel:quickjs`
+  runs the QuickJS worker baseline/protected suite; `npm run kernel:wasmtime` builds the
+  pinned Rust daemon, verifies the QuickJS-WASI reactor, and runs the Wasmtime baseline and
+  protected suite. Both cover `MI-CPU-001`, `MI-MEM-001`, and `MI-CRASH-001` locally. Raw
+  reports stay under the ignored `reports/kernel/raw/` path. Cross-kernel parity evidence,
+  target support, Tier compatibility, and confinement claims remain incomplete until the
+  final gate and CI matrix pass.
 - Roadmap: `docs/membrane-roadmap.md` Phase E
 - Supply chain: `docs/adr/0004-kernel-runtime-and-supply-chain.md`
 - Wire contract: `docs/capability-rpc-wire-spec.md`
@@ -165,9 +166,10 @@ Hard guest-memory ceiling.
 - QuickJS applies the ceiling to the QuickJS runtime heap via the engine memory-limit API.
   Worker/Node/WebAssembly baseline overhead is outside that guest heap budget and is never
   counted as guest-usable memory.
-- Wasmtime applies a store memory limit to guest linear memory and related store resources.
-  The limit is rounded down to the Wasm page boundary, so the actual guest limit is never
-  larger than the declared ceiling.
+- Wasmtime applies a store memory limit to the QuickJS-WASI reactor's linear memory and
+  related store resources, and the QuickJS-NG heap limit is set from the same ceiling. The
+  actual guest limit is never larger than the declared ceiling; engine/runtime baseline
+  overhead is not guest-usable memory.
 - Exceeding the ceiling must trap or make the allocation fail closed; it must not be handled
   by retrying with a larger limit.
 - RSS sampling may be recorded for diagnostics but is not the enforcement mechanism.
@@ -213,24 +215,25 @@ network, timers, or host constructors.
 
 ### 6.3 Wasmtime daemon
 
-The daemon is launched as a direct executable with wrapper-owned arguments, no shell, no
-guest-controlled environment, bounded stdio, and no inherited guest descriptors. It parses a
-core WebAssembly module, instantiates it with the Wasmtime feature set in ADR 0004, and
-provides only the bounded Membrane test-boundary import.
+The daemon is launched as a direct executable with wrapper-owned arguments, no shell, an
+empty inherited environment, bounded stdio, and no inherited guest descriptors. It verifies
+the pinned QuickJS-WASI reactor and guest source digests, instantiates the reactor with the
+Wasmtime feature set in ADR 0004, and implements only its six WASI stubs and explicit host
+imports. The guest JavaScript itself runs only inside QuickJS-NG in the reactor.
 
-The daemon protocol is newline-delimited JSON with a bounded base64 `payload` field:
+The daemon protocol is newline-delimited JSON with a bounded JSON-string `payload` field:
 
 ```text
-daemon -> host   {"type":"ready", ...identity and versions}
-daemon -> host   {"type":"call","callId":"...","payload":"<base64>"}
-host -> daemon   {"type":"result","callId":"...","granted":true|false,"code":...}
+daemon -> host   {"type":"ready","runtime":"...","quickjs":"..."}
+daemon -> host   {"type":"call","id":1,"payload":"<guest JSON string>"}
+host -> daemon   {"type":"result","id":1,"payload":"<host JSON string>"}
 daemon -> host   {"type":"complete"}
 daemon -> host   {"type":"trap","trapClass":"fuel|memory|guest|deadline|protocol|backend"}
 ```
 
-The daemon writes no guest source or raw payload to stderr. A malformed control frame,
-protocol-version mismatch, oversized line, unexpected EOF, or wrong call ID is a fail-closed
-protocol/backend failure.
+The daemon writes no guest source or raw payload to stderr, and the wrapper never forwards
+stderr content into evidence. A malformed control frame, protocol-version mismatch,
+oversized line, unexpected EOF, or wrong call ID is a fail-closed protocol/backend failure.
 
 ## 7. Policy mediation and ordering
 
@@ -368,7 +371,7 @@ These are runtime kernel-harness cases, not pi host-adapter cases. The Phase D r
 This contract does not implement or prove:
 
 - A pi, Cordis/DSH, or `dsh-Go` adapter.
-- Arbitrary JavaScript guest compatibility under Wasmtime.
+- Compatibility with arbitrary JavaScript plugins, syntax, host APIs, or host adapters.
 - Real Tier 0/Tier 1 plugin compatibility on a supported host.
 - OS sandboxing, Tier 2, native plugin execution, or consent flow.
 - Real DNS, egress, filesystem, secret store, UI renderer, timers, or host cleanup.

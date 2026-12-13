@@ -120,6 +120,7 @@ test('membrane modules use isolation primitives only at reviewed kernel boundari
     'src/membrane/kernel/quickjs/backend.mjs',
     'src/membrane/kernel/quickjs/worker.mjs',
   ]);
+  const childProcessAllowlist = new Set(['src/membrane/kernel/wasmtime/backend.mjs']);
   const forbiddenImports = [
     'node:vm',
     'node:worker_threads',
@@ -133,6 +134,9 @@ test('membrane modules use isolation primitives only at reviewed kernel boundari
     const source = stripComments(readFileSync(file, 'utf8'));
     for (const forbiddenImport of forbiddenImports) {
       if (forbiddenImport === 'node:worker_threads' && workerThreadAllowlist.has(relative)) {
+        continue;
+      }
+      if (forbiddenImport === 'node:child_process' && childProcessAllowlist.has(relative)) {
         continue;
       }
       assert.equal(source.includes(forbiddenImport), false, `${file} imports ${forbiddenImport}`);

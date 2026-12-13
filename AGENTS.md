@@ -2,14 +2,16 @@
 
 ## Status and trust boundary
 
-- Repository hardening and pi source/bootstrap/lifecycle proof are implemented. The capability membrane, isolation kernel, and Tier-2 OS sandbox are not implemented. The Phase E kernel runtime and supply-chain contract is frozen in `docs/kernel-runtime-spec.md` and `docs/adr/0004-kernel-runtime-and-supply-chain.md`. A backend-neutral supervisor, bounded request envelope, host policy mediation, trap/disposal sequencing, traces, and evidence builder exist under `src/membrane/kernel/`. A QuickJS-WASI worker backend exists for the kernel harness and its local tests exercise `MI-CPU-001`, `MI-MEM-001`, and `MI-CRASH-001`; no Wasmtime backend exists, the Phase E cross-kernel gate is incomplete, and no supported-host, tier-enforcement, or confinement claim exists yet. A manifest/lockfile schema layer with strict ingestion and a pre-flight static audit plus tier classification exist under `src/membrane/` as analysis only; they enforce nothing at runtime. A guest SDK payload/schema layer now also exists under `src/membrane/sdk/` as analysis only, providing the documented vocabulary, payload validators, and a fake-transport session with bidirectional frame validation. Its schema-layer tests cover payloads only; it is not a guest runtime and enforces nothing at runtime. A host policy pure decision layer now also exists under `src/membrane/policy/` as analysis only, covering all seven Phase D slices: frozen decision records and a duplicate-rejecting journal, capability group evaluation, fixed-order tool registration authorization, deterministic epoch disposal, a fail-closed circuit breaker, synchronous UI frame quotas, phantom secret injection plans, and two-phase exact-match egress authorization with pure IP classification. Its `MI-POL-001..010` cases execute under `node --test`, with architecture and composition guards; these tests use test doubles only. It is not a guest runtime, kernel, host adapter, renderer, DNS/egress sender, secret store, or cleanup mechanism, and it enforces nothing at runtime.
+- Repository hardening and pi source/bootstrap/lifecycle proof are implemented. The Phase E kernel runtime and supply-chain contract is frozen in `docs/kernel-runtime-spec.md` and `docs/adr/0004-kernel-runtime-and-supply-chain.md`; the two kernel-harness backends are not a production isolation kernel or supported capability membrane. Tier 2 and the OS sandbox are not implemented. A backend-neutral supervisor, bounded request envelope, host policy mediation, trap/disposal sequencing, traces, and evidence builder exist under `src/membrane/kernel/`. Both kernel-harness backends exist: a QuickJS-WASI worker (`npm run kernel:quickjs`) and a pinned Wasmtime `51.0.1` Rust daemon running the QuickJS-WASI reactor (`npm run kernel:wasmtime`). Their local suites and direct baselines exercise `MI-CPU-001`, `MI-MEM-001`, and `MI-CRASH-001`; the cross-kernel parity/CI gate is not yet complete, no real host adapter or guest bundle is supported, and no supported-host, tier-enforcement, or confinement claim exists. A manifest/lockfile schema layer with strict ingestion and a pre-flight static audit plus tier classification exist under `src/membrane/` as analysis only; they enforce nothing at runtime. A guest SDK payload/schema layer now also exists under `src/membrane/sdk/` as analysis only, providing the documented vocabulary, payload validators, and a fake-transport session with bidirectional frame validation. Its schema-layer tests cover payloads only; it is not a guest runtime and enforces nothing at runtime. A host policy pure decision layer now also exists under `src/membrane/policy/` as analysis only, covering all seven Phase D slices: frozen decision records and a duplicate-rejecting journal, capability group evaluation, fixed-order tool registration authorization, deterministic epoch disposal, a fail-closed circuit breaker, synchronous UI frame quotas, phantom secret injection plans, and two-phase exact-match egress authorization with pure IP classification. Its `MI-POL-001..010` cases execute under `node --test`, with architecture and composition guards; these tests use test doubles only. It is not a guest runtime, kernel, host adapter, renderer, DNS/egress sender, secret store, or cleanup mechanism, and it enforces nothing at runtime.
 - Protection applies only to `membrane-pi` and `membrane-dsh`; direct host invocation is outside the boundary. DSH/Cordis and `dsh-Go` remain unproven and excluded.
 - Never claim host/Node/OS support, guest capability enforcement, Tier-1/2 kernel confinement, or guest cleanup without target-specific passing evidence.
 - No-op adapter startup and disposal evidence is not guest security or cleanup evidence.
 
 ## Exact commands
 
-Requirements: Node.js 22.19.0 or newer. pi and DSH later require their own exact Node/runtime matrix.
+Requirements: Node.js 22.19.0 or newer. The Phase E Wasmtime daemon also requires Rust
+1.100.1 as pinned by the root `rust-toolchain.toml`. pi and DSH later require their own exact
+Node/runtime matrix.
 
 ```sh
 npm ci                       # install the committed lockfile; scripts disabled by .npmrc
@@ -22,9 +24,14 @@ npm run audit                # fail on high/critical dependency advisories
 npm run check                # format, lint, types, and tests
 npm run check:ci             # complete required local verification
 npm run kernel:quickjs       # QuickJS direct baselines and admitted runtime evidence
+npm run kernel:wasmtime      # build the pinned Rust daemon and run Wasmtime evidence
+cargo fmt --manifest-path runtime/wasmtime-daemon/Cargo.toml -- --check
+cargo clippy --locked --manifest-path runtime/wasmtime-daemon/Cargo.toml --all-targets -- -D warnings
+cargo test --locked --manifest-path runtime/wasmtime-daemon/Cargo.toml
+cargo audit --file runtime/wasmtime-daemon/Cargo.lock
 ```
 
-There is no build step yet; Node executes `.mjs` sources directly. Do not add a transpiler or alternate test runner without a concrete requirement and ADR.
+The Node sources have no transpile step; Node executes `.mjs` directly. The Phase E Rust daemon is built by Cargo from the pinned lockfile and toolchain. Do not add a transpiler, alternate Node test runner, or additional build system without a concrete requirement and ADR.
 
 Initial pi proof harness commands require exact Node 22.19.0 or newer:
 

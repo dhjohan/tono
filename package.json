@@ -17,7 +17,8 @@
     "audit": "npm audit --audit-level=high",
     "check": "npm run format:check && npm run lint && npm run typecheck && npm test",
     "check:ci": "npm run check && npm run audit",
-    "kernel:quickjs": "node scripts/kernel/quickjs-evidence.mjs"
+    "kernel:quickjs": "node scripts/kernel/quickjs-evidence.mjs",
+    "kernel:wasmtime": "node scripts/kernel/wasmtime-evidence.mjs"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
@@ -28,6 +29,7 @@
   },
   "dependencies": {
     "@jitl/quickjs-wasmfile-release-sync": "0.32.0",
-    "quickjs-emscripten-core": "0.32.0"
+    "quickjs-emscripten-core": "0.32.0",
+    "quickjs-wasi": "3.7.1"
   }
 }

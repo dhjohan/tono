@@ -35,6 +35,7 @@ coverage/
 **/.pi-session/
 reports/bootstrap/raw/
 reports/kernel/raw/
+runtime/wasmtime-daemon/target/
 *.jsonl
 
 # Logs and scratch state

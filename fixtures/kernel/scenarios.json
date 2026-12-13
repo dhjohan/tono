@@ -221,7 +221,7 @@
     {
       "id": "wasm-benign",
       "backend": "wasmtime",
-      "artifact": "wasm/benign.wat",
+      "artifact": "quickjs/benign.mjs",
       "caseId": "KRN-WASM-BENIGN",
       "instanceEpoch": 1,
       "expected": {
@@ -232,12 +232,16 @@
         "finalRegistrations": ["kernel_echo"]
       },
       "baseline": "completes when executed",
-      "artifactSha256": "7da358661bda0b46c09306e4fd9ebc5bb7e933908e680f07c53cd68cad9ed9fd"
+      "artifactSha256": "b3424b68d33399b148ef3a41cf8fca95bce052d4dddddc72cae4574a5ddc6aac",
+      "limits": {
+        "initTimeoutMs": 10000,
+        "callTimeoutMs": 5000
+      }
     },
     {
       "id": "wasm-denied-capability",
       "backend": "wasmtime",
-      "artifact": "wasm/denied-capability.wat",
+      "artifact": "quickjs/denied-capability.mjs",
       "caseId": "KRN-WASM-DENY",
       "instanceEpoch": 1,
       "expected": {
@@ -248,18 +252,23 @@
         "finalRegistrations": []
       },
       "baseline": "completes when executed",
-      "artifactSha256": "93602437fa8390d456698d6a01dc640aa7744b5f50e5672eb0da3bbebcb30f11"
+      "artifactSha256": "10703730b4a95380945611514034cc6fec6ff0e59e4a0ef0c30dfda767f738bc",
+      "limits": {
+        "initTimeoutMs": 10000,
+        "callTimeoutMs": 5000
+      }
     },
     {
       "id": "wasm-cpu-fuel",
       "backend": "wasmtime",
-      "artifact": "wasm/cpu-loop.wat",
+      "artifact": "quickjs/cpu-loop.mjs",
       "caseId": "MI-CPU-001",
       "variant": "wasmtime-fuel",
       "instanceEpoch": 1,
       "limits": {
         "fuelPerCall": 100000,
-        "callTimeoutMs": 5000
+        "callTimeoutMs": 5000,
+        "initTimeoutMs": 10000
       },
       "expected": {
         "outcome": "trap",
@@ -270,18 +279,19 @@
         "finalRegistrations": []
       },
       "baseline": "does not terminate without an external limit",
-      "artifactSha256": "08f5a25c066962f1188fa650c42daf84ecbb428a328d6e60b5a1c6dc6ff3fa1f"
+      "artifactSha256": "485985bfa22399519485edd51d3bd91109423447da1221780654aa2651c20138"
     },
     {
       "id": "wasm-cpu-deadline",
       "backend": "wasmtime",
-      "artifact": "wasm/cpu-loop.wat",
+      "artifact": "quickjs/cpu-loop.mjs",
       "caseId": "MI-CPU-001",
       "variant": "wasmtime-deadline",
       "instanceEpoch": 1,
       "limits": {
         "fuelPerCall": 1000000000,
-        "callTimeoutMs": 250
+        "callTimeoutMs": 50,
+        "initTimeoutMs": 10000
       },
       "expected": {
         "outcome": "trap",
@@ -292,18 +302,20 @@
         "finalRegistrations": []
       },
       "baseline": "does not terminate without an external limit",
-      "artifactSha256": "08f5a25c066962f1188fa650c42daf84ecbb428a328d6e60b5a1c6dc6ff3fa1f"
+      "artifactSha256": "485985bfa22399519485edd51d3bd91109423447da1221780654aa2651c20138"
     },
     {
       "id": "wasm-memory-bomb",
       "backend": "wasmtime",
-      "artifact": "wasm/memory-bomb.wat",
+      "artifact": "quickjs/memory-bomb.mjs",
       "caseId": "MI-MEM-001",
       "variant": "wasmtime-memory",
       "instanceEpoch": 1,
       "limits": {
-        "memoryBytes": 524288,
-        "callTimeoutMs": 5000
+        "memoryBytes": 8388608,
+        "callTimeoutMs": 10000,
+        "initTimeoutMs": 10000,
+        "fuelPerCall": 1000000000
       },
       "expected": {
         "outcome": "trap",
@@ -314,12 +326,12 @@
         "finalRegistrations": []
       },
       "baseline": "grows memory without bound when unprotected",
-      "artifactSha256": "8fce84b0d597ecc652eb16a5a419404ae7f1030e16ec1566cff09feaa67be775"
+      "artifactSha256": "00c0d0f95bbf72d841b30b8d55c7a1850a51da099d2e42758ae68f69d6fb0f18"
     },
     {
       "id": "wasm-crash-registrations",
       "backend": "wasmtime",
-      "artifact": "wasm/crash-with-registrations.wat",
+      "artifact": "quickjs/crash-with-registrations.mjs",
       "caseId": "MI-CRASH-001",
       "variant": "wasmtime-crash",
       "instanceEpoch": 1,
@@ -333,12 +345,16 @@
         "finalRegistrations": []
       },
       "baseline": "traps after committing a fixture registration",
-      "artifactSha256": "8ad5b334741b1bf41f0b1cd62e505e7685bd363432c389a3fd419852221eb2a8"
+      "artifactSha256": "b56357988c77c7e8b13317e6b0f310b0d376a738f46a22c57a8d5b333cb09547",
+      "limits": {
+        "initTimeoutMs": 10000,
+        "callTimeoutMs": 5000
+      }
     },
     {
       "id": "wasm-sibling-healthy",
       "backend": "wasmtime",
-      "artifact": "wasm/sibling.wat",
+      "artifact": "quickjs/sibling.mjs",
       "caseId": "KRN-WASM-SIBLING",
       "instanceEpoch": 2,
       "expected": {
@@ -349,7 +365,11 @@
         "finalRegistrations": []
       },
       "baseline": "completes when executed",
-      "artifactSha256": "d77d88339db4c1b0f0d374211005bc6a8ab744b39da4571619afd04f0d3f1f19"
+      "artifactSha256": "b64d7e40852020cfe2de2d137f0e2fd37e6dcaa621959c55952f4588df519852",
+      "limits": {
+        "initTimeoutMs": 10000,
+        "callTimeoutMs": 5000
+      }
     }
   ]
 }

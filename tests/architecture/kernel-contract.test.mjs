@@ -171,6 +171,7 @@ test('the frozen kernel contract and package manifest record the exact runtime p
   );
   assert.equal(packageJson.dependencies['quickjs-emscripten-core'], '0.32.0');
   assert.equal(packageJson.dependencies['@jitl/quickjs-wasmfile-release-sync'], '0.32.0');
+  assert.equal(packageJson.dependencies['quickjs-wasi'], '3.7.1');
   assert.equal(packageJson.dependencies.wasmtime, undefined);
   assert.match(adr, /quickjs-emscripten-core\s+0\.32\.0/);
   assert.match(adr, /@jitl\/quickjs-wasmfile-release-sync\s+0\.32\.0/);
@@ -178,5 +179,5 @@ test('the frozen kernel contract and package manifest record the exact runtime p
   assert.match(adr, /105c3bed22d457e43e3d1c3c1c6959fda62a8fe06f0fc8a985303c3a2be72232/);
   assert.match(adr, /GHSA-pv4f-cfmc-gph7/);
   assert.match(spec, /INV-KRN-001/);
-  assert.match(spec, /Arbitrary JavaScript guest compatibility under Wasmtime/);
+  assert.match(spec, /Compatibility with arbitrary JavaScript plugins/);
 });
