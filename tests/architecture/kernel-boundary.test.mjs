@@ -7,15 +7,31 @@ const KERNEL_SOURCE_FILES = [
   '../../src/membrane/kernel/diagnostics.mjs',
   '../../src/membrane/kernel/envelope.mjs',
   '../../src/membrane/kernel/evidence.mjs',
+  '../../src/membrane/kernel/quickjs/backend.mjs',
+  '../../src/membrane/kernel/quickjs/bridge.mjs',
+  '../../src/membrane/kernel/quickjs/worker.mjs',
   '../../src/membrane/kernel/supervisor.mjs',
 ];
+
+const WORKER_IMPORT_ALLOWLIST = new Set([
+  '../../src/membrane/kernel/quickjs/backend.mjs',
+  '../../src/membrane/kernel/quickjs/worker.mjs',
+]);
 
 const ALLOWED_IMPORT_PREFIXES = [
   'node:buffer',
   'node:crypto',
+  'node:fs',
+  'node:url',
+  'node:util',
+  'node:worker_threads',
+  '@jitl/quickjs-wasmfile-release-sync',
+  'quickjs-emscripten-core',
+  '../diagnostics.mjs',
   '../json/strict-json.mjs',
   '../manifest/canonical-json.mjs',
   '../policy/',
+  '../../schema-error.mjs',
   '../schema-error.mjs',
   '../sdk/json-payload.mjs',
   './',
@@ -55,12 +71,27 @@ function importedSpecifiers(source) {
   return [...source.matchAll(/\bfrom\s+['"]([^'"]+)['"]/g)].map((match) => match[1]);
 }
 
+/**
+ * @param {string} directory
+ * @param {string} relative
+ * @returns {string[]}
+ */
+function collectKernelFiles(directory, relative) {
+  /** @type {string[]} */
+  const files = [];
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    if (entry.isDirectory()) {
+      files.push(...collectKernelFiles(`${directory}/${entry.name}`, `${relative}/${entry.name}`));
+    } else if (entry.name.endsWith('.mjs')) {
+      files.push(`${relative}/${entry.name}`);
+    }
+  }
+  return files;
+}
+
 test('the guarded kernel file list is exhaustive over src/membrane/kernel', () => {
   const directory = fileURLToPath(new URL('../../src/membrane/kernel/', import.meta.url));
-  const onDisk = readdirSync(directory)
-    .filter((name) => name.endsWith('.mjs'))
-    .map((name) => `../../src/membrane/kernel/${name}`)
-    .sort();
+  const onDisk = collectKernelFiles(directory, '../../src/membrane/kernel').sort();
   assert.deepEqual(onDisk, [...KERNEL_SOURCE_FILES].sort());
 });
 
@@ -88,6 +119,27 @@ test('kernel sources do not evaluate guest code, parse raw JSON, or touch host p
       );
     }
     assert.equal(/\bJSON\s*\.\s*parse\s*\(/.test(source), false, `${file} uses raw JSON.parse`);
+  }
+});
+
+test('worker_threads is imported only by the exact QuickJS backend boundary', () => {
+  for (const file of KERNEL_SOURCE_FILES) {
+    const source = stripComments(readSource(file));
+    if (WORKER_IMPORT_ALLOWLIST.has(file)) {
+      assert.equal(
+        source.includes('node:worker_threads'),
+        true,
+        `${file} is missing its reviewed worker import`,
+      );
+    } else {
+      assert.equal(
+        source.includes('node:worker_threads'),
+        false,
+        `${file} imports worker_threads outside the exact kernel boundary`,
+      );
+    }
+    assert.equal(source.includes('node:child_process'), false, `${file} imports child_process`);
+    assert.equal(source.includes('node:vm'), false, `${file} imports node:vm`);
   }
 });
 

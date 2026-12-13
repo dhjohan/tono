@@ -160,12 +160,18 @@ test('scenario limit overrides stay inside the frozen manifest bounds', () => {
   }
 });
 
-test('the frozen kernel contract records the exact selected runtime pins', () => {
+test('the frozen kernel contract and package manifest record the exact runtime pins', () => {
   const adr = readFileSync(
     new URL('../../docs/adr/0004-kernel-runtime-and-supply-chain.md', import.meta.url),
     'utf8',
   );
   const spec = readFileSync(new URL('../../docs/kernel-runtime-spec.md', import.meta.url), 'utf8');
+  const packageJson = JSON.parse(
+    readFileSync(new URL('../../package.json', import.meta.url), 'utf8'),
+  );
+  assert.equal(packageJson.dependencies['quickjs-emscripten-core'], '0.32.0');
+  assert.equal(packageJson.dependencies['@jitl/quickjs-wasmfile-release-sync'], '0.32.0');
+  assert.equal(packageJson.dependencies.wasmtime, undefined);
   assert.match(adr, /quickjs-emscripten-core\s+0\.32\.0/);
   assert.match(adr, /@jitl\/quickjs-wasmfile-release-sync\s+0\.32\.0/);
   assert.match(adr, /wasmtime\s+51\.0\.1/);

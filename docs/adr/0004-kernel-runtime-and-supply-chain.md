@@ -54,9 +54,10 @@ A deliberate package or WASM digest change requires a new reviewed dependency ch
 harness verifies the installed digest before instantiation; an absent or mismatched artifact
 fails closed and is never downloaded at runtime.
 
-The package has no install lifecycle scripts, no native addon, and no filesystem or network
-access on its own. Runtime loading is performed from the installed package by the trusted
-worker entry, never by guest code.
+The package contains no native addon and needs no lifecycle script to produce its shipped
+WASM artifact; `.npmrc` disables lifecycle scripts for every repository install regardless
+of the dependency's maintainer-only `prepare` entry. Runtime loading is performed from the
+installed package by the trusted worker entry, never by guest code.
 
 The QuickJS worker uses the host Node.js WebAssembly implementation inside a dedicated
 worker. It is an experimental fallback: a Node worker and the Node WebAssembly heap are not

@@ -112,7 +112,14 @@ test('membrane schema modules do not use raw JSON parsing', () => {
   }
 });
 
-test('membrane schema modules do not use in-process isolation primitives', () => {
+test('membrane modules use isolation primitives only at reviewed kernel boundaries', () => {
+  // `node:worker_threads` is permitted only in the QuickJS kernel boundary. The worker
+  // is not claimed as hardware isolation; the exact file allowlist prevents a generic
+  // relaxation from letting worker use spread through the schema or policy layers.
+  const workerThreadAllowlist = new Set([
+    'src/membrane/kernel/quickjs/backend.mjs',
+    'src/membrane/kernel/quickjs/worker.mjs',
+  ]);
   const forbiddenImports = [
     'node:vm',
     'node:worker_threads',
@@ -121,8 +128,13 @@ test('membrane schema modules do not use in-process isolation primitives', () =>
     'node:process',
   ];
   for (const file of collectModuleFiles(membraneSourceDir)) {
+    const normalized = file.replaceAll('\\', '/');
+    const relative = normalized.slice(normalized.indexOf('src/'));
     const source = stripComments(readFileSync(file, 'utf8'));
     for (const forbiddenImport of forbiddenImports) {
+      if (forbiddenImport === 'node:worker_threads' && workerThreadAllowlist.has(relative)) {
+        continue;
+      }
       assert.equal(source.includes(forbiddenImport), false, `${file} imports ${forbiddenImport}`);
     }
     assert.equal(/\beval\s*\(/.test(source), false, `${file} uses eval`);

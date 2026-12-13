@@ -316,11 +316,13 @@ Purpose: isolate guests without pretending in-process isolation is sufficient.
 Status (2026-12-13): the runtime and supply-chain contract is frozen in
 `docs/kernel-runtime-spec.md` and `docs/adr/0004-kernel-runtime-and-supply-chain.md`.
 The backend-neutral supervisor, bounded envelope, policy mediation, terminal disposal
-ordering, trace records, and evidence builder are implemented and tested with fake
-backends only. No QuickJS/Wasmtime backend, guest execution, runtime evidence, tier
-enforcement, or host support is claimed. The selected runtime dependencies are
-exact-pinned in the ADR; Wasmtime `51.0.1` was reviewed against the upstream advisories
-fixed in that patch release.
+ordering, trace records, and evidence builder are implemented. The QuickJS-WASI worker
+backend now executes approved fixture source with host interrupt, heap/stack limits,
+external deadlines, and observed termination; its local runtime tests cover `MI-CPU-001`,
+`MI-MEM-001`, and `MI-CRASH-001`. No Wasmtime backend exists, the cross-kernel Phase E gate
+is incomplete, and no tier enforcement, host support, or confinement claim is made. The
+selected runtime dependencies are exact-pinned in the ADR; Wasmtime `51.0.1` was reviewed
+against the upstream advisories fixed in that patch release.
 
 Order:
 

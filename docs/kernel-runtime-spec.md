@@ -4,9 +4,11 @@
 - Date: 2026-12-13
 - Implementation status: the backend-neutral supervisor, bounded envelope, decision
   mediation, trap/disposal ordering, trace vocabulary, and evidence builder are
-  implemented and tested with fake backends only. No QuickJS or Wasmtime runtime is
-  implemented, no guest executes, and `MI-CPU-001`, `MI-MEM-001`, and `MI-CRASH-001`
-  remain `not-run`.
+  implemented. The QuickJS-WASI worker backend now executes approved fixture source inside
+  QuickJS with host interrupt, heap/stack limits, external deadlines, and observed worker
+  termination. Runtime tests cover `MI-CPU-001`, `MI-MEM-001`, and `MI-CRASH-001` for
+  QuickJS; no Wasmtime backend exists and no Phase E cross-kernel gate, target support, or
+  confinement claim is complete.
 - Roadmap: `docs/membrane-roadmap.md` Phase E
 - Supply chain: `docs/adr/0004-kernel-runtime-and-supply-chain.md`
 - Wire contract: `docs/capability-rpc-wire-spec.md`
@@ -147,7 +149,10 @@ Resource budget for one guest call.
 - Wasmtime maps it to Wasmtime fuel. Exhaustion traps with class `fuel`.
 - QuickJS maps it to a host interrupt budget incremented by QuickJS's host interrupt
   handler. Exhaustion traps with class `fuel`. This is a deterministic backend-specific
-  work budget, not Wasmtime fuel and not a cross-backend timing equivalence claim.
+  work budget, not Wasmtime fuel and not a cross-backend timing equivalence claim. The
+  interrupt handler cannot preempt every engine-internal C routine (for example a
+  catastrophic regular-expression call), so the external deadline is the required
+  backstop and reports trap class `deadline`, not `fuel`.
 - The external deadline remains authoritative if either mechanism fails or is evaded.
 
 A guest cannot reset, refill, or observe its remaining budget through host objects.
