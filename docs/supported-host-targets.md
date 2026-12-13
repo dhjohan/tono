@@ -6,6 +6,11 @@
 
 pi has an **experimental bootstrap, rejection, and lifecycle proof slice** for the retained matrix (pinned pi host `@earendil-works/pi-coding-agent@1.8.0`, exact Node.js `22.19.0`, tested Windows 11 x64, and Ubuntu 24.04 x64), not capability support.
 
+The Phase E kernel harness passes checked-in CPU, memory, crash-disposal, and cross-kernel
+parity fixtures on Ubuntu 24.04 x64 and the Windows x64 CI environment under Node
+22.19.0/24.9.0. That is kernel-harness evidence, not a host adapter and not support for any
+host package, plugin tier, guest, or launch surface.
+
 These are the only target-classification values used here:
 
 ```text
@@ -19,13 +24,13 @@ excluded
 
 # 1. Host package targets
 
-| Host         | Package                           | Exact pinned version | Registry Node requirement        | License | Status       | Evidence boundary                                                                   |
-| ------------ | --------------------------------- | -------------------: | -------------------------------- | ------- | ------------ | ----------------------------------------------------------------------------------- |
-| pi           | `@earendil-works/pi-coding-agent` |              `1.8.0` | `>=22.19.0`                      | MIT     | experimental | Bootstrap, rejection, and lifecycle proof passes; capability membrane unimplemented |
-| DSH          | `@deepseek-ai/dsh`                |         `0.2.2-rc.5` | `>=24.9.0`                       | MIT     | excluded     | Protected composition reconnaissance incomplete; no runtime proof                   |
-| DSH base     | `@deepseek-ai/dsh-base`           |         `0.2.2-rc.5` | Not declared in queried metadata | MIT     | excluded     | Protected composition reconnaissance incomplete; no runtime proof                   |
-| DSH headless | `@deepseek-ai/dsh-headless`       |         `0.2.2-rc.5` | Not declared in queried metadata | MIT     | excluded     | Protected composition reconnaissance incomplete; no runtime proof                   |
-| `dsh-Go`     | Not pinned                        |                 None | None                             | —       | excluded     | Separate target not investigated                                                    |
+| Host         | Package                           | Exact pinned version | Registry Node requirement        | License | Status       | Evidence boundary                                                                                                           |
+| ------------ | --------------------------------- | -------------------: | -------------------------------- | ------- | ------------ | --------------------------------------------------------------------------------------------------------------------------- |
+| pi           | `@earendil-works/pi-coding-agent` |              `1.8.0` | `>=22.19.0`                      | MIT     | experimental | Bootstrap, rejection, and lifecycle proof passes; host capability adapter unimplemented; kernel harness is not host support |
+| DSH          | `@deepseek-ai/dsh`                |         `0.2.2-rc.5` | `>=24.9.0`                       | MIT     | excluded     | Protected composition reconnaissance incomplete; no runtime proof                                                           |
+| DSH base     | `@deepseek-ai/dsh-base`           |         `0.2.2-rc.5` | Not declared in queried metadata | MIT     | excluded     | Protected composition reconnaissance incomplete; no runtime proof                                                           |
+| DSH headless | `@deepseek-ai/dsh-headless`       |         `0.2.2-rc.5` | Not declared in queried metadata | MIT     | excluded     | Protected composition reconnaissance incomplete; no runtime proof                                                           |
+| `dsh-Go`     | Not pinned                        |                 None | None                             | —       | excluded     | Separate target not investigated                                                                                            |
 
 Registry metadata is not runtime evidence. Registry existence and Node ranges do not imply compatibility.
 
@@ -66,6 +71,8 @@ pi direct canary baselines
 pi protected startup ordering
 pi rejection before host spawn
 pi RPC lifecycle invariants
+QuickJS kernel-harness CPU, memory, crash disposal, and parity fixtures
+Wasmtime kernel-harness CPU, memory, crash disposal, and parity fixtures
 ```
 
 The pi lifecycle matrix covers:
@@ -82,12 +89,13 @@ For those tests, the exact pi target was `@earendil-works/pi-coding-agent@1.8.0`
 
 This evidence is not support for:
 
-- Capability enforcement.
-- Guest confinement.
-- Guest cleanup.
+- Capability enforcement on a supported host.
+- Arbitrary guest bundle or plugin compatibility.
+- Host-adapter guest confinement.
+- Host-adapter guest cleanup.
 - Secret protection.
-- Network/filesystem confinement.
-- UI sanitization.
+- Real network/filesystem behavior.
+- UI rendering or sanitizer behavior.
 - Tier 1/2 compatibility.
 - DSH/Cordis support.
 - `dsh-Go` support.

@@ -61,10 +61,13 @@ PI-LIFECYCLE-RELOAD
 Current limitations:
 
 - No host capability policy is enforced after adapter readiness.
-- No guest runtime exists; the guest SDK payload/schema layer is analysis only.
-- No isolation kernel exists.
-- No Tier 0/1/2 runtime implementation exists.
-- No real guests are loaded.
+- A two-backend kernel-harness guest runtime now exists, but no production isolation
+  kernel or host-adapter guest integration exists.
+- The guest SDK payload/schema layer remains analysis only; the kernel harness executes
+  checked-in fixture source, not an arbitrary supported guest bundle.
+- Tier 0/1 fixture scenarios execute in the kernel harness; no Tier 0/1 guest compatibility,
+  host support, or Tier 2 runtime claim exists.
+- No real plugin guests are loaded.
 - DSH/Cordis remain excluded until runtime composition is proven.
 - `dsh-Go` is a separate uninvestigated target.
 - macOS remains excluded.
@@ -104,6 +107,10 @@ Tier semantics:
 | Tier 0 | Logic, tools, hooks, routers, declarative settings | Capability membrane                            | Planned                      |
 | Tier 1 | Host-safe custom UI                                | Capability membrane plus declarative UI bridge | Planned                      |
 | Tier 2 | OS/native-bound legacy plugins                     | External OS-sandboxed subprocess               | Deferred until separate gate |
+
+The Tier 0/Tier 1 rows remain support-unclaimed: the Phase E kernel harness executes fixture
+scenarios through both kernels, but no pi/DSH host adapter or arbitrary plugin compatibility
+is claimed.
 
 ---
 
@@ -284,28 +291,29 @@ zero-side-effect denial paths are covered by
 The Phase D gate above is not fully satisfied at runtime. It is interpreted here
 as two distinct evidence levels:
 
-| Gate criterion                                                  | Pure-layer evidence                                                        | Runtime status                                              |
-| --------------------------------------------------------------- | -------------------------------------------------------------------------- | ----------------------------------------------------------- |
-| Denied capabilities produce `E_CAP_DENIED` traces               | Frozen decision records, journal, `MI-POL-001`                             | Real trace emission and host-adapter translation: `not-run` |
-| Tool overriding fails without signed lockfile authorization     | Fixed-order authorization and zero-commit evidence, `MI-POL-002`/`003`     | Host registry integration: `not-run`                        |
-| Reload and crash sweeps register deterministically              | Deterministic epoch sweep and isolation evidence, `MI-POL-004`/`005`       | Real guest crash cleanup: `not-run`                         |
-| Frame limits are enforced synchronously on the host render path | Stage-`ui` guard, quota tests, fake-render ordering, `MI-POL-007`          | Real host render path: `not-run`                            |
-| Secret headers are injected only at the host egress boundary    | Placeholder-only plans, read denials, fake-egress resolution, `MI-POL-008` | Real secret store and egress sender: `not-run`              |
+| Gate criterion                                                  | Pure-layer evidence                                                        | Runtime status                                                      |
+| --------------------------------------------------------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| Denied capabilities produce `E_CAP_DENIED` traces               | Frozen decision records, journal, `MI-POL-001`                             | Real trace emission and host-adapter translation: `not-run`         |
+| Tool overriding fails without signed lockfile authorization     | Fixed-order authorization and zero-commit evidence, `MI-POL-002`/`003`     | Host registry integration: `not-run`                                |
+| Reload and crash sweeps register deterministically              | Deterministic epoch sweep and isolation evidence, `MI-POL-004`/`005`       | Kernel-harness crash cleanup: pass; host-adapter cleanup: `not-run` |
+| Frame limits are enforced synchronously on the host render path | Stage-`ui` guard, quota tests, fake-render ordering, `MI-POL-007`          | Real host render path: `not-run`                                    |
+| Secret headers are injected only at the host egress boundary    | Placeholder-only plans, read denials, fake-egress resolution, `MI-POL-008` | Real secret store and egress sender: `not-run`                      |
 
 Passing the pure-layer tests does not establish capability enforcement,
 confinement, host support, or a completed Phase D runtime gate.
 
 ### Non-claims
 
-The implemented slices are pure decision-layer work. They provide no guest
-runtime, isolation kernel, capability enforcement, guest confinement, host
-adapter, renderer, DNS resolver, network sender, secret store, guest cleanup, or
-Tier 1/2 runtime behavior or tier enforcement. It establishes no host support and
-no DSH/Cordis or `dsh-Go` support; DSH/Cordis remains `unsupported` and its
-runtime evidence is `not-run`, and neither status is a pass. There is no macOS
-support, no Web/TUI surfaces, and no production deployment. A passing policy
-schema test means a decision record, drop, plan, or sweep record is well-formed
-for the boundary, and nothing more.
+The implemented slices are pure decision-layer work. They provide no host adapter,
+renderer, DNS resolver, network sender, or secret store, and they do not by themselves
+establish capability enforcement on a supported host, guest confinement, host-level guest
+cleanup, Tier 1/2 compatibility, or tier enforcement. The Phase E kernel harness separately
+provides fixture-level crash disposal evidence, but the Phase D host-adapter runtime rows
+remain `not-run`. The project establishes no host support and no DSH/Cordis or `dsh-Go`
+support; DSH/Cordis remains `unsupported` and its runtime evidence is `not-run`, and neither
+status is a pass. There is no macOS support, no Web/TUI surfaces, and no production
+deployment. A passing policy schema test means a decision record, drop, plan, or sweep
+record is well-formed for the boundary, and nothing more.
 
 ---
 
@@ -325,12 +333,27 @@ same admitted `.mjs` scenario corpus:
   under Wasmtime `51.0.1`, with fuel, epoch deadlines, store/JS memory limits, and observed
   process termination.
 
-Both harnesses run sacrificial direct baselines plus protected cases and write ignored raw
-evidence; their `MI-CPU-001`, `MI-MEM-001`, and `MI-CRASH-001` cases pass locally. The
-cross-kernel parity run and final CI gate are not merged yet, so the Phase E gate remains
-incomplete and no tier enforcement, host support, or confinement claim is made. Runtime
-dependencies are exact-pinned in ADR 0004 and Cargo/npm lockfiles; Wasmtime `51.0.1` was
-reviewed against the upstream advisories fixed in that patch release.
+Both harnesses run sacrificial direct baselines plus admitted protected cases and write
+ignored raw evidence. `npm run kernel:parity` runs 10 paired scenarios through both kernels
+and compares normalized decisions, scopes, effects, trace sequence, trap class, and disposal.
+
+**Kernel-harness gate (2026-12-13): met on the retained matrix** at parity tip `c2745e0`.
+The exact commands passed on Ubuntu 24.04 x64 and the Windows x64 CI environment under Node
+22.19.0 and 24.9.0, with Rust 1.100.1 for the daemon:
+
+```text
+npm run kernel:quickjs
+npm run kernel:wasmtime
+npm run kernel:parity
+```
+
+Parity result: 10/10 scenario keys. The QuickJS and Wasmtime protected suites each cover
+`MI-CPU-001`, `MI-MEM-001`, and `MI-CRASH-001`; every protected case has a direct negative
+baseline, and the Rust dependency graph passes RustSec `cargo audit`.
+
+This gate is kernel-harness evidence only. It does not establish pi/DSH host support,
+arbitrary plugin compatibility, real rendering/network/secret/filesystem behavior, Tier 2,
+OS-sandbox confinement, production deployment, or any retained host as `supported`.
 
 Order:
 
@@ -351,6 +374,14 @@ Gate:
 - Wasmtime daemon passes the same tests with trap-destroy disposal.
 - Both kernels produce the same capability decisions.
 - Both failures are fail-closed.
+
+### Non-claims
+
+The QuickJS worker remains an experimental fallback and is not hardware or OS isolation.
+The Wasmtime daemon is a separate process plus the Wasmtime sandbox, not an OS sandbox and
+not a Tier 2 contract. Neither backend supports an arbitrary guest bundle, real host IO, a
+pi/DSH adapter, Tier 1 UI rendering, or a supported host target yet. `not-run` host-adapter
+evidence remains `not-run`.
 
 ---
 

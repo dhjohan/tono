@@ -4,20 +4,25 @@ tono is the repository for Membrane: fail-closed launch wrappers intended to ens
 
 ## Status
 
-**Bootstrap proof and design phase.** Repository hardening, pi source investigation, pi protected-launch bootstrap/rejection evidence, and pi RPC lifecycle evidence are implemented for the proof stage. The capability membrane, guest SDK, isolation kernel, and Tier-2 OS sandbox are not implemented. DSH/Cordis remain unproven and excluded until their protected composition is verified; `dsh-Go` is a separate excluded target.
+**Bootstrap proof, pure policy/schema layers, and Phase E kernel harness.** Repository hardening, pi protected-launch bootstrap/rejection/lifecycle evidence, strict manifest/lock/static-audit validation, guest SDK payload schemas, and the Phase D pure host-policy layer are implemented for their stated evidence levels. The Phase E kernel harness now runs checked-in fixture scenarios through a QuickJS-WASI worker and a pinned Wasmtime daemon, including CPU, memory, crash-disposal, direct-baseline, and cross-kernel parity cases.
+
+This is not host support: no pi/DSH host capability adapter, arbitrary guest-bundle compatibility, real host IO, Tier 1/2 support, OS sandbox, or production isolation is implemented. The Phase D host-adapter runtime gate and Phase F remain unstarted. DSH/Cordis remain unproven and excluded until protected composition is verified; `dsh-Go` is a separate excluded target.
 
 The intended protection boundary is limited to future `membrane-pi` and `membrane-dsh` managed launches. Direct host invocation through `pi`, `dsh`, `npx`, npm scripts, IDEs, SDK embeddings, packaged applications, or executable paths is outside that boundary.
 
 ## Development
 
-Requirements: Node.js 22.19.0 or newer and npm.
+Requirements: Node.js 22.19.0 or newer and npm. The Phase E Wasmtime harness also requires Rust 1.100.1, pinned by `rust-toolchain.toml`.
 
 ```sh
 npm ci
 npm run check:ci
+npm run kernel:quickjs
+npm run kernel:wasmtime
+npm run kernel:parity
 ```
 
-`npm run check:ci` validates formatting, ESLint rules, strict JavaScript type checking, Node's built-in tests, and dependency advisories. Dependencies install with lifecycle scripts disabled by default through `.npmrc`.
+`npm run check:ci` validates formatting, ESLint rules, strict JavaScript type checking, Node's built-in tests, and dependency advisories. Kernel evidence commands require their documented runtime artifacts and write only ignored raw reports. Dependencies install with lifecycle scripts disabled by default through `.npmrc`.
 
 Optional local pre-commit secret scanning uses the pinned Gitleaks hook:
 

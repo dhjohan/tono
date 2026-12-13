@@ -1,6 +1,10 @@
 # Bootstrap and capability verification contract
 
-This contract defines required evidence for bootstrap, capability, and adversarial tests. Bootstrap and pi RPC lifecycle evidence already pass on the retained matrix. Capability membrane, isolation kernel, DSH/Cordis, Tier 2, and adversarial claims are specified only until their implementation gates pass.
+This contract defines required evidence for bootstrap, capability, and adversarial tests.
+Bootstrap and pi RPC lifecycle evidence pass on the retained matrix. The Phase E kernel
+harness now passes `MI-CPU-001`, `MI-MEM-001`, and `MI-CRASH-001` for both backends on the
+retained kernel matrix. Host-adapter capability enforcement, supported guests, DSH/Cordis,
+Tier 2, and the broader adversarial matrix remain specified only until their own gates pass.
 
 ---
 
@@ -95,15 +99,31 @@ MI-POL-009
 MI-POL-010
 ```
 
-## Not yet implemented
+## Kernel-harness runtime evidence
 
-The Phase E kernel-harness contract is frozen in `docs/kernel-runtime-spec.md`. Both
-backends execute `MI-CPU-001`, `MI-MEM-001`, and `MI-CRASH-001` through
-`npm run kernel:quickjs` and `npm run kernel:wasmtime`, including direct negative baselines
-and protected admission. These are kernel-harness results only; they do not by themselves
-satisfy the cross-kernel parity gate, a host-adapter runtime case, or any supported-host
-claim. The broad matrix section below keeps the runtime cases classified as incomplete
-until the final cross-kernel gate and CI matrix pass.
+The Phase E kernel contract is frozen in `docs/kernel-runtime-spec.md`. The following cases
+execute against actual guest fixtures in both backends, with direct negative baselines,
+approved manifest/lock admission, and observed backend termination:
+
+```text
+MI-CPU-001     QuickJS: fuel + external-deadline variants
+MI-CPU-001     Wasmtime: fuel + epoch-deadline variants
+MI-MEM-001     QuickJS + Wasmtime heap/linear-memory ceilings
+MI-CRASH-001   QuickJS worker + Wasmtime process termination and disposer sweep
+```
+
+`npm run kernel:parity` additionally proves normalized decisions, scopes, effects, trace
+sequence, trap class, and disposal parity for paired fixture scenarios. The retained kernel
+matrix is Ubuntu 24.04 x64 and the Windows x64 CI environment, Node 22.19.0 and 24.9.0, and
+Rust 1.100.1 for the Wasmtime daemon.
+
+This evidence is **kernel-harness runtime evidence**, not host-launch or supported-guest
+evidence. It does not prove pi/DSH adapter integration, arbitrary plugin compatibility, real
+renderer/network/secret/filesystem behavior, Tier 1 UI behavior, Tier 2, OS-sandbox
+confinement, production deployment, or any host support claim. The Phase D host-adapter
+runtime rows and the full adversarial matrix remain `not-run`.
+
+## Not yet implemented
 
 ```text
 MI-ENV-001
@@ -112,12 +132,9 @@ MI-NET-002
 MI-TOOL-001
 MI-HOOK-001
 MI-HOOK-002
-MI-CPU-001
-MI-MEM-001
 MI-UI-001
 MI-UI-002
 MI-RATE-001
-MI-CRASH-001
 MI-INTEGRITY-001
 MI-TIER-001
 MI-TIER-002
@@ -180,6 +197,12 @@ Rules:
 - A canary-writable trace line is evidence, not authentication.
 - Capability decisions must include plugin ID, instance epoch, capability class, target, grant source, and decision.
 - Secret values must never be recorded.
+
+The Phase E kernel harness emits its own sanitized trace records under
+`src/membrane/kernel/evidence.mjs`: `kernel_admit`, `guest_instantiate`,
+`capability_granted`, `capability_denied`, `guest_trap`, `guest_quarantine_enter`,
+`guest_dispose`, and `backend_exit`. These records do not populate the bootstrap trace
+schema and are not host-launch evidence.
 
 ---
 
@@ -482,16 +505,24 @@ Future harness self-tests:
 - stale markers cannot satisfy a case
 - forged trace events cannot satisfy readiness
 - skipped adversarial tests cannot count as passes
-- trap-disposal tests prove guest instance is not resumed
-- dispatcher arena tests prove all registrations are swept
+
+Kernel-harness additions now execute: direct baselines are required, trap/disposal tests
+prove the worker/daemon is not resumed, and the disposer-arena tests prove fixture
+registrations are swept with zero retained resources.
 
 ---
 
 # 11. Evidence report schema
 
-Every harness-emitted report is built by the single canonical builder in
-`src/bootstrap/evidence-report.mjs` and conforms to this schema. `schemaVersion` is
-currently `1`. Hand-built report shapes are not permitted.
+Bootstrap and pi harness reports are built by the canonical builder in
+`src/bootstrap/evidence-report.mjs` and conform to this schema. `schemaVersion` is currently
+`1`. Hand-built report shapes are not permitted.
+
+Kernel-harness reports use the separate canonical builders in
+`src/membrane/kernel/evidence.mjs` (`surface = kernel-harness | kernel-parity`) because kernel
+runs have backend, runtime-digest, Rust, and trap fields rather than host-package and
+launch-mode fields. They preserve the same status semantics and raw-evidence rules. A
+kernel report is not a pi-shaped bootstrap report and cannot be used to claim host support.
 
 Frozen enumerations:
 
@@ -558,15 +589,16 @@ Raw traces and reports are written only under the raw evidence path and remain g
 
 # 12. Scope boundary for current evidence
 
-Current no-op adapter and lifecycle evidence does not prove:
+Current no-op adapter and lifecycle evidence, and the separate Phase E kernel-harness
+fixtures, do not prove:
 
-- Guest capability policy.
+- Guest capability policy on a supported host.
 - Guest secret isolation.
 - Guest filesystem confinement.
 - Guest network confinement.
-- Guest CPU or memory confinement.
-- UI sanitizer behavior.
-- Host resource cleanup for real guests.
+- Real host IO, rendering, DNS, or secret-store behavior.
+- Compatibility with arbitrary guest bundles.
+- Host-adapter resource cleanup for real guests.
 - Tier 1/2 compatibility.
 - DSH/Cordis or `dsh-Go` support.
 - pi TUI support.

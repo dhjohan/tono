@@ -2,15 +2,20 @@
 
 - Status: Frozen for Phase E implementation
 - Date: 2026-12-13
-- Implementation status: the backend-neutral supervisor, bounded envelope, decision
-  mediation, trap/disposal ordering, trace vocabulary, and evidence builder are implemented.
-  Both backends now execute the same admitted `.mjs` scenario corpus. `npm run kernel:quickjs`
-  runs the QuickJS worker baseline/protected suite; `npm run kernel:wasmtime` builds the
-  pinned Rust daemon, verifies the QuickJS-WASI reactor, and runs the Wasmtime baseline and
-  protected suite. Both cover `MI-CPU-001`, `MI-MEM-001`, and `MI-CRASH-001` locally. Raw
-  reports stay under the ignored `reports/kernel/raw/` path. Cross-kernel parity evidence,
-  target support, Tier compatibility, and confinement claims remain incomplete until the
-  final gate and CI matrix pass.
+- Implementation status: the Phase E kernel-harness gate is met on the retained matrix.
+  The backend-neutral supervisor, bounded envelope, decision mediation, trap/disposal
+  ordering, trace vocabulary, and evidence builders are implemented. Both backends execute
+  the same admitted `.mjs` scenario corpus. `npm run kernel:quickjs` and
+  `npm run kernel:wasmtime` pass their direct baselines and protected
+  `MI-CPU-001`/`MI-MEM-001`/`MI-CRASH-001` cases; `npm run kernel:parity` passes 10/10 paired
+  scenarios. The CI matrix covers Ubuntu 24.04 x64 and the Windows x64 CI environment under
+  Node 22.19.0/24.9.0, with Rust 1.100.1 for Wasmtime. Raw reports stay under the ignored
+  `reports/kernel/raw/` path.
+
+  This does not create host support, arbitrary plugin compatibility, real host-IO behavior,
+  Tier 2, OS-sandbox confinement, or a production isolation claim. Those remain outside the
+  tested kernel-harness surface.
+
 - Roadmap: `docs/membrane-roadmap.md` Phase E
 - Supply chain: `docs/adr/0004-kernel-runtime-and-supply-chain.md`
 - Wire contract: `docs/capability-rpc-wire-spec.md`

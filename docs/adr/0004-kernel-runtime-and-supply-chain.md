@@ -1,6 +1,6 @@
 # ADR 0004: Kernel runtime selection and supply chain
 
-- Status: Accepted for Phase E implementation
+- Status: Implemented for the Phase E kernel-harness gate; host adapters remain unimplemented
 - Date: 2026-12-13
 - Depends on: ADR 0001 wrapper-managed trust bootstrap, ADR 0002 capability membrane
 - Roadmap: `docs/membrane-roadmap.md` Phase E
@@ -197,6 +197,9 @@ harness `pass` is not host-adapter, supported-host, Tier 2, or production eviden
 
 ## Consequences
 
+- The Phase E kernel-harness gate passes for checked-in fixtures on the retained CI matrix:
+  Ubuntu 24.04 x64 and Windows x64 CI, Node 22.19.0/24.9.0, Rust 1.100.1, with 10/10
+  normalized parity scenarios and RustSec audit clean.
 - Phase E adds runtime dependencies and a Rust build, which requires new required CI jobs,
   locked installs, and advisory gates.
 - The existing architecture guard must be narrowed deliberately: `node:worker_threads` is

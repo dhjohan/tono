@@ -88,10 +88,10 @@ Rules:
 | `TM-UI-001`     | Terminal escape injection or clipboard hijack                                          | Host-side SGR-only sanitizer                                              | Phase D                        | specified                                                               |
 | `TM-UI-002`     | UI frame flood or oversized frame                                                      | 4 Hz / burst / byte / line caps plus strike quota                         | Phase D                        | specified                                                               |
 | `TM-UI-003`     | Synchronous render deadlock or host loop freeze                                        | Host shadow framebuffer read path                                         | Phase F                        | specified                                                               |
-| `TM-CPU-001`    | Infinite loop or catastrophic regex exhaustion                                         | Fuel plus external epoch deadline; destroy on trap                        | Phase E                        | specified                                                               |
-| `TM-MEM-001`    | Memory bomb or heap exhaustion                                                         | Stack/linear-memory/JS heap caps plus trap destruction                    | Phase E                        | specified                                                               |
+| `TM-CPU-001`    | Infinite loop or catastrophic regex exhaustion                                         | Fuel plus external epoch deadline; destroy on trap                        | Phase E                        | proven for kernel-harness fixtures; host adapter `not-run`              |
+| `TM-MEM-001`    | Memory bomb or heap exhaustion                                                         | Stack/linear-memory/JS heap caps plus trap destruction                    | Phase E                        | proven for kernel-harness fixtures; host adapter `not-run`              |
 | `TM-LIFE-001`   | Async starvation, dangling timers, or Promise bombs                                    | Timer and in-flight caps plus AbortSignal propagation                     | Phase C/E                      | specified                                                               |
-| `TM-CRASH-001`  | Crash during reload leaves listeners, timers, or tools                                 | Disposer arena sweep by plugin/instance epoch                             | Phase D                        | specified                                                               |
+| `TM-CRASH-001`  | Crash during reload leaves listeners, timers, or tools                                 | Disposer arena sweep by plugin/instance epoch                             | Phase D                        | proven for kernel-harness cleanup; host-adapter cleanup `not-run`       |
 | `TM-KERNEL-001` | Host kernel escape through native addon or Wasmtime memory bug                         | Hardware/process isolation for Rust kernel; never guest-resume after trap | Phase E                        | specified                                                               |
 | `TM-KERNEL-002` | Worker fallback treated as stronger than actual isolation                              | Explicit supported-isolation claims per kernel                            | Phase E                        | specified                                                               |
 | `TM-DEV-001`    | Development unsigned plugin enters production                                          | Production rejects `dev-unpinned` manifests and bypasses                  | Phase B                        | specified                                                               |
@@ -128,6 +128,14 @@ patched stable release is selected and pinned by ADR 0004. The trap-destroy rule
 required for every trap regardless of cause. The unpatched prerelease line and any older
 release are not accepted. This verification is a dependency precondition, not confinement
 evidence.
+
+The Phase E harness now records passing CPU, memory, crash-disposal, and cross-kernel parity
+cases for checked-in fixtures on Ubuntu 24.04 x64 and the Windows x64 CI environment under
+Node 22.19.0/24.9.0, with Rust 1.100.1 for Wasmtime. Those statuses mean fixture containment
+and disposal for the tested backends only. They do not cover an arbitrary guest bundle, real
+host IO, a pi/DSH adapter, Tier 1 UI rendering, Tier 2, OS-sandbox confinement, or production
+support. The QuickJS worker remains an experimental fallback; the Wasmtime daemon process is
+not an OS sandbox.
 
 ## Event and modification authority
 
