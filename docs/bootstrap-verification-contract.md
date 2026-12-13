@@ -123,7 +123,11 @@ renderer/network/secret/filesystem behavior, Tier 1 UI behavior, Tier 2, OS-sand
 confinement, production deployment, or any host support claim. The Phase D host-adapter
 runtime rows and the full adversarial matrix remain `not-run`.
 
-## Not yet implemented
+## Phase F host-adapter cases — not yet implemented
+
+The Phase F host-adapter contract is frozen in `docs/host-adapter-spec.md`, but no real pi
+adapter exists yet. The following cases remain `not-run`; they require a real protected pi
+launch, a persistent kernel session, and the real public host bridge:
 
 ```text
 MI-ENV-001
@@ -135,10 +139,15 @@ MI-HOOK-002
 MI-UI-001
 MI-UI-002
 MI-RATE-001
+MI-CRASH-001
 MI-INTEGRITY-001
 MI-TIER-001
 MI-TIER-002
 ```
+
+`PI-PROTECTED-001` and `PI-LIFECYCLE-RELOAD` retain their existing bootstrap evidence but
+must not be reported as Phase F host-adapter passes until the real adapter satisfies the
+extended readiness, disposal, and reload requirements.
 
 ---
 

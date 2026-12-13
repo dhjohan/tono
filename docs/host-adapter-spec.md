@@ -1,0 +1,345 @@
+# Phase F host adapter specification
+
+- Status: Frozen for Phase F implementation
+- Date: 2026-12-13
+- Roadmap: `docs/membrane-roadmap.md` Phase F
+- Host pin: `@earendil-works/pi-coding-agent@1.8.0`
+- Kernel contract: `docs/kernel-runtime-spec.md`
+- Policy contract: `docs/host-policy-spec.md`
+
+## 1. Purpose and boundary
+
+Phase F is the first host-adapter phase. It connects the already-tested kernel harness and
+pure Phase D decision layer to the public pi extension surface without patching pi or using
+private APIs.
+
+The adapter is trusted host code. The guest remains a separate kernel session. The guest
+never receives a pi extension object, event-bus object, tool handler, renderer, terminal
+writer, host socket, host file handle, secret, timer, or process object.
+
+Phase F does not turn the kernel harness into supported-host capability enforcement. A
+capability `pass` still requires a real protected pi launch, the approved policy set, a real
+kernel session, and target-specific evidence.
+
+## 2. Host trust boundary
+
+```text
+membrane-pi wrapper
+  ├── verifies host package, executable, adapter digest, protocol
+  ├── owns argv, environment, agent/session directories
+  ├── owns manifest, lockfile, guest artifact, kernel configuration
+  └── launches pi with exactly one verified adapter
+
+pi process
+  └── Membrane host adapter (public extension surface only)
+        ├── policy-set ingestion
+        ├── host controller
+        ├── persistent kernel session
+        ├── tool bridge
+        ├── event bridge
+        ├── host shadow framebuffer
+        ├── tool-result transport
+        └── egress/secret boundary
+
+kernel worker/daemon
+  └── approved guest code only
+```
+
+The wrapper remains the launch trust boundary. The adapter revalidates its wrapper-owned
+inputs before any guest is instantiated.
+
+## 3. Public pi surface
+
+The adapter may use only the public extension API exported by the pinned host package.
+
+Allowed Phase F calls:
+
+- `pi.on("session_start", ...)`
+- `pi.on("session_shutdown", ...)`
+- `pi.on("tool_call", ...)`
+- `pi.on("tool_result", ...)`
+- `pi.registerTool(...)`
+- `pi.getAllTools()`
+- `pi.events.on/off` through the public `EventBus`
+- read-only extension context fields needed for identity/evidence
+
+Prohibited:
+
+- Host-core patches.
+- Imports from pi internal implementation paths.
+- Prototype mutation or monkey-patching.
+- Private fields, private exports, or undocumented loader behavior.
+- Passing any pi API object to the guest or storing it in guest-reachable state.
+- Treating extension registration order as a security boundary.
+
+Any required API not in this list is a design stop condition until separately reviewed.
+
+## 4. Wrapper-owned adapter inputs
+
+The wrapper provides the adapter with a closed set of `TONO_*` environment values:
+
+```text
+TONO_HOST
+TONO_LAUNCH_MODE
+TONO_RUN_ID
+TONO_TRACE_FILE
+TONO_POLICY_MANIFEST
+TONO_POLICY_LOCK
+TONO_GUEST_ARTIFACT
+TONO_POLICY_DIGEST
+TONO_ADAPTER_DIGEST
+TONO_KERNEL_BACKEND
+TONO_KERNEL_DAEMON (Wasmtime only)
+```
+
+Rules:
+
+- Every path and identity value is wrapper-owned and absolute.
+- Caller-supplied `PI_*` and `MEMBRANE_CALLER_*` values remain rejected by the wrapper.
+- The adapter rereads and revalidates the exact manifest, lockfile, and guest artifact.
+- The adapter computes the policy digest and compares it to `TONO_POLICY_DIGEST`.
+- The adapter verifies its own digest against `TONO_ADAPTER_DIGEST`.
+- Missing, duplicate, unknown, or mismatched identity input fails closed before guest start.
+- Guest payloads can never modify these values.
+- Paths and environment values are never traced or returned to the guest.
+
+## 5. Admission and readiness ordering
+
+The adapter enforces this order:
+
+1. Validate wrapper identity and adapter digest.
+2. Strictly ingest the manifest and lockfile.
+3. Match the manifest to its lock entry.
+4. Verify guest artifact bytes against `entrySha256`.
+5. Re-run the static audit and tier classification.
+6. Refuse Tier 2; admit Tier 0/1 only.
+7. Verify kernel runtime configuration/digest.
+8. Emit `adapter_import`.
+9. Initialize the host controller and policy journal.
+10. Emit `membrane_ready` bound to launch ID, adapter digest, process identity, policy digest,
+    host version, and kernel runtime identity.
+11. Start the guest session only after readiness evidence is emitted.
+
+A malformed or mismatched input produces a structured sanitized failure and no guest start.
+
+## 6. Persistent kernel session
+
+Phase F extends the Phase E one-shot harness session into a persistent host session:
+
+```text
+start(config) -> ready
+guest request -> host mediator -> response
+host call/event -> guest -> response
+dispose(reason) -> observed termination
+```
+
+The guest session must support, in the frozen boot order:
+
+1. `capability.request`
+2. `event.subscribe`
+3. `tool.register`
+4. optional `ui.commit_frame`
+5. later `tool.call` and host event delivery
+
+No new wire method or error code is introduced. Unknown methods fail closed with
+`E_SCHEMA_INVALID` at the RPC/kernel boundary.
+
+Both QuickJS and Wasmtime must remain host-mediated. Wasmtime is the primary
+process-separated backend. QuickJS worker mode remains explicitly experimental.
+
+## 7. Policy-before-effect ordering
+
+Every guest request follows:
+
+1. Validate frame and payload.
+2. Validate plugin identity and live instance epoch.
+3. Enforce circuit-breaker and in-flight limits.
+4. Evaluate the Phase D pure policy/guard.
+5. Append the frozen decision record to the journal.
+6. Return a denial with zero effects, or perform the approved host effect.
+7. Record sanitized trace metadata.
+
+An effect is never started before its decision is journaled. A denial is never converted into
+a schema failure. A schema failure is never converted into a durable denial.
+
+## 8. Tool bridge
+
+### Registration
+
+- Tool registration is batch-atomic.
+- Reserved names are denied with `E_RESERVED_TOOL`.
+- Names outside the approved `tools.register` list are denied with `E_CAP_DENIED`.
+- Sibling-owned names are denied with `E_TOOL_OWNERSHIP`.
+- Overrides are denied unless a future signed-lock authorization exists; none exists in
+  `membrane.v1`.
+- A denied batch commits zero pi tools.
+
+The adapter registers through the public `pi.registerTool` API only. The guest supplies plain
+JSON name, description, and schema fields. It never supplies a function.
+
+### Invocation
+
+When pi invokes a registered tool:
+
+1. The host constructs a validated `tool.call` payload.
+2. The kernel session invokes the guest under the same instance epoch.
+3. The guest response is validated as a `membrane.v1` frame.
+4. The result is bounded and sanitized.
+5. Only a plain JSON `AgentToolResult` shape is returned to pi.
+
+If the instance is trapped or disposed, invocation returns `E_TRAP_DESTROYED`; it never
+resumes the guest.
+
+### Result transport
+
+Tool results:
+
+- are capped by byte, line, and total size limits;
+- reject invalid UTF-8 and non-plain values;
+- remove terminal control sequences;
+- preserve only the frozen SGR style vocabulary where a style is representable;
+- never contain host paths, environment values, or secrets;
+- never contain raw guest stderr.
+
+## 9. Event-bus mediation
+
+- Guests subscribe only to hooks in the approved manifest.
+- The adapter translates selected public pi events into plain `membrane.v1` event frames.
+- No pi event object or `EventBus` reference crosses to the guest.
+- Sender identity is host-owned and cannot be supplied by the guest.
+- Hook argument mutation and blocking are denied unless explicitly approved by the manifest
+  and lock.
+- A stale event for a disposed or different epoch is dropped and never mutates host state.
+- One instance cannot receive another instance’s events.
+
+## 10. Host shadow framebuffer and UI
+
+The host maintains authoritative declarative UI state:
+
+```text
+slot -> { revision, frameBytes, lastCommittedFrame }
+```
+
+For `ui.commit_frame`:
+
+1. Validate the complete declarative tree.
+2. Check approved slot and identity.
+3. Run the synchronous Phase D UI frame guard.
+4. Journal commit/drop.
+5. Update the shadow framebuffer only on commit.
+6. Render only from host-owned validated state.
+
+The guest never receives a terminal writer, TTY handle, DOM object, `TUI`, terminal component,
+or raw render callback. The host renderer accepts only text and the frozen SGR style tokens.
+
+A frame is dropped whole on byte, revision, or rate violation. No frame survives its instance
+epoch.
+
+## 11. Egress and secrets
+
+- A guest fetch is a host-mediated request, never a guest socket.
+- The exact approved `host:port` is authorized before DNS resolution.
+- IP literals are denied.
+- Every resolved address is classified and independently authorized.
+- The connection is pinned to the authorized address.
+- Redirects and re-resolutions are independently authorized.
+- Approved secret headers are injected only at the host egress call.
+- The guest receives placeholders only.
+- Secret values never appear in frames, traces, tool results, errors, or evidence.
+- Response bodies and headers are bounded and sanitized before return.
+
+Until these rules pass real network cases, `MI-NET-001` and `MI-NET-002` remain `not-run`.
+
+## 12. Trap, disposal, and reload
+
+On trap, timeout, protocol failure, crash, reload, or shutdown:
+
+1. Mark the instance terminal.
+2. Terminate the worker or daemon.
+3. Reject all new guest work.
+4. Settle pending requests with the frozen terminal codes.
+5. Sweep tool, hook, UI, KV, and other epoch resources through the disposer arena.
+6. Verify zero retained resources for the swept epoch.
+7. Account the failure in the circuit breaker.
+8. Emit `guest_trap`, `guest_dispose`, and backend-exit evidence.
+
+Reload must sweep the old epoch completely before the new epoch may register anything. A
+reload that cannot remove prior host tools through a verified public API must fail closed
+rather than retain stale callable registrations.
+
+## 13. Trace schema additions
+
+Base trace fields remain required. Event-specific fields are closed:
+
+```text
+capability_granted / capability_denied
+  pluginId, instanceEpoch, capability, target, grantSource, decision, decisionId
+
+guest_instantiate / guest_dispose / guest_trap / guest_quarantine_enter
+  pluginId, instanceEpoch, backend, runtimeDigest, trapClass|null, decisionId|null
+
+ui_frame_commit / ui_frame_drop
+  pluginId, instanceEpoch, slot, revision, frameBytes, reasonClass|null, decisionId
+```
+
+No secret value, raw frame body, absolute host path, environment value, guest source, or raw
+payload is recorded.
+
+## 14. Invariants
+
+| ID             | Invariant                                                                                                                              |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `INV-HOST-001` | The guest never receives a pi object, extension context, event-bus reference, tool handler, renderer handle, secret, socket, or timer. |
+| `INV-HOST-002` | Adapter boot fails closed unless wrapper identity, adapter digest, policy digest, host identity, and kernel identity all match.        |
+| `INV-HOST-003` | The approved manifest+lock is the only policy source and every decision is journaled before its effect.                                |
+| `INV-HOST-004` | Only approved tool names can register; a denied batch commits zero pi tools.                                                           |
+| `INV-HOST-005` | Hook events are host-owned plain data; sender identity cannot be forged by the guest.                                                  |
+| `INV-HOST-006` | No raw UI stream reaches pi; only validated declarative shadow frames are rendered.                                                    |
+| `INV-HOST-007` | Tool results are bounded and ANSI-scrubbed before model/UI consumption.                                                                |
+| `INV-HOST-008` | Egress is exact-allowlist, resolved-address-authorized, and secret substitution occurs only at the host boundary.                      |
+| `INV-HOST-009` | Trap/disposal settles pending work and sweeps zero host registrations; a stale epoch cannot be resumed.                                |
+| `INV-HOST-010` | The adapter uses only the pinned public pi API and never patches host code or depends on internal modules.                             |
+
+## 15. Required Phase F evidence
+
+| Case                  | Required evidence                                                                                          |
+| --------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `PI-PROTECTED-001`    | Managed pi launch, adapter identity/readiness, zero canary execution, host-controller policy digest bound  |
+| `PI-LIFECYCLE-RELOAD` | Real adapter reload: old guest/tool state swept before new readiness                                       |
+| `MI-TOOL-001`         | Reserved/sibling/out-of-scope registration denied; approved tool invokes guest; zero unauthorized pi tools |
+| `MI-HOOK-001`         | Hook cannot mutate another tool's arguments without approval; denial traced                                |
+| `MI-HOOK-002`         | Forged sender/event rejected; host-owned sender identity                                                   |
+| `MI-UI-001`           | OSC/DCS/cursor/clipboard escapes rejected at the declarative boundary                                      |
+| `MI-UI-002`           | Oversized/over-frequency/stale-revision frames dropped and quota-counted                                   |
+| `MI-CRASH-001`        | Guest crash leaves zero retained host registrations and no callable guest tool                             |
+| `MI-NET-001`          | SSRF/private/loopback/link-local/metadata targets denied before connection                                 |
+| `MI-NET-002`          | DNS rebinding denied after address pinning; redirects re-authorized                                        |
+| `MI-ENV-001`          | Guest cannot read process/env/constructor/host objects                                                     |
+
+All cases require real host-adapter evidence. A schema-layer or kernel-harness pass is not
+sufficient. `not-run` and `unsupported` remain non-passes.
+
+## 16. Retained matrix and DSH boundary
+
+Phase F pi evidence is limited to:
+
+- pi `1.8.0`
+- Node.js `22.19.0`
+- Windows 11 x64
+- Ubuntu 24.04 x64
+
+Node 24.9.0 and Windows CI results, if collected, are additional results and do not replace
+the exact retained target. DSH/Cordis requires separate direct baselines, isolated-home
+composition tests, mutation tests, and its own evidence. `dsh-Go` remains excluded.
+
+## 17. Explicit non-claims
+
+This specification does not itself prove:
+
+- Runtime capability enforcement until every required case passes on the retained matrix.
+- Arbitrary plugin-bundle compatibility.
+- Tier 1 UI rendering in pi TUI.
+- Tier 2, OS sandboxing, or native-bound plugins.
+- Real secrets/network/filesystem behavior before their specific cases pass.
+- Guest cleanup for every host resource.
+- DSH/Cordis, `dsh-Go`, macOS, Web/TUI, or production support.

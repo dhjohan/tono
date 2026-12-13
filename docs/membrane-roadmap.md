@@ -389,6 +389,13 @@ evidence remains `not-run`.
 
 Purpose: bridge checked guests to pi and Cordis/DSH without patching hosts.
 
+Status (2026-12-13): the Phase F host-adapter contract is frozen in
+`docs/host-adapter-spec.md`. It pins the allowed public pi `1.8.0` surfaces, wrapper-owned
+adapter inputs, persistent kernel session, policy-before-effect ordering, tool/event/UI/egress
+bridges, trace additions, and `INV-HOST-001..010`. Implementation has not started. Every
+Phase F runtime case remains `not-run`; the Phase E kernel harness is not host-adapter
+evidence. DSH/Cordis remains excluded pending its own reconnaissance and composition proof.
+
 Implementation slices:
 
 1. pi adapter.

@@ -1,0 +1,62 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+
+const spec = readFileSync(new URL('../../docs/host-adapter-spec.md', import.meta.url), 'utf8');
+const invariants = readFileSync(
+  new URL('../../docs/capability-schema-invariants.md', import.meta.url),
+  'utf8',
+);
+const contract = readFileSync(
+  new URL('../../docs/bootstrap-verification-contract.md', import.meta.url),
+  'utf8',
+);
+const roadmap = readFileSync(new URL('../../docs/membrane-roadmap.md', import.meta.url), 'utf8');
+const agents = readFileSync(new URL('../../AGENTS.md', import.meta.url), 'utf8');
+
+test('Phase F documents only the public pi extension surface', () => {
+  assert.match(spec, /Host pin: `@earendil-works\/pi-coding-agent@1\.8\.0`/);
+  assert.match(spec, /pi\.registerTool/);
+  assert.match(spec, /pi\.on\("session_shutdown"/);
+  assert.match(spec, /pi\.events\.on\/off/);
+  assert.match(spec, /Host-core patches/);
+  assert.match(spec, /private fields/i);
+  assert.match(spec, /Treating extension registration order as a security boundary/);
+});
+
+test('Phase F freezes wrapper identity and policy-before-effect ordering', () => {
+  assert.match(spec, /TONO_POLICY_MANIFEST/);
+  assert.match(spec, /TONO_POLICY_DIGEST/);
+  assert.match(spec, /TONO_ADAPTER_DIGEST/);
+  assert.match(spec, /Append the frozen decision record to the journal/);
+  assert.match(spec, /An effect is never started before its decision is journaled/);
+});
+
+test('Phase F records all host invariants and runtime case boundaries', () => {
+  for (let index = 1; index <= 10; index += 1) {
+    assert.match(spec, new RegExp(`INV-HOST-0${String(index).padStart(2, '0')}`));
+  }
+  assert.match(invariants, /INV-HOST-001\.\.010/);
+  for (const caseId of [
+    'MI-TOOL-001',
+    'MI-HOOK-001',
+    'MI-HOOK-002',
+    'MI-UI-001',
+    'MI-UI-002',
+    'MI-CRASH-001',
+    'MI-NET-001',
+    'MI-NET-002',
+    'MI-ENV-001',
+  ]) {
+    assert.ok(spec.includes(caseId), `host-adapter spec missing ${caseId}`);
+    assert.ok(contract.includes(caseId), `contract missing ${caseId}`);
+  }
+  assert.match(contract, /Phase F host-adapter cases — not yet implemented/);
+});
+
+test('Phase F contract remains explicitly unimplemented', () => {
+  assert.match(roadmap, /Phase F host-adapter contract is frozen/);
+  assert.match(roadmap, /Implementation has not started/);
+  assert.match(roadmap, /Every\s+Phase F runtime case remains `not-run`/);
+  assert.match(agents, /no host-adapter code exists yet/);
+});
