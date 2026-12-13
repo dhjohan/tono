@@ -40,6 +40,7 @@ import { wireDenial } from '../sdk/errors.mjs';
 import { isPlainObject, readSdkPayloadObject } from '../sdk/json-payload.mjs';
 import {
   assertPolicyScopeApproved,
+  createPolicyDecisionRecord,
   evaluatePolicyScope,
   POLICY_SCOPE_LABELS,
   POLICY_STAGE,
@@ -66,6 +67,10 @@ import {
  * @typedef {Record<string, string[]>} ApprovedScopesRecord the record slice 1's
  *   `evaluatePolicyScope` consumes: one key per scope label, mapping to that
  *   group's array of approved target strings.
+ * @typedef {Object} FsScopeEvaluation
+ * @property {import('./decision.mjs').PolicyDecisionRecord} decision
+ * @property {string | null} scope the approved token when granted
+ * @property {{ code: 'E_CAP_DENIED', field: string, expectation: string, actual: string } | null} denial
  */
 
 const CAPABILITY_GROUP_SET = new Set(CAPABILITY_GROUPS);
@@ -658,7 +663,20 @@ export function deriveFsScopeGrants(manifestCapabilities) {
  * @param {unknown} manifestCapabilities
  * @returns {string} the approved scope token, verbatim
  */
-export function assertFsScopeApproved(scope, mode, manifestCapabilities) {
+/**
+ * Evaluate one VFS scope token for one access mode against the approved manifest
+ * `fs` group and pair the outcome with one frozen decision record whose scope is
+ * `fs <token>`. A token approved only for the other mode is denied: the grant is
+ * never widened by the union `deriveApprovedScopes` keeps for capability
+ * requests. An unknown token or mode is a `policyFail` at stage `policy`; a
+ * valid but unapproved token is a durable denial, never a validation error.
+ *
+ * @param {unknown} scope
+ * @param {unknown} mode
+ * @param {unknown} manifestCapabilities
+ * @returns {FsScopeEvaluation}
+ */
+export function evaluateFsScopeApproved(scope, mode, manifestCapabilities) {
   if (typeof scope !== 'string' || !FS_SCOPE_TOKENS.has(scope)) {
     throw policyFail('vfs scope', 'must be one of: $WORKSPACE, $STATE', scope);
   }
@@ -667,14 +685,50 @@ export function assertFsScopeApproved(scope, mode, manifestCapabilities) {
   }
   const grants = deriveFsScopeGrants(manifestCapabilities);
   const approved = grants === null ? [] : grants[/** @type {'read' | 'write'} */ (mode)];
-  if (!approved.includes(/** @type {string} */ (scope))) {
+  const decisionScope = `fs ${scope}`;
+  if (!approved.includes(scope)) {
+    return /** @type {FsScopeEvaluation} */ (
+      Object.freeze({
+        decision: createPolicyDecisionRecord('denied', decisionScope),
+        scope: null,
+        denial: Object.freeze({
+          code: 'E_CAP_DENIED',
+          field: POLICY_STAGE,
+          expectation: `approved manifest path capabilities.fs.${mode} must list the exact scope token`,
+          actual: scope,
+        }),
+      })
+    );
+  }
+  return /** @type {FsScopeEvaluation} */ (
+    Object.freeze({
+      decision: createPolicyDecisionRecord('granted', decisionScope),
+      scope,
+      denial: null,
+    })
+  );
+}
+
+/**
+ * Fail-closed wrapper over `evaluateFsScopeApproved`: returns the approved token
+ * verbatim when granted, and otherwise throws the durable `E_CAP_DENIED` denial
+ * at stage `policy` the evaluation recorded.
+ *
+ * @param {unknown} scope
+ * @param {unknown} mode
+ * @param {unknown} manifestCapabilities
+ * @returns {string}
+ */
+export function assertFsScopeApproved(scope, mode, manifestCapabilities) {
+  const evaluated = evaluateFsScopeApproved(scope, mode, manifestCapabilities);
+  if (evaluated.denial !== null) {
     throw wireDenial(
-      'E_CAP_DENIED',
-      POLICY_STAGE,
-      `approved manifest path capabilities.fs.${mode} must list the exact scope token`,
-      /** @type {string} */ (scope),
+      evaluated.denial.code,
+      evaluated.denial.field,
+      evaluated.denial.expectation,
+      evaluated.denial.actual,
       POLICY_STAGE,
     );
   }
-  return /** @type {string} */ (scope);
+  return /** @type {string} */ (evaluated.scope);
 }

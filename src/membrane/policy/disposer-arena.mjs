@@ -28,7 +28,7 @@ import { deepFreeze } from '../manifest/canonical-json.mjs';
 import { policyFail, SchemaError } from '../schema-error.mjs';
 import { wireDenial } from '../sdk/errors.mjs';
 import { isPlainObject, readSdkPayloadObject } from '../sdk/json-payload.mjs';
-import { POLICY_STAGE } from './decision.mjs';
+import { createPolicyDecisionRecord, POLICY_STAGE } from './decision.mjs';
 
 /**
  * @typedef {Object} DisposableResource
@@ -46,12 +46,16 @@ import { POLICY_STAGE } from './decision.mjs';
  * @property {string[]} released `kind:key` entries in deterministic release order
  * @property {string[]} retained entries left live for the swept epoch; always empty
  * @property {DisposalOutcome[]} failures adapter-reported disposal failures, recorded never blocking
+ * @typedef {Object} EpochLivenessEvaluation
+ * @property {import('./decision.mjs').PolicyDecisionRecord} decision
+ * @property {{ code: 'E_TRAP_DESTROYED', field: string, expectation: string, actual: string } | null} denial
  * @typedef {Object} DisposerArena
  * @property {(resource: unknown) => DisposableResource} register
  * @property {(pluginId: unknown, instanceEpoch: unknown) => DisposableResource[]} list
  * @property {() => DisposableResource[]} snapshot
  * @property {(pluginId: unknown, instanceEpoch: unknown, disposalOutcomes?: unknown) => DisposerSweepRecord} sweepEpoch
  * @property {(pluginId: unknown, fromEpoch: unknown, toEpoch: unknown) => DisposerSweepRecord} reloadInstance
+ * @property {(pluginId: unknown, instanceEpoch: unknown) => EpochLivenessEvaluation} evaluateEpochLive
  * @property {(pluginId: unknown, instanceEpoch: unknown) => void} assertEpochLive
  * @property {() => string[]} getDestroyedEpochs
  */
@@ -281,7 +285,7 @@ export function createDisposerArena() {
     const pluginId = readPluginId(record.pluginId, `${field}.pluginId`);
     const instanceEpoch = readInstanceEpoch(record.instanceEpoch, `${field}.instanceEpoch`);
     const owner = ownerKey(pluginId, instanceEpoch);
-    if (destroyedOwners.has(owner)) {
+    if (evaluateEpochLive(pluginId, instanceEpoch).denial !== null) {
       // A destroyed epoch is never resumed: registering into one is a durable
       // denial, never a silent re-creation.
       throw wireDenial(
@@ -427,22 +431,60 @@ export function createDisposerArena() {
   }
 
   /**
+   * Evaluate whether one epoch may still serve requests or accept
+   * registrations, and pair the outcome with one frozen decision record whose
+   * scope is `epoch <pluginId>#<instanceEpoch>`. A destroyed epoch is denied
+   * with the frozen code `E_TRAP_DESTROYED` at stage `policy`; it is never
+   * resumed or silently re-created. A malformed owner remains a `policyFail`.
+   *
    * @param {unknown} pluginId
    * @param {unknown} instanceEpoch
-   * @returns {void}
+   * @returns {EpochLivenessEvaluation}
    */
-  function assertEpochLive(pluginId, instanceEpoch) {
+  function evaluateEpochLive(pluginId, instanceEpoch) {
     const owner = {
       pluginId: readPluginId(pluginId, 'disposer arena owner.pluginId'),
       instanceEpoch: readInstanceEpoch(instanceEpoch, 'disposer arena owner.instanceEpoch'),
     };
     const ownerId = ownerKey(owner.pluginId, owner.instanceEpoch);
+    const scope = `epoch ${ownerId}`;
     if (destroyedOwners.has(ownerId)) {
+      return /** @type {EpochLivenessEvaluation} */ (
+        Object.freeze({
+          decision: createPolicyDecisionRecord('denied', scope),
+          denial: Object.freeze({
+            code: 'E_TRAP_DESTROYED',
+            field: POLICY_STAGE,
+            expectation: 'epoch is destroyed and its requests can no longer be served',
+            actual: ownerId,
+          }),
+        })
+      );
+    }
+    return /** @type {EpochLivenessEvaluation} */ (
+      Object.freeze({
+        decision: createPolicyDecisionRecord('granted', scope),
+        denial: null,
+      })
+    );
+  }
+
+  /**
+   * Fail-closed wrapper over `evaluateEpochLive`: throws the durable
+   * `E_TRAP_DESTROYED` denial at stage `policy` when the epoch is destroyed.
+   *
+   * @param {unknown} pluginId
+   * @param {unknown} instanceEpoch
+   * @returns {void}
+   */
+  function assertEpochLive(pluginId, instanceEpoch) {
+    const evaluated = evaluateEpochLive(pluginId, instanceEpoch);
+    if (evaluated.denial !== null) {
       throw wireDenial(
-        'E_TRAP_DESTROYED',
-        POLICY_STAGE,
-        'epoch is destroyed and its requests can no longer be served',
-        ownerId,
+        evaluated.denial.code,
+        evaluated.denial.field,
+        evaluated.denial.expectation,
+        evaluated.denial.actual,
         POLICY_STAGE,
       );
     }
@@ -462,6 +504,7 @@ export function createDisposerArena() {
     snapshot,
     sweepEpoch,
     reloadInstance,
+    evaluateEpochLive,
     assertEpochLive,
     getDestroyedEpochs,
   };

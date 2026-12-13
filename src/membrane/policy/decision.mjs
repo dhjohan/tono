@@ -213,6 +213,26 @@ export function validatePolicyDecision(value) {
 }
 
 /**
+ * Create one frozen policy decision record with a fresh CSPRNG-backed
+ * identifier. This is the policy layer's single decision-ID creation path:
+ * every policy surface that emits a record uses it, so `node:crypto` stays
+ * confined to this module. `decision` and `scope` are validated by
+ * `validatePolicyDecision`; a malformed value is a `policyFail` at stage
+ * `policy`, never a denial.
+ *
+ * @param {'granted' | 'denied'} decision
+ * @param {string} scope
+ * @returns {PolicyDecisionRecord}
+ */
+export function createPolicyDecisionRecord(decision, scope) {
+  return validatePolicyDecision({
+    decision,
+    decisionId: `dec-${randomBytes(8).toString('hex')}`,
+    scope,
+  });
+}
+
+/**
  * Validate one host-side denial payload `{ code: 'E_CAP_DENIED', decisionId, scope }`
  * (`docs/host-policy-spec.md` §2). The key set is closed and `code` is exactly
  * `E_CAP_DENIED`; `decisionId` and `scope` follow the decision-record rules. Any
@@ -299,17 +319,13 @@ function readApprovedScopes(value) {
  * the requested scope verbatim — never a repaired or trimmed form.
  *
  * @param {'granted' | 'denied'} decision
- * @param {string} decisionId
  * @param {string} scope
  * @param {string} [reason]
  * @returns {{ record: PolicyDecisionRecord, reason?: string }}
  */
-function buildPolicyDecision(decision, decisionId, scope, reason) {
-  /** @type {PolicyDecisionRecord} */
-  const decisionRecord = { decision, decisionId, scope };
-  return reason === undefined
-    ? { record: /** @type {PolicyDecisionRecord} */ (deepFreeze(decisionRecord)) }
-    : { record: /** @type {PolicyDecisionRecord} */ (deepFreeze(decisionRecord)), reason };
+function buildPolicyDecision(decision, scope, reason) {
+  const record = createPolicyDecisionRecord(decision, scope);
+  return reason === undefined ? { record } : { record, reason };
 }
 
 /**
@@ -344,9 +360,8 @@ export function evaluatePolicyScope(request, approvedScopes, identity) {
   const scopes = readApprovedScopes(approvedScopes);
   const label = POLICY_SCOPE_LABELS[/** @type {CapabilityGroup} */ (params.capability)];
   const scope = buildPolicyScope(params.capability, params.target);
-  const decisionId = `dec-${randomBytes(8).toString('hex')}`;
   if (params.pluginId !== mounted.pluginId || params.instanceEpoch !== mounted.instanceEpoch) {
-    return buildPolicyDecision('denied', decisionId, scope, 'identity mismatch').record;
+    return buildPolicyDecision('denied', scope, 'identity mismatch').record;
   }
   const hasLabelKey = Object.prototype.hasOwnProperty.call(scopes, label);
   const hasGroupKey = Object.prototype.hasOwnProperty.call(scopes, params.capability);
@@ -358,18 +373,18 @@ export function evaluatePolicyScope(request, approvedScopes, identity) {
   if (approvedTargets === undefined || approvedTargets.length === 0) {
     // An absent group or an empty approved array means no capability
     // (`docs/host-policy-spec.md` §3, manifest spec §3.8): never empty-means-all.
-    return buildPolicyDecision('denied', decisionId, scope, 'scope not approved').record;
+    return buildPolicyDecision('denied', scope, 'scope not approved').record;
   }
   // Group `limits` carries bounds, not a target allowlist: its scope string drops
   // the target, so approval is presence of a non-empty approved array. Every other
   // group approves on an exact target match only.
   if (params.capability === 'limits') {
-    return buildPolicyDecision('granted', decisionId, scope).record;
+    return buildPolicyDecision('granted', scope).record;
   }
   if (approvedTargets.includes(params.target)) {
-    return buildPolicyDecision('granted', decisionId, scope).record;
+    return buildPolicyDecision('granted', scope).record;
   }
-  return buildPolicyDecision('denied', decisionId, scope, 'scope not approved').record;
+  return buildPolicyDecision('denied', scope, 'scope not approved').record;
 }
 
 /**

@@ -34,7 +34,7 @@ import {
   TOOL_NAME_PATTERN,
   validateToolRegistrationBatch,
 } from '../sdk/tool-register.mjs';
-import { POLICY_STAGE } from './decision.mjs';
+import { createPolicyDecisionRecord, POLICY_STAGE } from './decision.mjs';
 
 /**
  * @typedef {import('../sdk/tool-register.mjs').ToolRegistration} ToolRegistration
@@ -51,6 +51,19 @@ import { POLICY_STAGE } from './decision.mjs';
  * @property {import('../sdk/errors.mjs').SdkWireCode} notAllowed
  * @property {import('../sdk/errors.mjs').SdkWireCode} ownership
  * @property {import('../sdk/errors.mjs').SdkWireCode} override
+ * @typedef {Object} PolicyDenialMetadata
+ * @property {import('../sdk/errors.mjs').SdkWireCode} code
+ * @property {string} field
+ * @property {string} expectation
+ * @property {string} actual
+ * @typedef {Object} RegistrationEvaluation
+ * @property {import('./decision.mjs').PolicyDecisionRecord} decision
+ * @property {ToolRegistration | null} registration the frozen entry when granted
+ * @property {PolicyDenialMetadata | null} denial the frozen denial when not granted
+ * @typedef {Object} RegistrationBatchEvaluation
+ * @property {import('./decision.mjs').PolicyDecisionRecord} decision
+ * @property {ToolRegistration[] | null} registrations the frozen sorted entries when granted
+ * @property {PolicyDenialMetadata | null} denial the first denial in sorted order
  */
 
 /**
@@ -303,8 +316,9 @@ function compareEntries(left, right) {
 }
 
 /**
- * Evaluate ONE registration against the live registry and the approved manifest,
- * in the fixed order of `docs/host-policy-spec.md` §4:
+ * Evaluate ONE already structurally validated registration against the live
+ * registry and the approved manifest, in the fixed order of
+ * `docs/host-policy-spec.md` §4 (steps 2-5):
  *
  * 1. Structural validation through the shared guest-side validator: a malformed
  *    entry is an `E_SCHEMA_INVALID` validation failure at stage `sdk`,
@@ -321,9 +335,110 @@ function compareEntries(left, right) {
  *    authorize an override. A batch that committed nothing leaves no live
  *    registration, so a conforming retry is not an override.
  *
- * Approved: returns the frozen registration entry (already validated by the
- * shared validator). Denials are durable `SdkWireError`s at stage `policy`,
- * never converted into validation errors, and never retried.
+ * Returns the frozen decision record plus the denial metadata, if any: the
+ * durable record a host adapter journals before committing anything.
+ *
+ * @param {ToolRegistration} entry
+ * @param {{ pluginId: string, instanceEpoch: number, allowedNames: Set<string> }} mounted
+ * @param {LiveRegistration[]} registry
+ * @returns {{ decision: import('./decision.mjs').PolicyDecisionRecord, denial: PolicyDenialMetadata | null }}
+ */
+function evaluateEntryPolicy(entry, mounted, registry) {
+  const scope = `tools.register ${entry.name}`;
+
+  // Step 2: reserved names are host-owned.
+  if (RESERVED_TOOL_NAME_SET.has(entry.name)) {
+    return {
+      decision: createPolicyDecisionRecord('denied', scope),
+      denial: {
+        code: NAMESPACE_GUARD_CODES.reserved,
+        field: `${ENTRY_FIELD}.name`,
+        expectation: 'is a reserved tool name and is denied',
+        actual: entry.name,
+      },
+    };
+  }
+
+  // Step 3: the approved manifest allowlist is the only source of registrable
+  // names. No default grants and no empty-means-all widening.
+  if (!mounted.allowedNames.has(entry.name)) {
+    return {
+      decision: createPolicyDecisionRecord('denied', scope),
+      denial: {
+        code: NAMESPACE_GUARD_CODES.notAllowed,
+        field: `${ENTRY_FIELD}.name`,
+        expectation: 'is outside the manifest tools.register allowlist and is denied',
+        actual: entry.name,
+      },
+    };
+  }
+
+  // Steps 4 and 5: ownership, then override of a live registration.
+  const liveMatches = registry.filter((live) => live.name === entry.name);
+  for (const live of liveMatches) {
+    if (live.pluginId !== mounted.pluginId || live.instanceEpoch !== mounted.instanceEpoch) {
+      return {
+        decision: createPolicyDecisionRecord('denied', scope),
+        denial: {
+          code: NAMESPACE_GUARD_CODES.ownership,
+          field: `${ENTRY_FIELD}.name`,
+          expectation: 'names a live registration owned by another plugin instance and is denied',
+          actual: `${entry.name} owned by ${live.pluginId} epoch ${live.instanceEpoch}`,
+        },
+      };
+    }
+  }
+  if (liveMatches.length > 0) {
+    // Every live match is owned by the mounted instance (any foreign owner was
+    // denied above), so this registration targets a live name: an override.
+    return {
+      decision: createPolicyDecisionRecord('denied', scope),
+      denial: {
+        code: NAMESPACE_GUARD_CODES.override,
+        field: `${ENTRY_FIELD}.name`,
+        expectation:
+          'overrides a live registration and no signed lockfile authorization exists in membrane.v1',
+        actual: entry.name,
+      },
+    };
+  }
+
+  return { decision: createPolicyDecisionRecord('granted', scope), denial: null };
+}
+
+/**
+ * Evaluate ONE registration against the live registry and the approved
+ * manifest. Structural validation runs first through the shared guest-side
+ * validator: a malformed entry is an `E_SCHEMA_INVALID` validation failure at
+ * stage `sdk`, propagated unchanged — never a denial. The result always carries
+ * the frozen decision record, the frozen registration only when granted, and
+ * the frozen denial metadata only when denied. The caller's inputs are never
+ * mutated or frozen.
+ *
+ * @param {unknown} registration
+ * @param {unknown} registrationRegistry
+ * @param {unknown} approval
+ * @returns {RegistrationEvaluation}
+ */
+export function evaluateRegistrationAllowed(registration, registrationRegistry, approval) {
+  const entry = validateEntryStructure(registration);
+  const mounted = readApproval(approval);
+  const registry = readRegistry(registrationRegistry);
+  const evaluated = evaluateEntryPolicy(entry, mounted, registry);
+  return /** @type {RegistrationEvaluation} */ (
+    Object.freeze({
+      decision: evaluated.decision,
+      registration: evaluated.denial === null ? entry : null,
+      denial: evaluated.denial === null ? null : Object.freeze(evaluated.denial),
+    })
+  );
+}
+
+/**
+ * Fail-closed wrapper over `evaluateRegistrationAllowed`: returns the frozen
+ * registration entry when the evaluation grants, and otherwise throws the
+ * durable `SdkWireError` at stage `policy` the evaluation recorded. Denials are
+ * never converted into validation errors and never retried.
  *
  * @param {unknown} registration
  * @param {unknown} registrationRegistry
@@ -331,65 +446,23 @@ function compareEntries(left, right) {
  * @returns {ToolRegistration}
  */
 export function assertRegistrationAllowed(registration, registrationRegistry, approval) {
-  const entry = validateEntryStructure(registration);
-  const mounted = readApproval(approval);
-  const registry = readRegistry(registrationRegistry);
-
-  // Step 2: reserved names are host-owned.
-  if (RESERVED_TOOL_NAME_SET.has(entry.name)) {
+  const evaluated = evaluateRegistrationAllowed(registration, registrationRegistry, approval);
+  if (evaluated.denial !== null) {
     throw wireDenial(
-      NAMESPACE_GUARD_CODES.reserved,
-      `${ENTRY_FIELD}.name`,
-      'is a reserved tool name and is denied',
-      entry.name,
+      evaluated.denial.code,
+      evaluated.denial.field,
+      evaluated.denial.expectation,
+      evaluated.denial.actual,
       POLICY_STAGE,
     );
   }
-
-  // Step 3: the approved manifest allowlist is the only source of registrable
-  // names. No default grants and no empty-means-all widening.
-  if (!mounted.allowedNames.has(entry.name)) {
-    throw wireDenial(
-      NAMESPACE_GUARD_CODES.notAllowed,
-      `${ENTRY_FIELD}.name`,
-      'is outside the manifest tools.register allowlist and is denied',
-      entry.name,
-      POLICY_STAGE,
-    );
-  }
-
-  // Steps 4 and 5: ownership, then override of a live registration.
-  const liveMatches = registry.filter((live) => live.name === entry.name);
-  for (const live of liveMatches) {
-    if (live.pluginId !== mounted.pluginId || live.instanceEpoch !== mounted.instanceEpoch) {
-      throw wireDenial(
-        NAMESPACE_GUARD_CODES.ownership,
-        `${ENTRY_FIELD}.name`,
-        'names a live registration owned by another plugin instance and is denied',
-        `${entry.name} owned by ${live.pluginId} epoch ${live.instanceEpoch}`,
-        POLICY_STAGE,
-      );
-    }
-  }
-  if (liveMatches.length > 0) {
-    // Every live match is owned by the mounted instance (any foreign owner was
-    // denied above), so this registration targets a live name: an override.
-    throw wireDenial(
-      NAMESPACE_GUARD_CODES.override,
-      `${ENTRY_FIELD}.name`,
-      'overrides a live registration and no signed lockfile authorization exists in membrane.v1',
-      entry.name,
-      POLICY_STAGE,
-    );
-  }
-
-  return entry;
+  return /** @type {ToolRegistration} */ (evaluated.registration);
 }
 
 /**
  * Evaluate a whole registration batch atomically, in the deterministic commit
  * order of the guest SDK (sorted by name): every entry must pass, or the first
- * denial in sorted order is thrown and zero entries are returned — a caller that
+ * denial in sorted order is returned with zero registrations — a caller that
  * commits only the returned array can never record partial state.
  *
  * Structural validation of the whole batch runs before any policy denial, and
@@ -401,9 +474,9 @@ export function assertRegistrationAllowed(registration, registrationRegistry, ap
  * @param {unknown} registrations
  * @param {unknown} registrationRegistry
  * @param {unknown} approval
- * @returns {ToolRegistration[]} the frozen, name-sorted allowed entries
+ * @returns {RegistrationBatchEvaluation}
  */
-export function assertRegistrationBatchAllowed(registrations, registrationRegistry, approval) {
+export function evaluateRegistrationBatchAllowed(registrations, registrationRegistry, approval) {
   if (!Array.isArray(registrations)) {
     throw policyFail(
       'tool register params.registrations',
@@ -432,16 +505,47 @@ export function assertRegistrationBatchAllowed(registrations, registrationRegist
     seen.add(entry.name);
     entries.push(entry);
   }
-  /** @type {ToolRegistration[]} */
-  const allowedEntries = [];
   for (const entry of entries) {
-    allowedEntries.push(
-      assertRegistrationAllowed(entry, registry, {
-        pluginId: mounted.pluginId,
-        instanceEpoch: mounted.instanceEpoch,
-        allowedNames: [...mounted.allowedNames],
-      }),
+    const evaluated = evaluateEntryPolicy(entry, mounted, registry);
+    if (evaluated.denial !== null) {
+      return /** @type {RegistrationBatchEvaluation} */ (
+        Object.freeze({
+          decision: evaluated.decision,
+          registrations: null,
+          denial: Object.freeze(evaluated.denial),
+        })
+      );
+    }
+  }
+  return /** @type {RegistrationBatchEvaluation} */ (
+    Object.freeze({
+      decision: createPolicyDecisionRecord('granted', 'tools.register'),
+      registrations: /** @type {ToolRegistration[]} */ (deepFreeze(entries)),
+      denial: null,
+    })
+  );
+}
+
+/**
+ * Fail-closed wrapper over `evaluateRegistrationBatchAllowed`: returns the
+ * frozen, name-sorted entries when the batch grants, and otherwise throws the
+ * durable `SdkWireError` at stage `policy` recorded by the evaluation.
+ *
+ * @param {unknown} registrations
+ * @param {unknown} registrationRegistry
+ * @param {unknown} approval
+ * @returns {ToolRegistration[]}
+ */
+export function assertRegistrationBatchAllowed(registrations, registrationRegistry, approval) {
+  const evaluated = evaluateRegistrationBatchAllowed(registrations, registrationRegistry, approval);
+  if (evaluated.denial !== null) {
+    throw wireDenial(
+      evaluated.denial.code,
+      evaluated.denial.field,
+      evaluated.denial.expectation,
+      evaluated.denial.actual,
+      POLICY_STAGE,
     );
   }
-  return /** @type {ToolRegistration[]} */ (deepFreeze(allowedEntries));
+  return /** @type {ToolRegistration[]} */ (evaluated.registrations);
 }
