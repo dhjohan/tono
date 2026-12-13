@@ -57,10 +57,10 @@ This is evidence for managed pi bootstrap ordering and RPC lifecycle preservatio
 
 ## Executable as schema-layer integration tests
 
-The static-audit, tier-classification, and guest SDK payload-schema cases below are
-schema-layer integration tests executing in `node --test` on the retained matrix. They are
-not host-launch evidence, and they prove no capability enforcement, confinement, isolation,
-tier enforcement, or host support:
+The static-audit, tier-classification, guest SDK payload-schema, and host-policy cases below
+are schema-layer integration tests executing in `node --test` on the retained matrix. They
+are not host-launch evidence, and they prove no capability enforcement, confinement,
+isolation, tier enforcement, or host support:
 
 ```text
 MI-STATIC-001
@@ -435,6 +435,14 @@ matrix, covering the host policy contracts of `docs/capability-schema-invariants
 (Phase D, `docs/membrane-roadmap.md`). They are not host-launch evidence. They prove no
 capability enforcement, confinement, isolation, tier enforcement, or host support. A case
 that fails an assertion is `fail`; a case whose fixture is absent is `not-run`, never a pass.
+
+The executable declarations live in the focused `tests/membrane/policy-*.test.mjs` files.
+`tests/architecture/policy-case-matrix.test.mjs` requires every case ID in this table to have
+exactly one non-skipped declaration, and `tests/membrane/policy-composition.test.mjs` covers
+decision-before-effect ordering with test-only renderer, DNS, secret, and sender spies. A
+passing `MI-POL` case does not satisfy the runtime cases `MI-NET-001`, `MI-NET-002`,
+`MI-UI-001`, `MI-UI-002`, `MI-RATE-001`, or `MI-CRASH-001`; those remain unimplemented and
+must not be inferred from this pure-layer evidence.
 
 | Test case    | Simulated condition                                                       | Expected result                                                      |
 | ------------ | ------------------------------------------------------------------------- | -------------------------------------------------------------------- |

@@ -255,30 +255,57 @@ The contract is frozen in `docs/host-policy-spec.md`, with the policy invariants
 `INV-POL-001..008` in `docs/capability-schema-invariants.md` §6.7 and the
 `MI-POL-001..010` case matrix in `docs/bootstrap-verification-contract.md`.
 
-Of the seven slices above, the **Capability Policy Engine** and the **Tool
-Namespace Guard** are merged in `main` (PR #22, tip `4995d27`): the host-side
-decision core and group evaluation under `src/membrane/policy/decision.mjs` and
-`src/membrane/policy/group-evaluation.mjs`, and the fixed-order registration
-authorization under `src/membrane/policy/tool-namespace.mjs`. They are a pure
-decision layer: structured plain-JSON inputs in, frozen decision records out, no
-IO. The approved manifest and lockfile remain the only scope source; policy code
-can narrow but never widen them.
+All seven slices are implemented at the **pure host-policy decision layer**:
 
-The `MI-POL-001..010` cases are defined as schema-layer integration tests but are
-not implemented as `node --test` files; the policy modules currently carry
-source-level coverage only. Slices 3-7 (Disposer Arena, Circuit Breaker, UI Frame
-Sanitizer, Phantom Secret Proxy, Egress Firewall) are unstarted.
+| Slice                    | Implementation                                                                                         |
+| ------------------------ | ------------------------------------------------------------------------------------------------------ |
+| Capability Policy Engine | `src/membrane/policy/decision.mjs`, `group-evaluation.mjs` (merged PR #22, tip `4995d27`)              |
+| Tool Namespace Guard     | `src/membrane/policy/tool-namespace.mjs` (merged PR #22, tip `4995d27`)                                |
+| Disposer Arena           | `src/membrane/policy/disposer-arena.mjs` (`e6595e0`, `dbfd854`)                                        |
+| Circuit Breaker          | `src/membrane/policy/circuit-breaker.mjs` (`e6805e2`)                                                  |
+| UI Frame Sanitizer       | `src/membrane/policy/ui-frame-guard.mjs`, `ui-decision.mjs` (`f37bdf7`, `4d098b5`)                     |
+| Phantom Secret Proxy     | `src/membrane/policy/phantom-secret-proxy.mjs`, shared `src/membrane/secret-reference.mjs` (`f66dd2c`) |
+| Egress Firewall          | `src/membrane/policy/egress-firewall.mjs`, `src/membrane/ip-address.mjs` (`4054c3a`)                   |
+
+Decision durability, duplicate-ID rejection, and the evaluation-first records for
+the merged slices are implemented with `src/membrane/policy/decision-journal.mjs`
+and the supporting policy updates (`ddeb5d8`, `57da1cb`). The layer remains pure:
+structured plain-JSON inputs in, frozen records out, no IO, timers, DNS, sockets,
+renderer, secret store, or guest evaluation. The approved manifest and lockfile
+remain the only scope source; policy code can narrow but never widen them.
+
+The `MI-POL-001..010` cases execute in `node --test` under
+`tests/membrane/policy-*.test.mjs`. The architecture guard
+`tests/architecture/policy-case-matrix.test.mjs` requires every frozen case ID to
+have exactly one non-skipped executable declaration. Cross-component ordering and
+zero-side-effect denial paths are covered by
+`tests/membrane/policy-composition.test.mjs` using test doubles only.
+
+The Phase D gate above is not fully satisfied at runtime. It is interpreted here
+as two distinct evidence levels:
+
+| Gate criterion                                                  | Pure-layer evidence                                                        | Runtime status                                              |
+| --------------------------------------------------------------- | -------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| Denied capabilities produce `E_CAP_DENIED` traces               | Frozen decision records, journal, `MI-POL-001`                             | Real trace emission and host-adapter translation: `not-run` |
+| Tool overriding fails without signed lockfile authorization     | Fixed-order authorization and zero-commit evidence, `MI-POL-002`/`003`     | Host registry integration: `not-run`                        |
+| Reload and crash sweeps register deterministically              | Deterministic epoch sweep and isolation evidence, `MI-POL-004`/`005`       | Real guest crash cleanup: `not-run`                         |
+| Frame limits are enforced synchronously on the host render path | Stage-`ui` guard, quota tests, fake-render ordering, `MI-POL-007`          | Real host render path: `not-run`                            |
+| Secret headers are injected only at the host egress boundary    | Placeholder-only plans, read denials, fake-egress resolution, `MI-POL-008` | Real secret store and egress sender: `not-run`              |
+
+Passing the pure-layer tests does not establish capability enforcement,
+confinement, host support, or a completed Phase D runtime gate.
 
 ### Non-claims
 
-This phase is analysis and pure decision-layer work. It provides no guest runtime,
-no isolation kernel, and no capability enforcement, no guest confinement, and no
+The implemented slices are pure decision-layer work. They provide no guest
+runtime, isolation kernel, capability enforcement, guest confinement, host
+adapter, renderer, DNS resolver, network sender, secret store, guest cleanup, or
 Tier 1/2 runtime behavior or tier enforcement. It establishes no host support and
 no DSH/Cordis or `dsh-Go` support; DSH/Cordis remains `unsupported` and its
 runtime evidence is `not-run`, and neither status is a pass. There is no macOS
 support, no Web/TUI surfaces, and no production deployment. A passing policy
-schema test means a decision record is well-formed for the boundary, and nothing
-more.
+schema test means a decision record, drop, plan, or sweep record is well-formed
+for the boundary, and nothing more.
 
 ---
 
