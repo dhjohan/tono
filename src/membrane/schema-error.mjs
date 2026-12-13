@@ -1,6 +1,6 @@
 /**
  * @typedef {'E_SCHEMA_INVALID' | 'E_INTEGRITY_MISMATCH' | 'E_AUDIT_BLOCKED' | 'E_TIER_MISMATCH'} SchemaErrorCode
- * @typedef {'manifest' | 'lockfile' | 'rpc' | 'static-audit' | 'sdk' | 'policy' | 'ui'} SchemaErrorStage
+ * @typedef {'manifest' | 'lockfile' | 'rpc' | 'static-audit' | 'sdk' | 'policy' | 'ui' | 'kernel'} SchemaErrorStage
  * @typedef {Object} SchemaErrorJson
  * @property {string} membrane
  * @property {SchemaErrorCode} code
@@ -23,6 +23,7 @@ export const SCHEMA_ERROR_STAGES = Object.freeze([
   'sdk',
   'policy',
   'ui',
+  'kernel',
 ]);
 
 const SCHEMA_ERROR_CODE_SET = new Set(SCHEMA_ERROR_CODES);
@@ -145,6 +146,21 @@ export function schemaFail(stage, field, expectation, actual) {
     `${field} ${expectation}`,
     describeJsonValue(actual),
   );
+}
+
+/**
+ * Build a kernel-harness structural failure. Kernel failures are local protocol,
+ * lifecycle, or evidence diagnostics; they never cross the guest wire and use no new
+ * wire code. Guest payload failures continue to use stage `sdk`, and capability
+ * decisions continue to use stage `policy`.
+ *
+ * @param {string} field
+ * @param {string} expectation
+ * @param {unknown} actual
+ * @returns {SchemaError}
+ */
+export function kernelFail(field, expectation, actual) {
+  return schemaFail('kernel', field, expectation, actual);
 }
 
 /**

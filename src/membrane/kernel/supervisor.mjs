@@ -1,0 +1,778 @@
+/**
+ * Backend-neutral kernel supervisor for the Phase E harness.
+ *
+ * The supervisor owns instance identity, lifecycle and epoch fencing, independent
+ * deadlines, policy mediation, decision journaling, disposer sweeps, trace records, and
+ * terminal trap handling. A backend transports bounded guest requests and enforces its
+ * resource boundary; it never decides a capability.
+ *
+ * This module uses real timers and a hash over the exact acquired artifact bytes. It is
+ * runtime harness code, not part of the pure Phase D policy layer. It adds no host
+ * adapter, renderer, network sender, secret store, filesystem bridge, or supported-host
+ * claim.
+ */
+
+import { createHash, randomUUID } from 'node:crypto';
+
+import { deepFreeze } from '../manifest/canonical-json.mjs';
+import { kernelFail, sdkFail, SchemaError } from '../schema-error.mjs';
+import { createDecisionJournal } from '../policy/decision-journal.mjs';
+import { createDisposerArena } from '../policy/disposer-arena.mjs';
+import { createCircuitBreaker } from '../policy/circuit-breaker.mjs';
+import { createPolicyDecisionRecord, evaluatePolicyScope } from '../policy/decision.mjs';
+import { deriveApprovedScopes } from '../policy/group-evaluation.mjs';
+import { evaluateRegistrationBatchAllowed } from '../policy/tool-namespace.mjs';
+import { decodeKernelRequest, encodeKernelError, encodeKernelResponse } from './envelope.mjs';
+import { createKernelTrace } from './evidence.mjs';
+import {
+  KERNEL_BACKENDS,
+  readKernelBackend,
+  readKernelDigest,
+  readKernelInteger,
+  readKernelString,
+} from './diagnostics.mjs';
+
+/**
+ * @typedef {Object} KernelLimits
+ * @property {number} memoryBytes
+ * @property {number} initTimeoutMs
+ * @property {number} callTimeoutMs
+ * @property {number} fuelPerCall
+ * @property {number} maxInflightHostCalls
+ * @typedef {Object} KernelIdentity
+ * @property {string} pluginId
+ * @property {number} instanceEpoch
+ * @typedef {Object} KernelBackendReady
+ * @property {string} backend
+ * @property {string} backendVersion
+ * @property {string} runtimeDigest
+ * @property {string} instanceId
+ * @property {string} pluginId
+ * @property {number} instanceEpoch
+ * @property {string} artifactDigest
+ * @typedef {Object} KernelBackendRunResult
+ * @property {'complete' | 'trap'} outcome
+ * @property {'fuel' | 'memory' | 'guest' | 'deadline' | 'protocol' | 'backend' | null} [trapClass]
+ * @typedef {Object} KernelBackendConfig
+ * @property {string} instanceId
+ * @property {string} pluginId
+ * @property {number} instanceEpoch
+ * @property {Uint8Array} artifactBytes
+ * @property {string} artifactDigest
+ * @property {KernelLimits} limits
+ * @property {(payload: string) => Promise<string>} onRequest
+ * @typedef {Object} KernelBackend
+ * @property {string} name
+ * @property {string} version
+ * @property {string} runtimeDigest
+ * @property {(config: KernelBackendConfig) => Promise<KernelBackendReady>} start
+ * @property {() => Promise<KernelBackendRunResult>} run
+ * @property {(reason: string) => Promise<{ exitObserved: boolean }>} dispose
+ * @typedef {Object} KernelRunResult
+ * @property {string} backend
+ * @property {string} backendVersion
+ * @property {string} runtimeDigest
+ * @property {string} instanceId
+ * @property {string} pluginId
+ * @property {number} instanceEpoch
+ * @property {string} artifactDigest
+ * @property {'complete' | 'trap'} outcome
+ * @property {string | null} trapClass
+ * @property {boolean} disposed
+ * @property {boolean} exitObserved
+ * @property {number} retainedResources
+ * @property {string[]} committedBeforeTrap
+ * @property {string[]} finalRegistrations
+ * @property {string[]} capabilityDecisionIds
+ * @property {ReadonlyArray<Readonly<import('./evidence.mjs').KernelTraceInput>>} traces
+ * @typedef {Object} KernelSupervisorSnapshot
+ * @property {string} state
+ * @property {string} instanceId
+ * @property {string} pluginId
+ * @property {number} instanceEpoch
+ * @property {string} backend
+ * @property {string} backendVersion
+ * @property {string} runtimeDigest
+ * @property {string} artifactDigest
+ * @property {ReadonlyArray<Readonly<Record<string, unknown>>>} decisions
+ * @property {ReadonlyArray<Readonly<Record<string, unknown>>>} resources
+ * @property {Readonly<Record<string, unknown>>} breaker
+ * @property {ReadonlyArray<Readonly<import('./evidence.mjs').KernelTraceInput>>} traces
+ * @typedef {Object} KernelSupervisor
+ * @property {() => Promise<KernelBackendReady>} start
+ * @property {() => Promise<KernelRunResult>} run
+ * @property {() => Promise<KernelRunResult>} dispose
+ * @property {() => KernelSupervisorSnapshot} snapshot
+ */
+
+const IDENTIFIER_PATTERN = /^[a-z][a-z0-9-]{0,62}$/;
+const MAX_ARTIFACT_BYTES = 16 * 1024 * 1024;
+const LIMIT_BOUNDS = Object.freeze({
+  memoryBytes: Object.freeze({ min: 1, max: 536870912 }),
+  initTimeoutMs: Object.freeze({ min: 1, max: 10000 }),
+  callTimeoutMs: Object.freeze({ min: 1, max: 60000 }),
+  fuelPerCall: Object.freeze({ min: 1, max: 1000000000 }),
+  maxInflightHostCalls: Object.freeze({ min: 1, max: 64 }),
+});
+const TRAP_CLASS_SET = new Set(['fuel', 'memory', 'guest', 'deadline', 'protocol', 'backend']);
+const BACKEND_SET = new Set(KERNEL_BACKENDS);
+
+/**
+ * @typedef {Object} KernelSupervisorOptions
+ * @property {KernelIdentity} identity
+ * @property {number} tier
+ * @property {Record<string, unknown>} manifestCapabilities
+ * @property {KernelLimits} limits
+ * @property {Uint8Array} artifactBytes
+ * @property {string} artifactDigest
+ * @property {KernelBackend} backend
+ * @property {string} [instanceId]
+ * @property {number} [failureThreshold]
+ * @property {(record: Readonly<Record<string, unknown>>) => void} [onTrace]
+ */
+
+class DeadlineExceeded extends Error {
+  constructor() {
+    super('kernel deadline exceeded');
+    this.name = 'DeadlineExceeded';
+  }
+}
+
+/**
+ * @template T
+ * @param {Promise<T>} promise
+ * @param {number} milliseconds
+ * @returns {Promise<T>}
+ */
+function withDeadline(promise, milliseconds) {
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  let timer;
+  const deadline = new Promise((_resolve, reject) => {
+    timer = setTimeout(() => reject(new DeadlineExceeded()), milliseconds);
+  });
+  return Promise.race([promise, deadline]).finally(() => {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+    }
+  });
+}
+
+/**
+ * @param {unknown} value
+ * @returns {value is Record<string, unknown>}
+ */
+function isRecord(value) {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * @param {unknown} value
+ * @param {string} field
+ * @returns {KernelIdentity}
+ */
+function readIdentity(value, field) {
+  if (!isRecord(value)) {
+    throw kernelFail(field, 'must be a plain object', value);
+  }
+  const pluginId = readKernelString(value.pluginId, `${field}.pluginId`, 63);
+  if (!IDENTIFIER_PATTERN.test(pluginId) || pluginId.endsWith('-')) {
+    throw kernelFail(
+      `${field}.pluginId`,
+      'must be a lowercase ASCII identifier of 1-63 characters',
+      pluginId,
+    );
+  }
+  return Object.freeze({
+    pluginId,
+    instanceEpoch: readKernelInteger(
+      value.instanceEpoch,
+      `${field}.instanceEpoch`,
+      1,
+      Number.MAX_SAFE_INTEGER,
+    ),
+  });
+}
+
+/**
+ * @param {unknown} value
+ * @returns {KernelLimits}
+ */
+function readLimits(value) {
+  if (!isRecord(value)) {
+    throw kernelFail('kernel limits', 'must be a plain object', value);
+  }
+  /** @type {KernelLimits} */
+  const limits = {
+    memoryBytes: 0,
+    initTimeoutMs: 0,
+    callTimeoutMs: 0,
+    fuelPerCall: 0,
+    maxInflightHostCalls: 0,
+  };
+  for (const [key, bounds] of Object.entries(LIMIT_BOUNDS)) {
+    limits[/** @type {keyof KernelLimits} */ (key)] = readKernelInteger(
+      value[key],
+      `kernel limits.${key}`,
+      bounds.min,
+      bounds.max,
+    );
+  }
+  return Object.freeze(limits);
+}
+
+/**
+ * @param {unknown} value
+ * @returns {KernelBackend}
+ */
+function readBackend(value) {
+  if (!isRecord(value)) {
+    throw kernelFail('kernel backend', 'must be a backend object', value);
+  }
+  const name = readKernelBackend(value.name, 'kernel backend.name');
+  if (!BACKEND_SET.has(name)) {
+    throw kernelFail('kernel backend.name', `must be one of: ${KERNEL_BACKENDS.join(', ')}`, name);
+  }
+  if (
+    typeof value.start !== 'function' ||
+    typeof value.run !== 'function' ||
+    typeof value.dispose !== 'function'
+  ) {
+    throw kernelFail('kernel backend', 'must implement start, run, and dispose', 'missing method');
+  }
+  return /** @type {KernelBackend} */ (value);
+}
+
+/**
+ * Create one supervisor. Mutable lifecycle state lives in this closure. The caller must
+ * call `start()` once and may then call `run()` exactly once; disposal is terminal.
+ *
+ * @param {KernelSupervisorOptions} options
+ * @returns {KernelSupervisor}
+ */
+export function createKernelSupervisor(options) {
+  if (!isRecord(options)) {
+    throw kernelFail('kernel supervisor options', 'must be a plain object', options);
+  }
+  const identity = readIdentity(options.identity, 'kernel supervisor identity');
+  const tier = readKernelInteger(options.tier, 'kernel supervisor tier', 0, 2);
+  if (tier > 1) {
+    throw kernelFail(
+      'kernel supervisor tier',
+      'must be tier 0 or tier 1; tier 2 is refused in Phase E',
+      tier,
+    );
+  }
+  if (!isRecord(options.manifestCapabilities)) {
+    throw kernelFail(
+      'kernel supervisor manifestCapabilities',
+      'must be a plain object',
+      options.manifestCapabilities,
+    );
+  }
+  const limits = readLimits(options.limits);
+  if (!(options.artifactBytes instanceof Uint8Array) || options.artifactBytes.length === 0) {
+    throw kernelFail(
+      'kernel supervisor artifactBytes',
+      'must be a non-empty Uint8Array',
+      options.artifactBytes,
+    );
+  }
+  if (options.artifactBytes.length > MAX_ARTIFACT_BYTES) {
+    throw kernelFail(
+      'kernel supervisor artifactBytes',
+      `must be at most ${MAX_ARTIFACT_BYTES} bytes`,
+      options.artifactBytes.length,
+    );
+  }
+  const artifactDigest = readKernelDigest(
+    options.artifactDigest,
+    'kernel supervisor artifactDigest',
+  );
+  const actualDigest = createHash('sha256').update(options.artifactBytes).digest('hex');
+  if (actualDigest !== artifactDigest) {
+    throw kernelFail(
+      'kernel supervisor artifactBytes',
+      'must hash to the supplied artifactDigest',
+      actualDigest,
+    );
+  }
+  const backend = readBackend(options.backend);
+  if (!/^[0-9a-f]{64}$/.test(backend.runtimeDigest)) {
+    throw kernelFail(
+      'kernel backend.runtimeDigest',
+      'must be a lowercase SHA-256 digest',
+      backend.runtimeDigest,
+    );
+  }
+  const instanceId =
+    options.instanceId === undefined
+      ? randomUUID()
+      : readKernelString(options.instanceId, 'kernel supervisor instanceId', 128);
+  const failureThreshold =
+    options.failureThreshold === undefined
+      ? 3
+      : readKernelInteger(options.failureThreshold, 'kernel supervisor failureThreshold', 1, 1000);
+  const onTrace = options.onTrace;
+  if (onTrace !== undefined && typeof onTrace !== 'function') {
+    throw kernelFail('kernel supervisor onTrace', 'must be a function when present', onTrace);
+  }
+
+  const journal = createDecisionJournal();
+  const arena = createDisposerArena();
+  const breaker = createCircuitBreaker({
+    pluginId: identity.pluginId,
+    instanceEpoch: identity.instanceEpoch,
+    failureThreshold,
+  });
+  const approvedScopes = deriveApprovedScopes(options.manifestCapabilities, identity);
+  const allowedToolNames = [...(approvedScopes['tools.register'] ?? [])];
+
+  /** @type {'idle' | 'starting' | 'ready' | 'running' | 'trapped' | 'quarantined' | 'disposed'} */
+  let state = 'idle';
+  let traceSequence = 0;
+  /** @type {Readonly<import('./evidence.mjs').KernelTraceInput>[]} */
+  const traces = [];
+  let inFlight = 0;
+  /** @type {{ trapClass: 'protocol' | 'backend', reason: string } | null} */
+  let requestFailure = null;
+  /** @type {{ disposed: boolean, exitObserved: boolean, retainedResources: number, released: string[] } | null} */
+  let disposal = null;
+  /** @type {KernelRunResult | null} */
+  let runResult = null;
+  /** @type {KernelBackendRunResult | null} */
+  let backendRunResult = null;
+  /** @type {KernelBackendReady | null} */
+  let ready = null;
+  /** @type {string[]} */
+  let committedBeforeTrap = [];
+
+  /**
+   * @param {string} event
+   * @param {Partial<Omit<import('./evidence.mjs').KernelTraceInput, 'sequence' | 'event' | 'backend' | 'instanceId' | 'pluginId' | 'instanceEpoch'>>} [fields]
+   * @returns {Readonly<import('./evidence.mjs').KernelTraceInput>}
+   */
+  function emit(event, fields = {}) {
+    const record = createKernelTrace({
+      sequence: traceSequence + 1,
+      event,
+      backend: /** @type {'quickjs' | 'wasmtime'} */ (backend.name),
+      instanceId,
+      pluginId: identity.pluginId,
+      instanceEpoch: identity.instanceEpoch,
+      ...fields,
+    });
+    traceSequence += 1;
+    traces.push(record);
+    if (onTrace !== undefined) {
+      onTrace(record);
+    }
+    return record;
+  }
+
+  /**
+   * @param {string} reason
+   * @returns {Promise<{ disposed: boolean, exitObserved: boolean, retainedResources: number, released: string[] }>}
+   */
+  async function disposeInternal(reason) {
+    if (disposal !== null) {
+      return disposal;
+    }
+    const priorState = state;
+    if (priorState !== 'trapped' && priorState !== 'quarantined') {
+      state = 'disposed';
+    }
+    const current = arena.snapshot();
+    committedBeforeTrap = current
+      .filter((entry) => entry.kind === 'tool')
+      .map((entry) => entry.key);
+    let exitObserved = false;
+    try {
+      const observed = await backend.dispose(reason);
+      exitObserved = isRecord(observed) && observed.exitObserved === true;
+    } catch {
+      // An exception during backend disposal is not observed exit. Cleanup still runs.
+    }
+    let sweep;
+    try {
+      sweep = arena.sweepEpoch(identity.pluginId, identity.instanceEpoch);
+    } catch {
+      // A sweep failure is a fail-closed host defect. The backend was already asked to
+      // terminate; evidence below marks the run failed rather than treating cleanup as
+      // a pass.
+      sweep = { released: [], retained: ['sweep-failed'], failures: [] };
+    }
+    emit('guest_dispose', { code: 'E_TRAP_DESTROYED', stage: 'policy' });
+    emit('backend_exit', { trapClass: requestFailure?.trapClass ?? null });
+    state = 'disposed';
+    disposal = {
+      disposed: true,
+      exitObserved,
+      retainedResources: sweep.retained.includes('sweep-failed') ? 1 : 0,
+      released: [...sweep.released],
+    };
+    return disposal;
+  }
+
+  /**
+   * @param {string} trapClass
+   */
+  function circuitFailureForTrap(trapClass) {
+    try {
+      const result = breaker.recordFailure({
+        code: trapClass === 'protocol' ? 'E_GUEST_QUARANTINED' : 'E_TRAP_DESTROYED',
+        stage: 'kernel',
+      });
+      if (result.transition !== null && result.transition.event === 'trip') {
+        emit('guest_quarantine_enter', {
+          code: 'E_GUEST_QUARANTINED',
+          stage: 'policy',
+        });
+      }
+    } catch {
+      // Failure accounting never blocks termination; the trap itself remains terminal.
+    }
+  }
+
+  /**
+   * Validate the backend handshake against the exact configured identity and runtime.
+   *
+   * @param {unknown} value
+   */
+  function assertReady(value) {
+    if (!isRecord(value)) {
+      throw kernelFail('kernel backend ready', 'must be a plain object', value);
+    }
+    const expected = {
+      backend: backend.name,
+      backendVersion: backend.version,
+      runtimeDigest: backend.runtimeDigest,
+      instanceId,
+      pluginId: identity.pluginId,
+      instanceEpoch: identity.instanceEpoch,
+      artifactDigest,
+    };
+    for (const [key, expectedValue] of Object.entries(expected)) {
+      if (value[key] !== expectedValue) {
+        throw kernelFail(
+          `kernel backend ready.${key}`,
+          `must equal ${String(expectedValue)}`,
+          value[key],
+        );
+      }
+    }
+  }
+
+  async function start() {
+    if (state !== 'idle') {
+      throw kernelFail('kernel supervisor start', 'must be called from idle exactly once', state);
+    }
+    emit('kernel_admit');
+    state = 'starting';
+    let started;
+    try {
+      started = await withDeadline(
+        backend.start({
+          instanceId,
+          pluginId: identity.pluginId,
+          instanceEpoch: identity.instanceEpoch,
+          artifactBytes: options.artifactBytes,
+          artifactDigest,
+          limits,
+          onRequest: handleGuestRequest,
+        }),
+        limits.initTimeoutMs,
+      );
+      assertReady(started);
+    } catch (error) {
+      await disposeInternal('init_failed');
+      if (error instanceof DeadlineExceeded) {
+        throw kernelFail(
+          'kernel start',
+          `must complete within ${limits.initTimeoutMs} ms`,
+          'deadline exceeded',
+        );
+      }
+      throw error;
+    }
+    ready = /** @type {KernelBackendReady} */ (started);
+    state = 'ready';
+    emit('guest_instantiate');
+    return ready;
+  }
+
+  /**
+   * @param {string} text
+   * @returns {Promise<string>}
+   */
+  async function handleGuestRequest(text) {
+    if (state !== 'ready' && state !== 'running') {
+      throw kernelFail('kernel guest request', 'instance is not live', state);
+    }
+    if (requestFailure !== null) {
+      return encodeKernelError('E_SCHEMA_INVALID');
+    }
+    if (inFlight >= limits.maxInflightHostCalls) {
+      return encodeKernelError('E_BACKPRESSURE');
+    }
+    inFlight += 1;
+    try {
+      let request;
+      try {
+        request = decodeKernelRequest(text);
+      } catch (error) {
+        requestFailure = {
+          trapClass: 'protocol',
+          reason: error instanceof Error ? error.name : 'malformed request',
+        };
+        return encodeKernelError('E_SCHEMA_INVALID');
+      }
+
+      if (request.method === 'capability.request') {
+        const decision = evaluatePolicyScope(request.params, approvedScopes, identity);
+        const recorded = journal.append(decision);
+        emit(recorded.decision === 'granted' ? 'capability_granted' : 'capability_denied', {
+          decisionId: recorded.decisionId,
+          code: recorded.decision === 'denied' ? 'E_CAP_DENIED' : null,
+          stage: 'policy',
+        });
+        return encodeKernelResponse(
+          recorded.decision === 'granted'
+            ? recorded
+            : {
+                decision: 'denied',
+                code: 'E_CAP_DENIED',
+                decisionId: recorded.decisionId,
+                scope: recorded.scope,
+              },
+        );
+      }
+
+      const params = request.params;
+      const registrations = params.registrations;
+      if (!Array.isArray(registrations)) {
+        throw sdkFail(
+          'tool register params.registrations',
+          'must be an array of registration entries',
+          registrations,
+        );
+      }
+
+      const batch = evaluateRegistrationBatchAllowed(registrations, registryEntries(), {
+        pluginId: identity.pluginId,
+        instanceEpoch: identity.instanceEpoch,
+        allowedNames: allowedToolNames,
+      });
+
+      const identityMismatch = registrations.find(
+        (entry) =>
+          isRecord(entry) &&
+          (entry.pluginId !== identity.pluginId || entry.instanceEpoch !== identity.instanceEpoch),
+      );
+      if (identityMismatch !== undefined) {
+        const name =
+          isRecord(identityMismatch) && typeof identityMismatch.name === 'string'
+            ? identityMismatch.name
+            : 'unknown';
+        const denied = createPolicyDecisionRecord('denied', `tools.register ${name}`);
+        const recorded = journal.append(denied);
+        emit('capability_denied', {
+          decisionId: recorded.decisionId,
+          code: 'E_CAP_DENIED',
+          stage: 'policy',
+        });
+        return encodeKernelResponse({
+          decision: 'denied',
+          code: 'E_CAP_DENIED',
+          decisionId: recorded.decisionId,
+          scope: recorded.scope,
+        });
+      }
+
+      const recorded = journal.append(batch.decision);
+      if (batch.denial !== null) {
+        emit('capability_denied', {
+          decisionId: recorded.decisionId,
+          code: batch.denial.code,
+          stage: 'policy',
+        });
+        return encodeKernelResponse({
+          decision: 'denied',
+          code: batch.denial.code,
+          decisionId: recorded.decisionId,
+          scope: recorded.scope,
+        });
+      }
+
+      // Decision journal append completed before every registration effect.
+      for (const registration of batch.registrations ?? []) {
+        arena.register({
+          kind: 'tool',
+          key: registration.name,
+          pluginId: registration.pluginId,
+          instanceEpoch: registration.instanceEpoch,
+        });
+      }
+      emit('capability_granted', {
+        decisionId: recorded.decisionId,
+        stage: 'policy',
+      });
+      return encodeKernelResponse(recorded);
+    } catch (error) {
+      const guestStructuralFailure = error instanceof SchemaError && error.stage === 'sdk';
+      requestFailure ??= {
+        trapClass: guestStructuralFailure ? 'protocol' : 'backend',
+        reason: error instanceof Error ? error.name : 'request failure',
+      };
+      return encodeKernelError('E_SCHEMA_INVALID');
+    } finally {
+      inFlight -= 1;
+    }
+  }
+
+  function registryEntries() {
+    return arena
+      .snapshot()
+      .filter((entry) => entry.kind === 'tool')
+      .map((entry) => ({
+        name: entry.key,
+        pluginId: entry.pluginId,
+        instanceEpoch: entry.instanceEpoch,
+      }));
+  }
+
+  async function run() {
+    if (state !== 'ready') {
+      throw kernelFail('kernel supervisor run', 'must be called once from ready', state);
+    }
+    if (ready === null) {
+      throw kernelFail('kernel supervisor run', 'requires a completed start handshake', 'no ready');
+    }
+    state = 'running';
+    const runPromise = backend.run();
+    let timedOut = false;
+    try {
+      backendRunResult = await withDeadline(runPromise, limits.callTimeoutMs);
+    } catch (error) {
+      if (error instanceof DeadlineExceeded) {
+        timedOut = true;
+      } else {
+        backendRunResult = { outcome: 'trap', trapClass: 'backend' };
+      }
+    }
+
+    /** @type {string | null} */
+    let trapClass = null;
+    if (requestFailure !== null) {
+      trapClass = requestFailure.trapClass;
+    } else if (timedOut) {
+      trapClass = 'deadline';
+    } else if (
+      backendRunResult === null ||
+      !isRecord(backendRunResult) ||
+      (backendRunResult.outcome !== 'complete' && backendRunResult.outcome !== 'trap')
+    ) {
+      trapClass = 'backend';
+    } else if (backendRunResult.outcome === 'trap') {
+      const reported = backendRunResult.trapClass;
+      trapClass =
+        typeof reported === 'string' && TRAP_CLASS_SET.has(reported) ? reported : 'backend';
+    }
+
+    if (trapClass !== null) {
+      state = 'trapped';
+      emit('guest_trap', {
+        trapClass,
+        code: trapClass === 'protocol' ? 'E_SCHEMA_INVALID' : 'E_TRAP_DESTROYED',
+        stage: trapClass === 'protocol' ? 'kernel' : 'policy',
+      });
+      circuitFailureForTrap(trapClass);
+    }
+
+    const cleanup = await disposeInternal(trapClass === null ? 'complete' : trapClass);
+    if (timedOut) {
+      // A backend that failed to stop within the deadline is not trusted to settle its
+      // own run promise. Attach an observer so a late rejection cannot go unhandled;
+      // the supervisor never waits for the trapped work to cooperate.
+      runPromise.catch(() => undefined);
+    }
+    const final = arena.snapshot();
+    const decisionIds = journal.snapshot().map((entry) => entry.decisionId);
+    runResult = /** @type {KernelRunResult} */ (
+      deepFreeze({
+        backend: backend.name,
+        backendVersion: backend.version,
+        runtimeDigest: backend.runtimeDigest,
+        instanceId,
+        pluginId: identity.pluginId,
+        instanceEpoch: identity.instanceEpoch,
+        artifactDigest,
+        outcome: trapClass === null ? 'complete' : 'trap',
+        trapClass,
+        disposed: cleanup.disposed,
+        exitObserved: cleanup.exitObserved,
+        retainedResources: cleanup.retainedResources,
+        committedBeforeTrap,
+        finalRegistrations: final
+          .filter((entry) => entry.kind === 'tool')
+          .map((entry) => entry.key),
+        capabilityDecisionIds: decisionIds,
+        traces: Object.freeze([...traces]),
+      })
+    );
+    return runResult;
+  }
+
+  async function dispose() {
+    if (runResult !== null) {
+      return runResult;
+    }
+    const cleanup = await disposeInternal('explicit_dispose');
+    const decisionIds = journal.snapshot().map((entry) => entry.decisionId);
+    return /** @type {KernelRunResult} */ (
+      deepFreeze({
+        backend: backend.name,
+        backendVersion: backend.version,
+        runtimeDigest: backend.runtimeDigest,
+        instanceId,
+        pluginId: identity.pluginId,
+        instanceEpoch: identity.instanceEpoch,
+        artifactDigest,
+        outcome: 'trap',
+        trapClass: 'backend',
+        disposed: cleanup.disposed,
+        exitObserved: cleanup.exitObserved,
+        retainedResources: cleanup.retainedResources,
+        committedBeforeTrap,
+        finalRegistrations: arena
+          .snapshot()
+          .filter((entry) => entry.kind === 'tool')
+          .map((entry) => entry.key),
+        capabilityDecisionIds: decisionIds,
+        traces: Object.freeze([...traces]),
+      })
+    );
+  }
+
+  return Object.freeze({
+    start,
+    run,
+    dispose,
+    snapshot: () =>
+      /** @type {KernelSupervisorSnapshot} */ (
+        deepFreeze({
+          state,
+          instanceId,
+          pluginId: identity.pluginId,
+          instanceEpoch: identity.instanceEpoch,
+          backend: backend.name,
+          backendVersion: backend.version,
+          runtimeDigest: backend.runtimeDigest,
+          artifactDigest,
+          decisions: journal.snapshot(),
+          resources: arena.snapshot(),
+          breaker: breaker.snapshot(),
+          traces: Object.freeze([...traces]),
+        })
+      ),
+  });
+}

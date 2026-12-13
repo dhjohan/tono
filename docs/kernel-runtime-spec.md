@@ -2,6 +2,11 @@
 
 - Status: Frozen for Phase E implementation
 - Date: 2026-12-13
+- Implementation status: the backend-neutral supervisor, bounded envelope, decision
+  mediation, trap/disposal ordering, trace vocabulary, and evidence builder are
+  implemented and tested with fake backends only. No QuickJS or Wasmtime runtime is
+  implemented, no guest executes, and `MI-CPU-001`, `MI-MEM-001`, and `MI-CRASH-001`
+  remain `not-run`.
 - Roadmap: `docs/membrane-roadmap.md` Phase E
 - Supply chain: `docs/adr/0004-kernel-runtime-and-supply-chain.md`
 - Wire contract: `docs/capability-rpc-wire-spec.md`
@@ -313,6 +318,15 @@ backend_exit
 
 The capability decision ID list is the durable link to the policy journal. Secret values and
 raw guest payloads never appear in a trace.
+
+### 9.1 Diagnostic stages
+
+Kernel harness failures are local diagnostics at stage `kernel` with the existing
+`E_SCHEMA_INVALID` code; this stage never crosses the guest wire and adds no wire code.
+Guest payload structure remains stage `sdk`, host capability decisions remain stage
+`policy`, UI-frame decisions remain stage `ui`, and static/manifest/lockfile failures keep
+their existing stages. A malformed guest request is a terminal protocol failure, not a
+capability denial.
 
 ## 10. Invariants
 

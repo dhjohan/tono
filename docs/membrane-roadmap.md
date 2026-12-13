@@ -315,9 +315,12 @@ Purpose: isolate guests without pretending in-process isolation is sufficient.
 
 Status (2026-12-13): the runtime and supply-chain contract is frozen in
 `docs/kernel-runtime-spec.md` and `docs/adr/0004-kernel-runtime-and-supply-chain.md`.
-Implementation has not started, and no kernel, tier, or host support is claimed. The
-selected runtime dependencies are exact-pinned in the ADR; Wasmtime `51.0.1` was reviewed
-against the upstream advisories fixed in that patch release.
+The backend-neutral supervisor, bounded envelope, policy mediation, terminal disposal
+ordering, trace records, and evidence builder are implemented and tested with fake
+backends only. No QuickJS/Wasmtime backend, guest execution, runtime evidence, tier
+enforcement, or host support is claimed. The selected runtime dependencies are
+exact-pinned in the ADR; Wasmtime `51.0.1` was reviewed against the upstream advisories
+fixed in that patch release.
 
 Order:
 
