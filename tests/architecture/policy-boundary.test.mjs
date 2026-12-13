@@ -18,8 +18,7 @@
  *
  * These are boundary and invariant guards, not the `MI-POL-001..010` suite:
  * that case matrix is frozen in `docs/bootstrap-verification-contract.md` and
- * is implemented separately. Until it exists, the live assertions below are the
- * only executable coverage of the policy layer.
+ * is implemented separately across the dedicated policy test files.
  */
 
 import assert from 'node:assert/strict';
@@ -58,6 +57,8 @@ const POLICY_SOURCE_FILES = [
   '../../src/membrane/policy/disposer-arena.mjs',
   '../../src/membrane/policy/group-evaluation.mjs',
   '../../src/membrane/policy/tool-namespace.mjs',
+  '../../src/membrane/policy/ui-decision.mjs',
+  '../../src/membrane/policy/ui-frame-guard.mjs',
 ];
 
 /**
@@ -74,6 +75,7 @@ const ALLOWED_POLICY_IMPORTS = [
   '../sdk/errors.mjs',
   '../sdk/json-payload.mjs',
   '../sdk/tool-register.mjs',
+  '../sdk/ui-frame.mjs',
 ];
 
 /** Forbidden in every policy source after comment stripping. */
@@ -223,7 +225,7 @@ test('node:crypto is allowed only for decision.mjs request identifiers', () => {
   for (const file of POLICY_SOURCE_FILES) {
     const code = stripComments(readSource(file));
     const cryptoImports = code.match(/from 'node:crypto'/g) ?? [];
-    if (file.endsWith('decision.mjs')) {
+    if (file.endsWith('/decision.mjs')) {
       assert.equal(code.includes(CRYPTO_ALLOWED_IMPORT), true, `${file} must import randomBytes`);
       assert.equal(cryptoImports.length, 1, `${file} must import node:crypto exactly once`);
     } else {

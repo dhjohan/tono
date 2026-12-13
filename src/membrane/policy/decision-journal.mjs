@@ -17,12 +17,16 @@
 import { deepFreeze } from '../manifest/canonical-json.mjs';
 import { policyFail } from '../schema-error.mjs';
 import { validatePolicyDecision } from './decision.mjs';
+import { validateUiFrameDecision } from './ui-decision.mjs';
 
 /**
  * @typedef {import('./decision.mjs').PolicyDecisionRecord} PolicyDecisionRecord
+ * @typedef {import('./ui-decision.mjs').UiFrameDecisionRecord} UiFrameDecisionRecord
+ * @typedef {PolicyDecisionRecord | UiFrameDecisionRecord} JournalDecisionRecord
  * @typedef {Object} DecisionJournal
- * @property {(record: unknown) => PolicyDecisionRecord} append validates, records, and returns the frozen record; rejects a duplicate decisionId
- * @property {() => PolicyDecisionRecord[]} snapshot the frozen records in append order
+ * @property {(record: unknown) => PolicyDecisionRecord} append validates, records, and returns a frozen policy decision; rejects a duplicate decisionId
+ * @property {(record: unknown) => UiFrameDecisionRecord} appendUi validates, records, and returns a frozen UI decision; rejects a duplicate decisionId
+ * @property {() => JournalDecisionRecord[]} snapshot the frozen records in append order
  * @property {(decisionId: unknown) => boolean} has whether a decisionId is already recorded
  */
 
@@ -33,10 +37,23 @@ import { validatePolicyDecision } from './decision.mjs';
  * @returns {DecisionJournal}
  */
 export function createDecisionJournal() {
-  /** @type {PolicyDecisionRecord[]} */
+  /** @type {JournalDecisionRecord[]} */
   const entries = [];
   /** @type {Set<string>} */
   const decisionIds = new Set();
+
+  /**
+   * @param {string} decisionId
+   */
+  function assertUnique(decisionId) {
+    if (decisionIds.has(decisionId)) {
+      throw policyFail(
+        'decision journal.decisionId',
+        'must be unique across recorded decisions',
+        decisionId,
+      );
+    }
+  }
 
   /**
    * @param {unknown} record
@@ -44,23 +61,29 @@ export function createDecisionJournal() {
    */
   function append(record) {
     const validated = validatePolicyDecision(record);
-    if (decisionIds.has(validated.decisionId)) {
-      throw policyFail(
-        'decision journal.decisionId',
-        'must be unique across recorded decisions',
-        validated.decisionId,
-      );
-    }
+    assertUnique(validated.decisionId);
     decisionIds.add(validated.decisionId);
     entries.push(validated);
     return validated;
   }
 
   /**
-   * @returns {PolicyDecisionRecord[]}
+   * @param {unknown} record
+   * @returns {UiFrameDecisionRecord}
+   */
+  function appendUi(record) {
+    const validated = validateUiFrameDecision(record);
+    assertUnique(validated.decisionId);
+    decisionIds.add(validated.decisionId);
+    entries.push(validated);
+    return validated;
+  }
+
+  /**
+   * @returns {JournalDecisionRecord[]}
    */
   function snapshot() {
-    return /** @type {PolicyDecisionRecord[]} */ (deepFreeze([...entries]));
+    return /** @type {JournalDecisionRecord[]} */ (deepFreeze([...entries]));
   }
 
   /**
@@ -74,5 +97,5 @@ export function createDecisionJournal() {
     return decisionIds.has(decisionId);
   }
 
-  return Object.freeze({ append, snapshot, has });
+  return Object.freeze({ append, appendUi, snapshot, has });
 }

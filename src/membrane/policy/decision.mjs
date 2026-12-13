@@ -213,12 +213,20 @@ export function validatePolicyDecision(value) {
 }
 
 /**
- * Create one frozen policy decision record with a fresh CSPRNG-backed
- * identifier. This is the policy layer's single decision-ID creation path:
- * every policy surface that emits a record uses it, so `node:crypto` stays
- * confined to this module. `decision` and `scope` are validated by
- * `validatePolicyDecision`; a malformed value is a `policyFail` at stage
- * `policy`, never a denial.
+ * Create one CSPRNG-backed decision identifier. This is the policy layer's
+ * single decision-ID creation path: every policy and UI surface that emits a
+ * record uses it, so `node:crypto` stays confined to this module.
+ *
+ * @returns {string}
+ */
+export function createPolicyDecisionId() {
+  return `dec-${randomBytes(8).toString('hex')}`;
+}
+
+/**
+ * Create one frozen policy decision record. `decision` and `scope` are
+ * validated by `validatePolicyDecision`; a malformed value is a `policyFail`
+ * at stage `policy`, never a denial.
  *
  * @param {'granted' | 'denied'} decision
  * @param {string} scope
@@ -227,7 +235,7 @@ export function validatePolicyDecision(value) {
 export function createPolicyDecisionRecord(decision, scope) {
   return validatePolicyDecision({
     decision,
-    decisionId: `dec-${randomBytes(8).toString('hex')}`,
+    decisionId: createPolicyDecisionId(),
     scope,
   });
 }

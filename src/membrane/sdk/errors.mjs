@@ -39,20 +39,21 @@ export const SDK_WIRE_CODES = Object.freeze([
 /** @type {Set<string>} */
 const SDK_WIRE_CODE_SET = new Set(SDK_WIRE_CODES);
 
-/** Frozen wire-code denial at a schema layer stage (`sdk` or `policy`). */
+/** Frozen wire-code denial at a schema layer stage (`sdk`, `policy`, or `ui`). */
 export class SdkWireError extends Error {
   /**
    * @param {SdkWireCode} code
    * @param {string} expected
    * @param {string} actual
    * @param {string} [stage] the emitting layer; `sdk` for guest SDK surfaces,
-   *   `policy` for host policy surfaces (`docs/host-policy-spec.md` §10)
+   *   `policy` for host policy surfaces, `ui` for the host UI frame guard
+   *   (`docs/host-policy-spec.md` §10, `docs/declarative-ui-spec.md` §6)
    */
   constructor(code, expected, actual, stage = 'sdk') {
     if (!SDK_WIRE_CODE_SET.has(code)) {
       throw new TypeError(`unsupported SDK wire error code: ${String(code)}`);
     }
-    if (stage !== 'sdk' && stage !== 'policy') {
+    if (stage !== 'sdk' && stage !== 'policy' && stage !== 'ui') {
       throw new TypeError(`unsupported SDK wire error stage: ${String(stage)}`);
     }
     super(`${code} ${stage}: ${expected} (actual: ${actual})`);
@@ -82,7 +83,8 @@ export class SdkWireError extends Error {
 /**
  * Build a wire-code denial at a schema layer stage. `actual` is described by type,
  * never by value, and both text fields are non-empty and single-line. The stage
- * defaults to `sdk`; host policy surfaces pass `policy`.
+ * defaults to `sdk`; host policy surfaces pass `policy`, and the host UI frame
+ * guard passes `ui`.
  *
  * @param {SdkWireCode} code
  * @param {string} field

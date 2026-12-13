@@ -1,6 +1,6 @@
 /**
  * @typedef {'E_SCHEMA_INVALID' | 'E_INTEGRITY_MISMATCH' | 'E_AUDIT_BLOCKED' | 'E_TIER_MISMATCH'} SchemaErrorCode
- * @typedef {'manifest' | 'lockfile' | 'rpc' | 'static-audit' | 'sdk' | 'policy'} SchemaErrorStage
+ * @typedef {'manifest' | 'lockfile' | 'rpc' | 'static-audit' | 'sdk' | 'policy' | 'ui'} SchemaErrorStage
  * @typedef {Object} SchemaErrorJson
  * @property {string} membrane
  * @property {SchemaErrorCode} code
@@ -22,6 +22,7 @@ export const SCHEMA_ERROR_STAGES = Object.freeze([
   'static-audit',
   'sdk',
   'policy',
+  'ui',
 ]);
 
 const SCHEMA_ERROR_CODE_SET = new Set(SCHEMA_ERROR_CODES);
@@ -231,6 +232,25 @@ export function policyFail(field, expectation, actual) {
   return new SchemaError(
     'E_SCHEMA_INVALID',
     'policy',
+    `${field} ${expectation}`,
+    describeJsonValue(actual),
+  );
+}
+
+/**
+ * Build a UI frame guard validator failure. The `ui` stage is a validator stage,
+ * not a wire error code: UI code must never send this shape as an `error` frame.
+ * Quota drops use the frozen `E_RATE_LIMITED` wire denial at stage `ui`.
+ *
+ * @param {string} field
+ * @param {string} expectation
+ * @param {unknown} actual
+ * @returns {SchemaError}
+ */
+export function uiFail(field, expectation, actual) {
+  return new SchemaError(
+    'E_SCHEMA_INVALID',
+    'ui',
     `${field} ${expectation}`,
     describeJsonValue(actual),
   );
