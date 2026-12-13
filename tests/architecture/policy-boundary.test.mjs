@@ -55,6 +55,7 @@ const POLICY_SOURCE_FILES = [
   '../../src/membrane/policy/decision-journal.mjs',
   '../../src/membrane/policy/decision.mjs',
   '../../src/membrane/policy/disposer-arena.mjs',
+  '../../src/membrane/policy/egress-firewall.mjs',
   '../../src/membrane/policy/group-evaluation.mjs',
   '../../src/membrane/policy/phantom-secret-proxy.mjs',
   '../../src/membrane/policy/tool-namespace.mjs',
@@ -69,6 +70,8 @@ const POLICY_SOURCE_FILES = [
  * policy modules. Anything else is a boundary violation.
  */
 const ALLOWED_POLICY_IMPORTS = [
+  '../dns-host.mjs',
+  '../ip-address.mjs',
   '../manifest/canonical-json.mjs',
   '../rpc/wire-schema.mjs',
   '../schema-error.mjs',
@@ -222,6 +225,13 @@ test('policy sources contain no evaluation, process, network, disk, or timer cap
     const fetchCall = /\bfetch\s*\(/.exec(code);
     assert.equal(fetchCall, null, `${file} contains a real fetch call`);
   }
+});
+
+test('the egress firewall matches host:port strings without URL normalization', () => {
+  const source = stripComments(readSource('../../src/membrane/policy/egress-firewall.mjs'));
+  assert.equal(source.includes('new URL('), false);
+  assert.equal(source.includes('.toLowerCase('), false);
+  assert.equal(source.includes('.trim('), false);
 });
 
 test('node:crypto is allowed only for decision.mjs request identifiers', () => {
