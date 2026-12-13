@@ -341,6 +341,10 @@ export function createUiFrameGuard(options) {
         nowMs,
       );
     }
+    // The host observation watermark advances for every structurally valid
+    // evaluation, including a denied slot, so a later frame cannot move the
+    // guard's monotonic time backwards.
+    lastObservationMs = nowMs;
 
     const slot = frame.slot;
     if (!approvedSlots.has(slot)) {
@@ -356,7 +360,6 @@ export function createUiFrameGuard(options) {
       return Object.freeze({ decision, frame: null, trace: null, denial });
     }
 
-    lastObservationMs = nowMs;
     const state = /** @type {SlotState} */ (slotStates.get(slot));
     state.acceptedCommitTimestamps = pruneAcceptedCommits(state, nowMs);
     const frameBytes = jsonUtf8ByteLength(frame, 'ui frame');

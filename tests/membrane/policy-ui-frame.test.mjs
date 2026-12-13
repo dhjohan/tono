@@ -268,7 +268,13 @@ test('unapproved slots deny at policy without quota state, while assertCommit pr
     assert.deepEqual(slot.acceptedCommitTimestamps, []);
   }
 
-  const allowed = uiGuard.evaluateCommit(frame(1, 'statusline'), { nowMs: 0 });
+  // The observation watermark advances even for a denied slot evaluation.
+  uiGuard.evaluateCommit(frame(1, 'panel'), { nowMs: 100 });
+  assertPolicySchemaError(
+    captureThrow(() => uiGuard.evaluateCommit(frame(1, 'statusline'), { nowMs: 99 })),
+  );
+
+  const allowed = uiGuard.evaluateCommit(frame(1, 'statusline'), { nowMs: 100 });
   assert.equal(allowed.decision.decision, 'committed');
 });
 
