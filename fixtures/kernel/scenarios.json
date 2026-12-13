@@ -175,7 +175,7 @@
         "finalRegistrations": []
       },
       "baseline": "does not terminate without an external limit",
-      "artifactSha256": "fc5544ddf0adf2f5236be3ae9e25ebbcde4d14d03a498f4eb2d1b33e9e6b1214"
+      "artifactSha256": "e951595e87ffaf38374a04f3c5f4c5ecf3cbdd22fcd2bb237bc60577c6c79741"
     },
     {
       "id": "qjs-memory-bomb",
