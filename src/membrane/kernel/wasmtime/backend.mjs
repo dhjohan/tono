@@ -43,6 +43,7 @@ export const MAX_WASMTIME_PROTOCOL_LINE_BYTES = 256 * 1024;
  * @typedef {Object} WasmtimeBackendOptions
  * @property {string} daemonPath wrapper-owned executable path
  * @property {boolean} [baseline] direct negative-baseline mode; never used by protected evidence
+ * @property {boolean} [persistent] keep the guest alive for host-to-guest calls
  */
 
 /**
@@ -119,6 +120,7 @@ export function createWasmtimeBackend(options) {
   assertWasmtimeRuntimeArtifact();
   const runtimePath = resolveWasmtimeRuntimeArtifactPath();
   const baseline = options.baseline === true;
+  const persistent = options.persistent === true;
 
   /** @type {import('node:child_process').ChildProcessWithoutNullStreams | null} */
   let child = null;
@@ -130,13 +132,30 @@ export function createWasmtimeBackend(options) {
   let exitObserved = false;
   let readyDelivered = false;
   let runStarted = false;
+  let bootComplete = false;
   /** @type {((result: KernelBackendRunResult) => void) | null} */
   let runResolve = null;
   /** @type {Promise<void>} */
   let rpcQueue = Promise.resolve();
   let stderrBytes = 0;
+  let nextInvocationId = 1;
+  /** @type {Map<number, { resolve: (value: { ok: true, result: string } | { ok: false, code: string }) => void }>} */
+  const pendingInvocations = new Map();
 
-  async function terminate() {
+  /**
+   * @param {string} code
+   */
+  function failPendingInvocations(code) {
+    for (const pending of pendingInvocations.values()) {
+      pending.resolve({ ok: false, code });
+    }
+    pendingInvocations.clear();
+  }
+
+  /**
+   * @param {boolean} graceful ask a persistent daemon to exit through its dispose command
+   */
+  async function terminate(graceful) {
     if (child === null || exitObserved) {
       return { exitObserved };
     }
@@ -147,8 +166,19 @@ export function createWasmtimeBackend(options) {
         resolve(true);
       });
     });
-    child.kill();
+    if (graceful) {
+      try {
+        child.stdin.write(`${JSON.stringify({ type: 'dispose' })}\n`);
+      } catch {
+        child.kill();
+      }
+    } else {
+      child.kill();
+    }
     const result = await observed;
+    if (!result) {
+      child.kill();
+    }
     exitObserved = exitObserved || result;
     return { exitObserved };
   }
@@ -177,7 +207,7 @@ export function createWasmtimeBackend(options) {
       } else {
         readyReject(new Error('daemon protocol line exceeded bound'));
       }
-      void terminate();
+      void terminate(false);
       return;
     }
     /** @type {unknown} */
@@ -190,7 +220,7 @@ export function createWasmtimeBackend(options) {
       } else {
         readyReject(new Error('daemon protocol line was not strict JSON'));
       }
-      void terminate();
+      void terminate(false);
       return;
     }
     if (!isRecord(message) || typeof message.type !== 'string') {
@@ -201,17 +231,17 @@ export function createWasmtimeBackend(options) {
       case 'ready': {
         if (readyDelivered) {
           finishRun({ outcome: 'trap', trapClass: 'protocol' });
-          void terminate();
+          void terminate(false);
           return;
         }
         if (message.runtime !== 'quickjs-wasi@3.7.1' || message.quickjs !== '0.18.0') {
           readyReject(new Error('daemon runtime identity mismatch'));
-          void terminate();
+          void terminate(false);
           return;
         }
         if (config === null) {
           readyReject(new Error('daemon became ready without configuration'));
-          void terminate();
+          void terminate(false);
           return;
         }
         readyDelivered = true;
@@ -237,7 +267,7 @@ export function createWasmtimeBackend(options) {
           Buffer.byteLength(payload, 'utf8') > MAX_KERNEL_PAYLOAD_BYTES
         ) {
           finishRun({ outcome: 'trap', trapClass: 'protocol' });
-          void terminate();
+          void terminate(false);
           return;
         }
         rpcQueue = rpcQueue.then(
@@ -254,13 +284,13 @@ export function createWasmtimeBackend(options) {
             }
             if (Buffer.byteLength(response, 'utf8') > MAX_KERNEL_PAYLOAD_BYTES) {
               finishRun({ outcome: 'trap', trapClass: 'protocol' });
-              void terminate();
+              void terminate(false);
               return;
             }
             const lineOut = `${JSON.stringify({ type: 'result', id: callId, payload: response })}\n`;
             if (lineOut.length > MAX_WASMTIME_PROTOCOL_LINE_BYTES) {
               finishRun({ outcome: 'trap', trapClass: 'protocol' });
-              void terminate();
+              void terminate(false);
               return;
             }
             try {
@@ -273,7 +303,42 @@ export function createWasmtimeBackend(options) {
         );
         return;
       }
+      case 'invocation': {
+        const id = message.id;
+        const result = message.result;
+        if (typeof id !== 'number' || typeof result !== 'string') {
+          failPendingInvocations('E_TRAP_DESTROYED');
+          void terminate(false);
+          return;
+        }
+        const pending = pendingInvocations.get(id);
+        if (pending === undefined) {
+          return;
+        }
+        pendingInvocations.delete(id);
+        pending.resolve({ ok: true, result });
+        return;
+      }
+      case 'invocation_error': {
+        const id = message.id;
+        if (typeof id !== 'number') {
+          failPendingInvocations('E_TRAP_DESTROYED');
+          void terminate(false);
+          return;
+        }
+        const pending = pendingInvocations.get(id);
+        if (pending === undefined) {
+          return;
+        }
+        pendingInvocations.delete(id);
+        pending.resolve({
+          ok: false,
+          code: typeof message.code === 'string' ? message.code : 'E_TRAP_DESTROYED',
+        });
+        return;
+      }
       case 'complete':
+        bootComplete = true;
         finishRun({ outcome: 'complete' });
         return;
       case 'trap': {
@@ -303,7 +368,7 @@ export function createWasmtimeBackend(options) {
       }
       default:
         finishRun({ outcome: 'trap', trapClass: 'protocol' });
-        void terminate();
+        void terminate(false);
     }
   }
 
@@ -340,6 +405,9 @@ export function createWasmtimeBackend(options) {
     if (baseline) {
       args.push('--baseline');
     }
+    if (persistent) {
+      args.push('--persistent');
+    }
     child = spawn(options.daemonPath, args, {
       env: {},
       windowsHide: true,
@@ -369,10 +437,12 @@ export function createWasmtimeBackend(options) {
       if (readyReject !== null) {
         readyReject(error);
       }
+      failPendingInvocations('E_TRAP_DESTROYED');
       finishRun({ outcome: 'trap', trapClass: 'backend' });
     });
     child.once('exit', (code) => {
       exitObserved = true;
+      failPendingInvocations('E_TRAP_DESTROYED');
       if (readyReject !== null) {
         readyReject(new Error(`daemon exited before readiness (${String(code)})`));
       }
@@ -419,6 +489,41 @@ export function createWasmtimeBackend(options) {
   }
 
   /**
+   * Invoke one guest handler while the persistent daemon is live.
+   *
+   * @param {string} method
+   * @param {string} paramsJson
+   * @returns {Promise<{ ok: true, result: string } | { ok: false, code: string }>}
+   */
+  async function invoke(method, paramsJson) {
+    if (
+      !persistent ||
+      !bootComplete ||
+      disposed ||
+      child === null ||
+      typeof method !== 'string' ||
+      method.length < 1 ||
+      method.length > 128 ||
+      typeof paramsJson !== 'string'
+    ) {
+      return { ok: false, code: 'E_TRAP_DESTROYED' };
+    }
+    const id = nextInvocationId;
+    nextInvocationId += 1;
+    return new Promise((resolve) => {
+      pendingInvocations.set(id, { resolve });
+      try {
+        child?.stdin.write(
+          `${JSON.stringify({ type: 'invoke', id, method, params: paramsJson })}\n`,
+        );
+      } catch {
+        pendingInvocations.delete(id);
+        resolve({ ok: false, code: 'E_TRAP_DESTROYED' });
+      }
+    });
+  }
+
+  /**
    * @param {string} reason
    */
   async function dispose(reason) {
@@ -427,8 +532,9 @@ export function createWasmtimeBackend(options) {
       return { exitObserved };
     }
     disposed = true;
+    failPendingInvocations('E_TRAP_DESTROYED');
     finishRun({ outcome: 'trap', trapClass: 'backend' });
-    const result = await terminate();
+    const result = await terminate(persistent && bootComplete);
     if (guestPath !== null) {
       try {
         unlinkSync(guestPath);
@@ -446,6 +552,7 @@ export function createWasmtimeBackend(options) {
     runtimeDigest: WASMTIME_RUNTIME_DIGEST,
     start,
     run,
+    invoke,
     dispose,
   });
 }

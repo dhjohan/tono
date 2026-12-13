@@ -20,6 +20,7 @@ import {
   QUICKJS_RUNTIME_DIGEST,
 } from '../../src/membrane/kernel/quickjs/backend.mjs';
 import { approveQuickJSFixture } from './fixture-admission.mjs';
+import { runPersistentSessionCheck } from './persistent-session-check.mjs';
 
 const FIXTURE_ROOT = fileURLToPath(new URL('../../fixtures/kernel/', import.meta.url));
 const REPORT_DIR = fileURLToPath(new URL('../../reports/kernel/raw/', import.meta.url));
@@ -340,6 +341,35 @@ for (const scenario of quickjsScenarios) {
     `${passed ? 'PASS' : 'FAIL'} ${scenario.id}${passed ? '' : ` (${errors.join('; ')})`}\n`,
   );
 }
+
+const persistentArtifact = 'quickjs/persistent-tool.mjs';
+const persistent = await runPersistentSessionCheck({
+  backend: createQuickJSBackend({ persistent: true }),
+  artifactPath: join(FIXTURE_ROOT, persistentArtifact),
+});
+const persistentPassed = persistent.errors.length === 0;
+reports.push(
+  makeReport({
+    expectedResult:
+      'persistent kernel harness: boot stays live, one registered tool call round-trips, disposal sweeps zero resources and observes exit',
+    actualResult: persistentPassed
+      ? 'persistent kernel harness: pass'
+      : `persistent kernel harness: ${persistent.errors.join('; ')}`,
+    pass: persistentPassed,
+    caseId: 'KRN-QJS-PERSISTENT',
+    variant: 'persistent-session',
+    artifact: persistentArtifact,
+    instanceEpochLabel: `${catalog.pluginId}#1`,
+    trapClass: persistent.result?.trapClass ?? null,
+    exitObserved: persistent.result?.exitObserved ?? false,
+    disposed: persistent.result?.disposed ?? false,
+    retainedResources: persistent.result?.retainedResources ?? 0,
+    capabilityDecisionIds: persistent.capabilityDecisionIds,
+  }),
+);
+process.stdout.write(
+  `${persistentPassed ? 'PASS' : 'FAIL'} KRN-QJS-PERSISTENT${persistentPassed ? '' : ` (${persistent.errors.join('; ')})`}\n`,
+);
 
 mkdirSync(REPORT_DIR, { recursive: true });
 const runId = new Date().toISOString().replaceAll(/[:.]/g, '-');

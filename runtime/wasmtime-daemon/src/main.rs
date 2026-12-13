@@ -37,6 +37,7 @@ struct DaemonArgs {
     fuel: u64,
     timeout_ms: u64,
     baseline: bool,
+    persistent: bool,
 }
 
 struct HostState {
@@ -75,10 +76,12 @@ fn parse_args() -> DaemonArgs {
     let mut fuel = None;
     let mut timeout_ms = None;
     let mut baseline = false;
+    let mut persistent = false;
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
         match flag.as_str() {
             "--baseline" => baseline = true,
+            "--persistent" => persistent = true,
             "--runtime" => runtime_path = args.next(),
             "--runtime-sha256" => runtime_sha256 = args.next(),
             "--guest" => guest_path = args.next(),
@@ -114,6 +117,7 @@ fn parse_args() -> DaemonArgs {
         fuel,
         timeout_ms,
         baseline,
+        persistent,
     }
 }
 
@@ -125,6 +129,13 @@ fn sha256_hex(bytes: &[u8]) -> String {
         let _ = write!(out, "{byte:02x}");
     }
     out
+}
+
+fn js_string_literal(value: &str) -> String {
+    serde_json::to_string(value)
+        .unwrap_or_else(|_| "\"\"".to_string())
+        .replace('\u{2028}', "\\u2028")
+        .replace('\u{2029}', "\\u2029")
 }
 
 fn classify_trap_error(error: &str) -> &'static str {
@@ -404,6 +415,171 @@ fn exception_message(
     }
     let _ = qjs_free_export(store, instance, exception_ptr);
     message
+}
+
+fn write_store_bytes(
+    store: &mut Store<HostState>,
+    instance: &wasmtime::Instance,
+    bytes: &[u8],
+) -> Option<i32> {
+    let malloc = instance
+        .get_typed_func::<i32, i32>(&mut *store, "wasm_malloc")
+        .ok()?;
+    let total = bytes.len().checked_add(1)?;
+    let ptr = malloc.call(&mut *store, total as i32).ok()?;
+    if ptr <= 0 {
+        return None;
+    }
+    let mem = instance.get_memory(&mut *store, "memory")?;
+    let data = mem.data_mut(&mut *store);
+    let start = ptr as usize;
+    if start + total > data.len() {
+        return None;
+    }
+    data[start..start + bytes.len()].copy_from_slice(bytes);
+    data[start + bytes.len()] = 0;
+    Some(ptr)
+}
+
+/**
+ * Evaluate one internal call expression in the live guest context. The result is an
+ * owned QuickJS value pointer that the caller must free; `Err` means the guest trapped
+ * or threw and the instance is terminal.
+ */
+fn eval_store_script(
+    store: &mut Store<HostState>,
+    instance: &wasmtime::Instance,
+    script: &str,
+    filename: &str,
+) -> Result<i32, &'static str> {
+    let source_ptr =
+        write_store_bytes(store, instance, script.as_bytes()).ok_or("source allocation failed")?;
+    let filename_ptr = write_store_bytes(store, instance, filename.as_bytes())
+        .ok_or("filename allocation failed")?;
+    let eval = instance
+        .get_typed_func::<(i32, i32, i32, i32), i32>(&mut *store, "qjs_eval")
+        .map_err(|_| "qjs_eval export missing")?;
+    let result = eval.call(
+        &mut *store,
+        (source_ptr, script.len() as i32, filename_ptr, 0),
+    );
+    if let Ok(wasm_free) = instance.get_typed_func::<i32, ()>(&mut *store, "wasm_free") {
+        let _ = wasm_free.call(&mut *store, source_ptr);
+        let _ = wasm_free.call(&mut *store, filename_ptr);
+    }
+    let result_ptr = result.map_err(|_| "guest execution trapped")?;
+    if result_ptr <= 0 {
+        return Err("guest returned no value");
+    }
+    let is_exception = instance
+        .get_typed_func::<i32, i32>(&mut *store, "qjs_is_exception")
+        .map_err(|_| "qjs_is_exception export missing")?
+        .call(&mut *store, result_ptr)
+        .map_err(|_| "exception classification failed")?;
+    if is_exception != 0 {
+        let _ = qjs_free_export(store, instance, result_ptr);
+        return Err("guest exception");
+    }
+    Ok(result_ptr)
+}
+
+fn invoke_guest_handler(
+    store: &mut Store<HostState>,
+    instance: &wasmtime::Instance,
+    engine: &Engine,
+    args: &DaemonArgs,
+    method: &str,
+    params: &str,
+) -> Result<String, &'static str> {
+    let result_ptr = if args.baseline {
+        store
+            .set_fuel(1_000_000_000_000)
+            .map_err(|_| "baseline fuel setup failed")?;
+        let script = format!(
+            "globalThis.membraneHandle({}, {})",
+            js_string_literal(method),
+            js_string_literal(params)
+        );
+        eval_store_script(store, instance, &script, "invoke.mjs")
+    } else {
+        store.set_fuel(args.fuel).map_err(|_| "fuel setup failed")?;
+        store.set_epoch_deadline(1);
+        let finished = Arc::new(AtomicBool::new(false));
+        let engine_clone = engine.clone();
+        let finished_clone = Arc::clone(&finished);
+        let timeout = args.timeout_ms;
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(timeout));
+            if !finished_clone.load(Ordering::SeqCst) {
+                engine_clone.increment_epoch();
+            }
+        });
+        let script = format!(
+            "globalThis.membraneHandle({}, {})",
+            js_string_literal(method),
+            js_string_literal(params)
+        );
+        let result = eval_store_script(store, instance, &script, "invoke.mjs");
+        finished.store(true, Ordering::SeqCst);
+        result
+    };
+    let result_ptr = result_ptr?;
+    let text = read_guest_string_from_store(store, instance, result_ptr)
+        .ok_or("guest handler did not return a string");
+    let _ = qjs_free_export(store, instance, result_ptr);
+    text
+}
+
+fn persistent_loop(
+    store: &mut Store<HostState>,
+    instance: &wasmtime::Instance,
+    engine: &Engine,
+    args: &DaemonArgs,
+) -> Result<(), String> {
+    loop {
+        let mut line = String::new();
+        match store.data_mut().input.read_line(&mut line) {
+            Ok(0) | Err(_) => return Ok(()),
+            Ok(_) => {}
+        }
+        if line.len() > MAX_PROTOCOL_LINE_BYTES {
+            return Err("persistent command exceeded bound".to_string());
+        }
+        let command: Value =
+            serde_json::from_str(&line).map_err(|_| "persistent command malformed".to_string())?;
+        match command.get("type").and_then(Value::as_str) {
+            Some("dispose") => return Ok(()),
+            Some("invoke") => {
+                let id = command.get("id").and_then(Value::as_u64).unwrap_or(0);
+                let method = command.get("method").and_then(Value::as_str).unwrap_or("");
+                let params = command.get("params").and_then(Value::as_str).unwrap_or("");
+                if id == 0
+                    || method.is_empty()
+                    || method.len() > 128
+                    || params.len() > MAX_GUEST_PAYLOAD_BYTES
+                {
+                    write_message(
+                        json!({"type": "invocation_error", "id": id, "code": "E_SCHEMA_INVALID"}),
+                    );
+                    continue;
+                }
+                match invoke_guest_handler(store, instance, engine, args, method, params) {
+                    Ok(result) => {
+                        write_message(json!({"type": "invocation", "id": id, "result": result}));
+                    }
+                    Err(_) => {
+                        write_message(json!({
+                            "type": "invocation_error",
+                            "id": id,
+                            "code": "E_TRAP_DESTROYED"
+                        }));
+                        return Ok(());
+                    }
+                }
+            }
+            _ => return Err("unexpected persistent command".to_string()),
+        }
+    }
 }
 
 fn print_call(call_id: u64, payload: &str) -> io::Result<()> {
@@ -872,6 +1048,9 @@ fn run() -> Result<(), String> {
             } else {
                 qjs_free_export(&mut store, &instance, result_ptr)?;
                 write_message(json!({"type": "complete"}));
+                if args.persistent {
+                    return persistent_loop(&mut store, &instance, &engine, &args);
+                }
             }
         }
     }
@@ -899,7 +1078,7 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_GUEST_PAYLOAD_BYTES, classify_trap_error, sha256_hex};
+    use super::{MAX_GUEST_PAYLOAD_BYTES, classify_trap_error, js_string_literal, sha256_hex};
 
     #[test]
     fn sha256_hex_matches_a_known_vector() {
@@ -923,5 +1102,11 @@ mod tests {
     #[test]
     fn protocol_payload_bound_is_sixty_four_kibibytes() {
         assert_eq!(MAX_GUEST_PAYLOAD_BYTES, 65_536);
+    }
+
+    #[test]
+    fn js_string_literal_escapes_quotes_and_line_separators() {
+        assert_eq!(js_string_literal("a\"b"), "\"a\\\"b\"");
+        assert_eq!(js_string_literal("a\u{2028}b"), "\"a\\u2028b\"");
     }
 }

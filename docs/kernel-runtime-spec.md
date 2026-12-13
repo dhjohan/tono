@@ -153,8 +153,10 @@ idle -> starting -> ready -> running -> live -> disposed
   malformed response traps and disposes the instance.
 - Host-to-guest calls share `maxInflightHostCalls` with guest-to-host requests and use
   `callTimeoutMs` as their independent deadline.
-- Persistent mode requires a backend `invoke` method. The QuickJS worker implements it; the
-  Wasmtime daemon remains one-shot until its own persistent protocol slice passes.
+- Persistent mode requires a backend `invoke` method. Both the QuickJS worker and the pinned
+  Wasmtime daemon implement it; each harness proves boot, one host-to-guest call, and
+  disposal with zero retained resources. The daemon resets fuel and the epoch deadline per
+  invocation, and a trapped or timed-out call is terminal.
 - Disposal in `live` is a normal `complete` outcome, but it still sweeps the epoch and must
   report zero retained resources. This extension adds no new `membrane.v1` method or error
   code, and it does not by itself provide host-adapter or pi evidence.
