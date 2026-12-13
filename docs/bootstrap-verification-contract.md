@@ -97,6 +97,10 @@ MI-POL-010
 
 ## Not yet implemented
 
+The Phase E kernel-harness contract is frozen in `docs/kernel-runtime-spec.md`, but no kernel
+runtime exists yet. `MI-CPU-001`, `MI-MEM-001`, and `MI-CRASH-001` remain `not-run` until
+target-specific runtime evidence exists.
+
 ```text
 MI-ENV-001
 MI-NET-001

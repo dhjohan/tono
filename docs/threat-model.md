@@ -121,7 +121,13 @@ Rules:
 - Host records the trap and increments the circuit breaker.
 - A compromised instance cannot be reused after preemption.
 
-The plan’s cited preemption-trap concern must be independently verified against the exact upstream security advisory and patched Wasmtime release before Phase E implementation. Until that verification, the trap-destroy rule remains required and the specific CVE scenario remains unverified.
+The previously unnamed “preemption-trap concern” has now been checked against the exact
+upstream advisories for the selected runtime. The material CPU advisory is
+`GHSA-pv4f-cfmc-gph7` (fuel-metering LICM amplification), fixed in Wasmtime `51.0.1`; that
+patched stable release is selected and pinned by ADR 0004. The trap-destroy rule remains
+required for every trap regardless of cause. The unpatched prerelease line and any older
+release are not accepted. This verification is a dependency precondition, not confinement
+evidence.
 
 ## Event and modification authority
 
