@@ -42,6 +42,9 @@ export const QUICKJS_BACKEND_VERSION = 'quickjs-emscripten-core@0.32.0';
  * @typedef {import('../supervisor.mjs').KernelBackendConfig} KernelBackendConfig
  * @typedef {import('../supervisor.mjs').KernelBackendReady} KernelBackendReady
  * @typedef {import('../supervisor.mjs').KernelBackendRunResult} KernelBackendRunResult
+ * @typedef {{ ok: true, result: string } | { ok: false, code: string }} GuestInvocationResult
+ * @typedef {Object} PersistentQuickJSBackendOptions
+ * @property {boolean} [persistent] keep the guest/runtime alive after boot
  */
 
 /**
@@ -89,9 +92,14 @@ export function assertQuickJSRuntimeArtifact() {
  * Create one QuickJS backend definition. A new instance is created for each guest epoch
  * by the backend factory returned from `createQuickJSBackendFactory()`.
  *
- * @returns {KernelBackend}
+ * @param {PersistentQuickJSBackendOptions} [options]
+ * @returns {KernelBackend & { invoke: (method: string, paramsJson: string) => Promise<GuestInvocationResult> }}
  */
-export function createQuickJSBackend() {
+export function createQuickJSBackend(options = {}) {
+  if (typeof options !== 'object' || options === null) {
+    throw kernelFail('QuickJS backend options', 'must be a plain object', options);
+  }
+  const persistent = options.persistent === true;
   assertQuickJSRuntimeArtifact();
 
   /** @type {Worker | null} */
@@ -111,6 +119,19 @@ export function createQuickJSBackend() {
   let runResolve = null;
   /** @type {Promise<void>} */
   let rpcQueue = Promise.resolve();
+  let nextInvocationId = 1;
+  /** @type {Map<number, { resolve: (value: GuestInvocationResult) => void }>} */
+  const pendingInvocations = new Map();
+
+  /**
+   * @param {string} code
+   */
+  function failPendingInvocations(code) {
+    for (const pending of pendingInvocations.values()) {
+      pending.resolve({ ok: false, code });
+    }
+    pendingInvocations.clear();
+  }
 
   /**
    * @param {string} reason
@@ -157,6 +178,7 @@ export function createQuickJSBackend() {
         memoryBytes: value.limits.memoryBytes,
         fuelPerCall: value.limits.fuelPerCall,
         bridgeBuffer,
+        persistent,
       },
       resourceLimits: {
         maxOldGenerationSizeMb: Math.max(
@@ -190,6 +212,35 @@ export function createQuickJSBackend() {
             trapClass: /** @type {KernelBackendRunResult['trapClass']} */ (record.trapClass),
           });
           break;
+        case 'invocation': {
+          const id = record.id;
+          if (typeof id !== 'number' || typeof record.result !== 'string') {
+            break;
+          }
+          const pending = pendingInvocations.get(id);
+          if (pending === undefined) {
+            break;
+          }
+          pendingInvocations.delete(id);
+          pending.resolve({ ok: true, result: record.result });
+          break;
+        }
+        case 'invocation_error': {
+          const id = record.id;
+          if (typeof id !== 'number') {
+            break;
+          }
+          const pending = pendingInvocations.get(id);
+          if (pending === undefined) {
+            break;
+          }
+          pendingInvocations.delete(id);
+          pending.resolve({
+            ok: false,
+            code: typeof record.code === 'string' ? record.code : 'E_TRAP_DESTROYED',
+          });
+          break;
+        }
         case 'init_error':
           readyReject?.(new Error('QuickJS worker initialization failed'));
           break;
@@ -205,6 +256,7 @@ export function createQuickJSBackend() {
     worker.on('message', onMessage);
     worker.once('error', (error) => {
       readyReject?.(error);
+      failPendingInvocations('E_TRAP_DESTROYED');
       finishRun({ outcome: 'trap', trapClass: 'backend' });
     });
     worker.once('exit', () => {
@@ -213,6 +265,7 @@ export function createQuickJSBackend() {
         clearTimeout(exitWaitTimer);
         exitWaitTimer = null;
       }
+      failPendingInvocations('E_TRAP_DESTROYED');
       if (!runStarted) {
         readyReject?.(new Error('QuickJS worker exited before readiness'));
       } else if (runResolve !== null) {
@@ -335,8 +388,45 @@ export function createQuickJSBackend() {
       return { exitObserved: exited };
     }
     disposed = true;
+    failPendingInvocations('E_TRAP_DESTROYED');
     finishRun({ outcome: 'trap', trapClass: 'backend' });
     return terminate(reason);
+  }
+
+  /**
+   * Invoke one guest handler while the persistent runtime is alive. The parameters and
+   * result are JSON strings; the host supervisor validates their payload shape.
+   *
+   * @param {string} method
+   * @param {string} paramsJson
+   * @returns {Promise<GuestInvocationResult>}
+   */
+  async function invoke(method, paramsJson) {
+    if (!persistent) {
+      return { ok: false, code: 'E_SCHEMA_INVALID' };
+    }
+    if (
+      config === null ||
+      worker === null ||
+      disposed ||
+      !runStarted ||
+      runResolve !== null ||
+      typeof method !== 'string' ||
+      typeof paramsJson !== 'string'
+    ) {
+      return { ok: false, code: 'E_TRAP_DESTROYED' };
+    }
+    const id = nextInvocationId;
+    nextInvocationId += 1;
+    return new Promise((resolve) => {
+      pendingInvocations.set(id, { resolve });
+      try {
+        worker?.postMessage({ type: 'invoke', id, method, params: paramsJson });
+      } catch {
+        pendingInvocations.delete(id);
+        resolve({ ok: false, code: 'E_TRAP_DESTROYED' });
+      }
+    });
   }
 
   return Object.freeze({
@@ -345,6 +435,7 @@ export function createQuickJSBackend() {
     runtimeDigest: QUICKJS_RUNTIME_DIGEST,
     start,
     run,
+    invoke,
     dispose,
   });
 }

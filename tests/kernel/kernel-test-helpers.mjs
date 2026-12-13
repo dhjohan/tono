@@ -93,6 +93,7 @@ export const TOOL_REGISTER_REQUEST = requestText({
  * @property {boolean} [neverFinish]
  * @property {boolean} [neverStart]
  * @property {(ready: import('../../src/membrane/kernel/supervisor.mjs').KernelBackendReady) => import('../../src/membrane/kernel/supervisor.mjs').KernelBackendReady} [mutateReady]
+ * @property {(method: string, paramsJson: string) => Promise<{ ok: true, result: string } | { ok: false, code: string }> | { ok: true, result: string } | { ok: false, code: string }} [onInvoke]
  * @property {string} [backend]
  * @property {string} [version]
  * @property {string} [runtimeDigest]
@@ -163,6 +164,26 @@ export function createFakeBackend(options = {}) {
       return {
         outcome: options.outcome ?? 'complete',
         trapClass: options.trapClass ?? null,
+      };
+    },
+    /**
+     * @param {string} method
+     * @param {string} paramsJson
+     */
+    async invoke(method, paramsJson) {
+      if (disposed) {
+        return { ok: false, code: 'E_TRAP_DESTROYED' };
+      }
+      if (options.onInvoke !== undefined) {
+        return options.onInvoke(method, paramsJson);
+      }
+      return {
+        ok: true,
+        result: JSON.stringify({
+          frame: 'membrane.kernel.v1',
+          method,
+          result: { echoed: JSON.parse(paramsJson).params.arguments },
+        }),
       };
     },
     /**

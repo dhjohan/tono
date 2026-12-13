@@ -36,9 +36,15 @@ import {
  * @property {number} memoryBytes
  * @property {number} fuelPerCall
  * @property {SharedArrayBuffer} bridgeBuffer
+ * @property {boolean} [persistent] keep the runtime alive for host-to-guest calls
  * @typedef {import('quickjs-emscripten-core').QuickJSWASMModule} QuickJSWASMModule
  * @typedef {import('quickjs-emscripten-core').QuickJSRuntime} QuickJSRuntime
  * @typedef {import('quickjs-emscripten-core').QuickJSContext} QuickJSContext
+ * @typedef {Object} PersistentInvocation
+ * @property {'invoke'} type
+ * @property {number} id
+ * @property {string} method
+ * @property {string} params
  */
 
 /** @type {import('@jitl/quickjs-ffi-types').QuickJSSyncVariant} */
@@ -147,6 +153,98 @@ async function boot() {
   let interrupted = false;
   let running = false;
   let completed = false;
+  let vmDisposed = false;
+
+  /**
+   * Dispose the runtime/context exactly once. A trapped or persistent-closed context is
+   * terminal and can never be resumed.
+   */
+  function disposeVm() {
+    if (vmDisposed) {
+      return;
+    }
+    vmDisposed = true;
+    try {
+      context?.dispose();
+    } catch {
+      // Trap disposal is terminal; a failed context cleanup cannot resume the guest.
+    }
+    try {
+      runtime?.dispose();
+    } catch {
+      // Trap disposal is terminal; a failed runtime cleanup cannot resume the guest.
+    }
+    context = null;
+    runtime = null;
+  }
+
+  /**
+   * @param {PersistentInvocation} message
+   */
+  function invokeGuest(message) {
+    if (context === null || runtime === null || !completed) {
+      port.postMessage({ type: 'invocation_error', id: message.id, code: 'E_TRAP_DESTROYED' });
+      return;
+    }
+    if (
+      typeof message.id !== 'number' ||
+      !Number.isSafeInteger(message.id) ||
+      message.id < 1 ||
+      typeof message.method !== 'string' ||
+      message.method.length < 1 ||
+      message.method.length > 128 ||
+      typeof message.params !== 'string' ||
+      Buffer.byteLength(message.params, 'utf8') > MAX_KERNEL_PAYLOAD_BYTES
+    ) {
+      port.postMessage({ type: 'invocation_error', id: message.id, code: 'E_SCHEMA_INVALID' });
+      return;
+    }
+    const activeContext = context;
+    const handler = activeContext.getProp(activeContext.global, 'membraneHandle');
+    try {
+      if (activeContext.typeof(handler) !== 'function') {
+        port.postMessage({ type: 'invocation_error', id: message.id, code: 'E_SCHEMA_INVALID' });
+        return;
+      }
+      const methodHandle = activeContext.newString(message.method);
+      const paramsHandle = activeContext.newString(message.params);
+      const response = activeContext.callFunction(
+        handler,
+        activeContext.undefined,
+        methodHandle,
+        paramsHandle,
+      );
+      methodHandle.dispose();
+      paramsHandle.dispose();
+      if (response.error !== undefined) {
+        response.error.dispose();
+        port.postMessage({ type: 'invocation_error', id: message.id, code: 'E_TRAP_DESTROYED' });
+        completed = false;
+        disposeVm();
+        port.close();
+        return;
+      }
+      if (activeContext.typeof(response.value) !== 'string') {
+        response.value.dispose();
+        port.postMessage({ type: 'invocation_error', id: message.id, code: 'E_SCHEMA_INVALID' });
+        return;
+      }
+      const result = activeContext.getString(response.value);
+      response.value.dispose();
+      if (Buffer.byteLength(result, 'utf8') > MAX_KERNEL_PAYLOAD_BYTES) {
+        port.postMessage({ type: 'invocation_error', id: message.id, code: 'E_SCHEMA_INVALID' });
+        return;
+      }
+      port.postMessage({ type: 'invocation', id: message.id, result });
+    } catch {
+      port.postMessage({ type: 'invocation_error', id: message.id, code: 'E_TRAP_DESTROYED' });
+      completed = false;
+      disposeVm();
+      port.close();
+    } finally {
+      handler.dispose();
+    }
+  }
 
   /** @type {QuickJSWASMModule} */
   const quickjs = await newQuickJSWASMModuleFromVariant(variant);
@@ -180,17 +278,24 @@ async function boot() {
   port.postMessage({ type: 'ready' });
 
   port.on('message', (message) => {
+    if (typeof message !== 'object' || message === null) {
+      return;
+    }
+    const record = /** @type {{ type?: unknown }} */ (message);
+    if (record.type === 'invoke') {
+      if (data.persistent === true && completed && !running) {
+        invokeGuest(/** @type {PersistentInvocation} */ (record));
+      }
+      return;
+    }
     if (completed || running) {
       return;
     }
-    if (
-      typeof message !== 'object' ||
-      message === null ||
-      /** @type {{ type?: unknown }} */ (message).type !== 'run'
-    ) {
+    if (record.type !== 'run') {
       return;
     }
     running = true;
+    let keepRuntime = false;
     try {
       const result = /** @type {QuickJSContext} */ (context).evalCode(data.source, 'guest.mjs');
       if (result.error !== undefined) {
@@ -204,6 +309,7 @@ async function boot() {
       }
       result.value.dispose();
       completed = true;
+      keepRuntime = data.persistent === true;
       port.postMessage({ type: 'complete' });
     } catch (error) {
       completed = true;
@@ -214,19 +320,12 @@ async function boot() {
         port.postMessage({ type: 'trap', trapClass: failure.trapClass });
       }
     } finally {
-      try {
-        context?.dispose();
-      } catch {
-        // Trap disposal is terminal; a failed context cleanup cannot resume the guest.
+      running = false;
+      if (!keepRuntime) {
+        completed = false;
+        disposeVm();
+        port.close();
       }
-      try {
-        runtime?.dispose();
-      } catch {
-        // Trap disposal is terminal; a failed runtime cleanup cannot resume the guest.
-      }
-      context = null;
-      runtime = null;
-      port.close();
     }
   });
 }

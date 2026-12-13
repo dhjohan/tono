@@ -132,6 +132,33 @@ Rules:
 - Backend readiness is bound to `{ backend, runtimeVersion, runtimeDigest, instanceId,
 pluginId, instanceEpoch, artifactDigest }`.
 
+### 4.1 Phase F persistent session extension
+
+The Phase F host adapter needs one booted guest instance to serve repeated host-to-guest
+tool calls. The supervisor therefore supports an opt-in persistent mode:
+
+```text
+idle -> starting -> ready -> running -> live -> disposed
+                         |          |
+                         +----------+--> trapped -> disposed
+```
+
+- `run()` boots and completes the guest exactly once. In persistent mode a successful boot
+  enters `live` instead of disposing; a trap still disposes immediately.
+- `invoke("tool.call", { name, arguments })` is valid only in `live`. It journals a
+  `tool.call <name>` decision before the guest call effect, and it only accepts a name that
+  was registered by the same plugin and instance epoch.
+- The guest response must be a `membrane.kernel.v1` envelope carrying exactly one of
+  `result` or `error`; the error code must belong to the frozen `membrane.v1` taxonomy. A
+  malformed response traps and disposes the instance.
+- Host-to-guest calls share `maxInflightHostCalls` with guest-to-host requests and use
+  `callTimeoutMs` as their independent deadline.
+- Persistent mode requires a backend `invoke` method. The QuickJS worker implements it; the
+  Wasmtime daemon remains one-shot until its own persistent protocol slice passes.
+- Disposal in `live` is a normal `complete` outcome, but it still sweeps the epoch and must
+  report zero retained resources. This extension adds no new `membrane.v1` method or error
+  code, and it does not by itself provide host-adapter or pi evidence.
+
 ## 5. Resource contract
 
 The manifest `capabilities.limits` values are ceilings. The kernel applies them outside guest

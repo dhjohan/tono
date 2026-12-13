@@ -392,9 +392,12 @@ Purpose: bridge checked guests to pi and Cordis/DSH without patching hosts.
 Status (2026-12-13): the Phase F host-adapter contract is frozen in
 `docs/host-adapter-spec.md`. It pins the allowed public pi `1.8.0` surfaces, wrapper-owned
 adapter inputs, persistent kernel session, policy-before-effect ordering, tool/event/UI/egress
-bridges, trace additions, and `INV-HOST-001..010`. Implementation has not started. Every
-Phase F runtime case remains `not-run`; the Phase E kernel harness is not host-adapter
-evidence. DSH/Cordis remains excluded pending its own reconnaissance and composition proof.
+bridges, trace additions, and `INV-HOST-001..010`. Implementation has started with the
+persistent QuickJS host session (`start -> run -> live -> invoke -> dispose`) and its
+supervisor decision/invocation tests. The Wasmtime daemon is still one-shot, no real pi
+adapter exists, and every Phase F runtime case remains `not-run`; the Phase E kernel harness
+and the QuickJS persistent session are not host-adapter evidence. DSH/Cordis remains excluded
+pending its own reconnaissance and composition proof.
 
 Implementation slices:
 

@@ -44,6 +44,10 @@ const ALLOWED_IMPORT_PREFIXES = [
   '../../schema-error.mjs',
   '../schema-error.mjs',
   '../sdk/json-payload.mjs',
+  '../sdk/tool-register.mjs',
+  // The harness envelope reuses the frozen `membrane.v1` error taxonomy instead of
+  // duplicating code strings at the host/guest boundary.
+  '../rpc/wire-schema.mjs',
   './',
 ];
 

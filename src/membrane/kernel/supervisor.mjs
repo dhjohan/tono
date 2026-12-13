@@ -22,7 +22,16 @@ import { createCircuitBreaker } from '../policy/circuit-breaker.mjs';
 import { createPolicyDecisionRecord, evaluatePolicyScope } from '../policy/decision.mjs';
 import { deriveApprovedScopes } from '../policy/group-evaluation.mjs';
 import { evaluateRegistrationBatchAllowed } from '../policy/tool-namespace.mjs';
-import { decodeKernelRequest, encodeKernelError, encodeKernelResponse } from './envelope.mjs';
+import { isPlainObject, readSdkPayloadObject } from '../sdk/json-payload.mjs';
+import { TOOL_NAME_PATTERN } from '../sdk/tool-register.mjs';
+import {
+  decodeHostCallResponse,
+  decodeKernelRequest,
+  encodeHostCall,
+  encodeKernelError,
+  encodeKernelResponse,
+  KERNEL_HOST_CALL_METHODS,
+} from './envelope.mjs';
 import { createKernelTrace } from './evidence.mjs';
 import {
   KERNEL_BACKENDS,
@@ -67,6 +76,7 @@ import {
  * @property {string} runtimeDigest
  * @property {(config: KernelBackendConfig) => Promise<KernelBackendReady>} start
  * @property {() => Promise<KernelBackendRunResult>} run
+ * @property {(method: string, paramsJson: string) => Promise<{ ok: true, result: string } | { ok: false, code: string }>} [invoke]
  * @property {(reason: string) => Promise<{ exitObserved: boolean }>} dispose
  * @typedef {Object} KernelRunResult
  * @property {string} backend
@@ -78,6 +88,7 @@ import {
  * @property {string} artifactDigest
  * @property {'complete' | 'trap'} outcome
  * @property {string | null} trapClass
+ * @property {boolean} live
  * @property {boolean} disposed
  * @property {boolean} exitObserved
  * @property {number} retainedResources
@@ -85,6 +96,12 @@ import {
  * @property {string[]} finalRegistrations
  * @property {string[]} capabilityDecisionIds
  * @property {ReadonlyArray<Readonly<import('./evidence.mjs').KernelTraceInput>>} traces
+ * @typedef {Object} KernelHostCall
+ * @property {boolean} ok
+ * @property {unknown} [result]
+ * @property {string} [code]
+ * @property {string} [message]
+ * @property {string | null} [decisionId]
  * @typedef {Object} KernelSupervisorSnapshot
  * @property {string} state
  * @property {string} instanceId
@@ -96,11 +113,13 @@ import {
  * @property {string} artifactDigest
  * @property {ReadonlyArray<Readonly<Record<string, unknown>>>} decisions
  * @property {ReadonlyArray<Readonly<Record<string, unknown>>>} resources
+ * @property {ReadonlyArray<Readonly<Record<string, unknown>>>} toolRegistrations
  * @property {Readonly<Record<string, unknown>>} breaker
  * @property {ReadonlyArray<Readonly<import('./evidence.mjs').KernelTraceInput>>} traces
  * @typedef {Object} KernelSupervisor
  * @property {() => Promise<KernelBackendReady>} start
  * @property {() => Promise<KernelRunResult>} run
+ * @property {(method: string, params: unknown) => Promise<KernelHostCall>} invoke
  * @property {() => Promise<KernelRunResult>} dispose
  * @property {() => KernelSupervisorSnapshot} snapshot
  */
@@ -116,6 +135,9 @@ const LIMIT_BOUNDS = Object.freeze({
 });
 const TRAP_CLASS_SET = new Set(['fuel', 'memory', 'guest', 'deadline', 'protocol', 'backend']);
 const BACKEND_SET = new Set(KERNEL_BACKENDS);
+const HOST_CALL_METHOD_SET = new Set(KERNEL_HOST_CALL_METHODS);
+const HOST_CALL_PARAM_KEYS = new Set(['name', 'arguments']);
+const HOST_CALL_REQUIRED_KEYS = new Set(['name']);
 
 /**
  * @typedef {Object} KernelSupervisorOptions
@@ -128,6 +150,7 @@ const BACKEND_SET = new Set(KERNEL_BACKENDS);
  * @property {KernelBackend} backend
  * @property {string} [instanceId]
  * @property {number} [failureThreshold]
+ * @property {boolean} [keepAliveOnComplete] keep a successful persistent guest alive
  * @property {(record: Readonly<Record<string, unknown>>) => void} [onTrace]
  */
 
@@ -312,6 +335,24 @@ export function createKernelSupervisor(options) {
     options.failureThreshold === undefined
       ? 3
       : readKernelInteger(options.failureThreshold, 'kernel supervisor failureThreshold', 1, 1000);
+  if (
+    options.keepAliveOnComplete !== undefined &&
+    typeof options.keepAliveOnComplete !== 'boolean'
+  ) {
+    throw kernelFail(
+      'kernel supervisor keepAliveOnComplete',
+      'must be a boolean when present',
+      options.keepAliveOnComplete,
+    );
+  }
+  const keepAliveOnComplete = options.keepAliveOnComplete === true;
+  if (keepAliveOnComplete && typeof backend.invoke !== 'function') {
+    throw kernelFail(
+      'kernel backend.invoke',
+      'must be implemented when keepAliveOnComplete is enabled',
+      'missing method',
+    );
+  }
   const onTrace = options.onTrace;
   if (onTrace !== undefined && typeof onTrace !== 'function') {
     throw kernelFail('kernel supervisor onTrace', 'must be a function when present', onTrace);
@@ -327,11 +368,13 @@ export function createKernelSupervisor(options) {
   const approvedScopes = deriveApprovedScopes(options.manifestCapabilities, identity);
   const allowedToolNames = [...(approvedScopes['tools.register'] ?? [])];
 
-  /** @type {'idle' | 'starting' | 'ready' | 'running' | 'trapped' | 'quarantined' | 'disposed'} */
+  /** @type {'idle' | 'starting' | 'ready' | 'running' | 'live' | 'trapped' | 'quarantined' | 'disposed'} */
   let state = 'idle';
   let traceSequence = 0;
   /** @type {Readonly<import('./evidence.mjs').KernelTraceInput>[]} */
   const traces = [];
+  /** @type {Readonly<Record<string, unknown>>[]} */
+  const toolRegistrations = [];
   let inFlight = 0;
   /** @type {{ trapClass: 'protocol' | 'backend', reason: string } | null} */
   let requestFailure = null;
@@ -611,6 +654,17 @@ export function createKernelSupervisor(options) {
           pluginId: registration.pluginId,
           instanceEpoch: registration.instanceEpoch,
         });
+        toolRegistrations.push(
+          /** @type {Readonly<Record<string, unknown>>} */ (
+            deepFreeze({
+              name: registration.name,
+              description: registration.description,
+              parameters: registration.parameters,
+              pluginId: registration.pluginId,
+              instanceEpoch: registration.instanceEpoch,
+            })
+          ),
+        );
       }
       emit('capability_granted', {
         decisionId: recorded.decisionId,
@@ -688,6 +742,35 @@ export function createKernelSupervisor(options) {
       circuitFailureForTrap(trapClass);
     }
 
+    if (trapClass === null && keepAliveOnComplete) {
+      state = 'live';
+      const current = arena.snapshot();
+      const registrations = current
+        .filter((entry) => entry.kind === 'tool')
+        .map((entry) => entry.key);
+      return /** @type {KernelRunResult} */ (
+        deepFreeze({
+          backend: backend.name,
+          backendVersion: backend.version,
+          runtimeDigest: backend.runtimeDigest,
+          instanceId,
+          pluginId: identity.pluginId,
+          instanceEpoch: identity.instanceEpoch,
+          artifactDigest,
+          outcome: 'complete',
+          trapClass: null,
+          live: true,
+          disposed: false,
+          exitObserved: false,
+          retainedResources: registrations.length,
+          committedBeforeTrap: [],
+          finalRegistrations: registrations,
+          capabilityDecisionIds: journal.snapshot().map((entry) => entry.decisionId),
+          traces: Object.freeze([...traces]),
+        })
+      );
+    }
+
     const cleanup = await disposeInternal(trapClass === null ? 'complete' : trapClass);
     if (timedOut) {
       // A backend that failed to stop within the deadline is not trusted to settle its
@@ -708,6 +791,7 @@ export function createKernelSupervisor(options) {
         artifactDigest,
         outcome: trapClass === null ? 'complete' : 'trap',
         trapClass,
+        live: false,
         disposed: cleanup.disposed,
         exitObserved: cleanup.exitObserved,
         retainedResources: cleanup.retainedResources,
@@ -722,10 +806,183 @@ export function createKernelSupervisor(options) {
     return runResult;
   }
 
+  /**
+   * @param {string} trapClass
+   */
+  async function trapAndDispose(trapClass) {
+    if (state === 'trapped' || state === 'quarantined' || state === 'disposed') {
+      return;
+    }
+    state = 'trapped';
+    emit('guest_trap', {
+      trapClass,
+      code: trapClass === 'protocol' ? 'E_SCHEMA_INVALID' : 'E_TRAP_DESTROYED',
+      stage: trapClass === 'protocol' ? 'kernel' : 'policy',
+    });
+    circuitFailureForTrap(trapClass);
+    await disposeInternal(trapClass);
+  }
+
+  /**
+   * Invoke one registered guest tool while the persistent session is live. The host
+   * journals a decision for the exact registered tool before the guest call effect; a
+   * terminal guest outcome traps and disposes the instance and can never be resumed.
+   *
+   * @param {string} method
+   * @param {unknown} params
+   * @returns {Promise<KernelHostCall>}
+   */
+  async function invoke(method, params) {
+    if (typeof method !== 'string' || !HOST_CALL_METHOD_SET.has(method)) {
+      return Object.freeze({ ok: false, code: 'E_SCHEMA_INVALID', decisionId: null });
+    }
+    if (state !== 'live') {
+      return Object.freeze({ ok: false, code: 'E_TRAP_DESTROYED', decisionId: null });
+    }
+    if (inFlight >= limits.maxInflightHostCalls) {
+      return Object.freeze({ ok: false, code: 'E_BACKPRESSURE', decisionId: null });
+    }
+    if (!isPlainObject(params)) {
+      return Object.freeze({ ok: false, code: 'E_SCHEMA_INVALID', decisionId: null });
+    }
+    let request;
+    try {
+      const record = readSdkPayloadObject(params, 'kernel host call params');
+      for (const key of Object.keys(record)) {
+        if (!HOST_CALL_PARAM_KEYS.has(key)) {
+          throw kernelFail(`kernel host call params.${key}`, 'is not a permitted field', key);
+        }
+      }
+      for (const key of HOST_CALL_REQUIRED_KEYS) {
+        if (!Object.prototype.hasOwnProperty.call(record, key)) {
+          throw kernelFail(`kernel host call params.${key}`, 'is required', undefined);
+        }
+      }
+      const name = record.name;
+      if (typeof name !== 'string' || !TOOL_NAME_PATTERN.test(name)) {
+        throw kernelFail('kernel host call params.name', 'must be a lowercase tool name', name);
+      }
+      request = Object.freeze({
+        name,
+        arguments: record.arguments === undefined ? Object.freeze({}) : record.arguments,
+      });
+    } catch {
+      return Object.freeze({ ok: false, code: 'E_SCHEMA_INVALID', decisionId: null });
+    }
+
+    const registered = toolRegistrations.some(
+      (entry) =>
+        entry.name === request.name &&
+        entry.pluginId === identity.pluginId &&
+        entry.instanceEpoch === identity.instanceEpoch,
+    );
+    if (!registered) {
+      const denial = journal.append(
+        createPolicyDecisionRecord('denied', `tool.call ${request.name}`),
+      );
+      emit('capability_denied', {
+        decisionId: denial.decisionId,
+        code: 'E_CAP_DENIED',
+        stage: 'policy',
+      });
+      return Object.freeze({
+        ok: false,
+        code: 'E_CAP_DENIED',
+        decisionId: denial.decisionId,
+      });
+    }
+
+    const decision = journal.append(
+      createPolicyDecisionRecord('granted', `tool.call ${request.name}`),
+    );
+    emit('capability_granted', {
+      decisionId: decision.decisionId,
+      stage: 'policy',
+    });
+
+    inFlight += 1;
+    try {
+      if (typeof backend.invoke !== 'function') {
+        await trapAndDispose('backend');
+        return Object.freeze({
+          ok: false,
+          code: 'E_TRAP_DESTROYED',
+          decisionId: decision.decisionId,
+        });
+      }
+      const encoded = encodeHostCall(method, request);
+      const outcome = await withDeadline(backend.invoke(method, encoded), limits.callTimeoutMs);
+      if (!isRecord(outcome) || typeof outcome.ok !== 'boolean') {
+        await trapAndDispose('protocol');
+        return Object.freeze({
+          ok: false,
+          code: 'E_SCHEMA_INVALID',
+          decisionId: decision.decisionId,
+        });
+      }
+      if (!outcome.ok) {
+        const code = typeof outcome.code === 'string' ? outcome.code : 'E_TRAP_DESTROYED';
+        if (code === 'E_TRAP_DESTROYED') {
+          await trapAndDispose('backend');
+        }
+        return Object.freeze({ ok: false, code, decisionId: decision.decisionId });
+      }
+      if (typeof outcome.result !== 'string') {
+        await trapAndDispose('protocol');
+        return Object.freeze({
+          ok: false,
+          code: 'E_SCHEMA_INVALID',
+          decisionId: decision.decisionId,
+        });
+      }
+      let decoded;
+      try {
+        decoded = decodeHostCallResponse(outcome.result, method);
+      } catch {
+        await trapAndDispose('protocol');
+        return Object.freeze({
+          ok: false,
+          code: 'E_SCHEMA_INVALID',
+          decisionId: decision.decisionId,
+        });
+      }
+      if (!decoded.ok) {
+        if (decoded.code === 'E_TRAP_DESTROYED' || decoded.code === 'E_GUEST_QUARANTINED') {
+          await trapAndDispose('backend');
+        }
+        return Object.freeze({
+          ok: false,
+          code: decoded.code,
+          message: decoded.message,
+          decisionId: decision.decisionId,
+        });
+      }
+      return Object.freeze({
+        ok: true,
+        result: decoded.result,
+        decisionId: decision.decisionId,
+      });
+    } catch (error) {
+      if (error instanceof DeadlineExceeded) {
+        await trapAndDispose('deadline');
+      } else {
+        await trapAndDispose('backend');
+      }
+      return Object.freeze({
+        ok: false,
+        code: 'E_TRAP_DESTROYED',
+        decisionId: decision.decisionId,
+      });
+    } finally {
+      inFlight -= 1;
+    }
+  }
+
   async function dispose() {
     if (runResult !== null) {
       return runResult;
     }
+    const wasLive = state === 'live';
     const cleanup = await disposeInternal('explicit_dispose');
     const decisionIds = journal.snapshot().map((entry) => entry.decisionId);
     return /** @type {KernelRunResult} */ (
@@ -737,8 +994,9 @@ export function createKernelSupervisor(options) {
         pluginId: identity.pluginId,
         instanceEpoch: identity.instanceEpoch,
         artifactDigest,
-        outcome: 'trap',
-        trapClass: 'backend',
+        outcome: wasLive ? 'complete' : 'trap',
+        trapClass: wasLive ? null : 'backend',
+        live: false,
         disposed: cleanup.disposed,
         exitObserved: cleanup.exitObserved,
         retainedResources: cleanup.retainedResources,
@@ -756,6 +1014,7 @@ export function createKernelSupervisor(options) {
   return Object.freeze({
     start,
     run,
+    invoke,
     dispose,
     snapshot: () =>
       /** @type {KernelSupervisorSnapshot} */ (
@@ -770,6 +1029,7 @@ export function createKernelSupervisor(options) {
           artifactDigest,
           decisions: journal.snapshot(),
           resources: arena.snapshot(),
+          toolRegistrations: Object.freeze([...toolRegistrations]),
           breaker: breaker.snapshot(),
           traces: Object.freeze([...traces]),
         })

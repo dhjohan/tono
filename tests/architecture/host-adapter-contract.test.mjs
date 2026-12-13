@@ -56,7 +56,7 @@ test('Phase F records all host invariants and runtime case boundaries', () => {
 
 test('Phase F contract remains explicitly unimplemented', () => {
   assert.match(roadmap, /Phase F host-adapter contract is frozen/);
-  assert.match(roadmap, /Implementation has not started/);
-  assert.match(roadmap, /Every\s+Phase F runtime case remains `not-run`/);
-  assert.match(agents, /no host-adapter code exists yet/);
+  assert.match(roadmap, /Implementation has started with the\s+persistent QuickJS host session/);
+  assert.match(roadmap, /every Phase F runtime case remains `not-run`/);
+  assert.match(agents, /no real pi host adapter exists yet/);
 });
