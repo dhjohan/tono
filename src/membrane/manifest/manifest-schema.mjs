@@ -1,6 +1,7 @@
 import { isAllDecimalDigitLabels, isIpHost, matchesDnsHostPattern } from '../dns-host.mjs';
 import { schemaFail } from '../schema-error.mjs';
 import { parseStrictJson } from '../json/strict-json.mjs';
+import { SECRET_HEADER_NAME_PATTERN, SECRET_REF_PATTERN } from '../secret-reference.mjs';
 import { canonicalJsonStringify, computeDigest, deepFreeze } from './canonical-json.mjs';
 
 /**
@@ -39,8 +40,6 @@ const IDENTIFIER_PATTERN = /^[a-z][a-z0-9-]{0,62}$/;
 const ENTRY_PATTERN = /^(?:[A-Za-z0-9._-]+\/)*[A-Za-z0-9._-]+\.(?:mjs|cjs)$/;
 const TOOL_NAME_PATTERN = /^[a-z][a-z0-9_]{0,63}$/;
 const SHA256_PATTERN = /^[0-9a-f]{64}$/;
-const HEADER_NAME_PATTERN = /^[A-Za-z0-9-]{1,64}$/;
-const SECRET_REF_PATTERN = /^[A-Z][A-Z0-9_]{0,63}$/;
 // Canonical decimal port spellings only: no leading zero, no zero value. `0443`, `00`,
 // and `0` are rejected rather than normalized to a canonical spelling.
 const PORT_PATTERN = /^[1-9][0-9]{0,4}$/;
@@ -656,7 +655,7 @@ function validateSecretHeaders(value, stage) {
     const headerName = readPattern(
       record.header,
       `${field} entry header`,
-      HEADER_NAME_PATTERN,
+      SECRET_HEADER_NAME_PATTERN,
       'must be a header name of 1-64 header-name characters',
       stage,
     );

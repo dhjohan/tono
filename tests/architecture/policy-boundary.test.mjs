@@ -56,6 +56,7 @@ const POLICY_SOURCE_FILES = [
   '../../src/membrane/policy/decision.mjs',
   '../../src/membrane/policy/disposer-arena.mjs',
   '../../src/membrane/policy/group-evaluation.mjs',
+  '../../src/membrane/policy/phantom-secret-proxy.mjs',
   '../../src/membrane/policy/tool-namespace.mjs',
   '../../src/membrane/policy/ui-decision.mjs',
   '../../src/membrane/policy/ui-frame-guard.mjs',
@@ -74,8 +75,10 @@ const ALLOWED_POLICY_IMPORTS = [
   '../sdk/capability-request.mjs',
   '../sdk/errors.mjs',
   '../sdk/json-payload.mjs',
+  '../sdk/sdk-dns-host.mjs',
   '../sdk/tool-register.mjs',
   '../sdk/ui-frame.mjs',
+  '../secret-reference.mjs',
 ];
 
 /** Forbidden in every policy source after comment stripping. */

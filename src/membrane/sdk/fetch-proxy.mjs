@@ -14,6 +14,7 @@
 
 import { deepFreeze } from '../manifest/canonical-json.mjs';
 import { sdkFail } from '../schema-error.mjs';
+import { SECRET_HEADER_NAME_PATTERN } from '../secret-reference.mjs';
 import { wireDenial } from './errors.mjs';
 import {
   isPlainObject,
@@ -43,7 +44,6 @@ const FETCH_METHOD_SET = new Set(FETCH_METHODS);
 const FETCH_REQUEST_KEYS = new Set(['url', 'method', 'headers', 'body', 'timeoutMs']);
 const FETCH_REQUEST_REQUIRED_KEYS = new Set(['url', 'method', 'timeoutMs']);
 const FETCH_RESPONSE_KEYS = new Set(['status', 'headers', 'body', 'decisionId']);
-const HEADER_NAME_PATTERN = /^[A-Za-z0-9-]{1,64}$/;
 const DECISION_ID_PATTERN = /^dec-[0-9a-f]{16}$/;
 const HTTPS_PROTOCOL = 'https:';
 const HTTPS_DEFAULT_PORT = 443;
@@ -244,7 +244,7 @@ function readHeaderRecord(value, field) {
   /** @type {Record<string, string>} */
   const headers = {};
   for (const key of Object.keys(value)) {
-    if (key.length > MAX_HEADER_NAME_LENGTH || !HEADER_NAME_PATTERN.test(key)) {
+    if (key.length > MAX_HEADER_NAME_LENGTH || !SECRET_HEADER_NAME_PATTERN.test(key)) {
       throw sdkFail(`${field}.${key}`, 'must be a header name of 1-64 header-name characters', key);
     }
     const headerValue = value[key];
