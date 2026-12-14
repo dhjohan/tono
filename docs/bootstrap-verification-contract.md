@@ -127,6 +127,10 @@ runtime rows and the full adversarial matrix remain `not-run`.
 
 The Phase F host-adapter contract is frozen in `docs/host-adapter-spec.md`. A real pi adapter
 and policy pack now exist under `src/membrane/host/` and `fixtures/host-adapter/`, and
+The protected startup harness now also verifies the wrapper-owned adapter import-closure
+manifest and canonical bundle digest before launch; an entrypoint digest alone is not the
+complete trusted-adapter boundary.
+
 `PI-HOST-ADAPTER-STARTUP` passes via `node scripts/bootstrap/host-adapter-run.mjs` on the
 retained target. That case proves managed startup, policy-digest binding, one adapter
 import/readiness, shutdown disposal, and zero canary/plugin-mount events.

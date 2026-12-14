@@ -101,6 +101,48 @@ testWithHost('the protected launch refuses a policy digest mismatch', () => {
   }
 });
 
+testWithHost('the protected launch verifies the full adapter import closure', () => {
+  const adapterPath = fileURLToPath(
+    new URL('../../src/membrane/host/pi-extension.mjs', import.meta.url),
+  );
+  const adapterDigest = readFileSync(
+    fileURLToPath(new URL('../../fixtures/host-adapter/pi-extension.sha256', import.meta.url)),
+    'utf8',
+  ).trim();
+  const bundleDigest = readFileSync(
+    fileURLToPath(new URL('../../fixtures/host-adapter/adapter-bundle.sha256', import.meta.url)),
+    'utf8',
+  ).trim();
+  const runRoot = join(tmpdir(), `tono-policy-launch-${randomUUID()}`);
+  try {
+    const plan = createProtectedPlan({
+      adapterPath,
+      expectedAdapterDigest: adapterDigest,
+      runId: createRunId(),
+      traceFile: join(runRoot, 'trace.jsonl'),
+      runRoot,
+      mode: 'help',
+      adapterBundle: {
+        manifestPath: fileURLToPath(
+          new URL('../../fixtures/host-adapter/adapter-bundle.json', import.meta.url),
+        ),
+        bundleDigest,
+      },
+      policyPack: {
+        manifestPath: MANIFEST_PATH,
+        lockPath: LOCK_PATH,
+        entryPath: ENTRY_PATH,
+        policyDigest: POLICY_DIGEST,
+        kernelBackend: 'quickjs',
+      },
+    });
+    assert.equal(plan.adapterBundleDigest, bundleDigest);
+    assert.equal(plan.protectedEnv.TONO_ADAPTER_BUNDLE_DIGEST, bundleDigest);
+  } finally {
+    rmSync(runRoot, { recursive: true, force: true });
+  }
+});
+
 testWithHost(
   'the protected launch requires a daemon path for wasmtime and rejects one for quickjs',
   () => {

@@ -197,6 +197,10 @@ async function main() {
   }
   const policyDigest = readFileSync(join(packRoot, 'policy.sha256'), 'utf8').trim();
   const adapterDigest = readFileSync(adapterDigestPath, 'utf8').trim();
+  const bundleDigest = readFileSync(
+    join(repoRoot, 'fixtures', 'host-adapter', 'adapter-bundle.sha256'),
+    'utf8',
+  ).trim();
   const backend = selectHostEvidenceBackend();
   const runId = createRunId();
   const safe = `${HOST_ADAPTER_STARTUP_CASE_ID.toLowerCase()}-${runId.replaceAll(':', '-')}`;
@@ -216,6 +220,10 @@ async function main() {
       runRoot,
       mode: 'rpc',
       environment: buildMinimalEnvironment(process.env, { PI_OFFLINE: '1' }),
+      adapterBundle: {
+        manifestPath: join(repoRoot, 'fixtures', 'host-adapter', 'adapter-bundle.json'),
+        bundleDigest,
+      },
       policyPack: {
         manifestPath: join(packRoot, 'membrane.manifest.json'),
         lockPath: join(packRoot, 'membrane.lock'),
@@ -255,6 +263,7 @@ async function main() {
     hostVersion: '1.8.0',
     policyDigest,
     adapterDigest,
+    adapterBundleDigest: bundleDigest,
     kernelBackend: backend.kind,
     counts: evaluation.counts,
     failures: evaluation.failures,

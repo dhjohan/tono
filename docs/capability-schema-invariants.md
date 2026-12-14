@@ -195,7 +195,7 @@ boundary, and nothing more.
 ## 6.8 Host-adapter invariants
 
 The Phase F host-adapter contract is frozen separately in `docs/host-adapter-spec.md` as
-`INV-HOST-001..010`. Those invariants cover the public pi surface, wrapper-owned adapter
+`INV-HOST-001..011`. Those invariants cover the public pi surface, wrapper-owned adapter
 inputs, persistent kernel sessions, policy-before-effect ordering, tool/event/UI mediation,
 egress/secrets, disposal, and public-API-only adapter composition. They are implementation
 requirements, not evidence: no Phase F runtime case passes until its real host harness does.

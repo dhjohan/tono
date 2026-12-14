@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 
 import { createPiExtensionEntrypoint } from './adapter.mjs';
 
-const adapterBytes = new Uint8Array(readFileSync(fileURLToPath(import.meta.url)));
+const adapterPath = fileURLToPath(import.meta.url);
+const adapterBytes = new Uint8Array(readFileSync(adapterPath));
 
-export default createPiExtensionEntrypoint(adapterBytes);
+export default createPiExtensionEntrypoint(adapterBytes, adapterPath);

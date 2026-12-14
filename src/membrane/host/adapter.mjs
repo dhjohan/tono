@@ -14,6 +14,7 @@
 import { readFileSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 
+import { verifyAdapterBundle } from '../../bootstrap/adapter-bundle.mjs';
 import { createTraceWriter } from '../../bootstrap/trace.mjs';
 import { createQuickJSBackend } from '../kernel/quickjs/backend.mjs';
 import { createKernelSupervisor } from '../kernel/supervisor.mjs';
@@ -35,6 +36,9 @@ const ENV_KEYS = new Set([
   'TONO_GUEST_ARTIFACT',
   'TONO_POLICY_DIGEST',
   'TONO_ADAPTER_DIGEST',
+  'TONO_ADAPTER_BUNDLE_ROOT',
+  'TONO_ADAPTER_BUNDLE_MANIFEST',
+  'TONO_ADAPTER_BUNDLE_DIGEST',
   'TONO_KERNEL_BACKEND',
   'TONO_KERNEL_DAEMON',
 ]);
@@ -216,6 +220,7 @@ export function readAdapterEnvironment(env) {
  * @param {{
  *   env: Record<string, string | undefined>,
  *   adapterBytes: Uint8Array,
+ *   entryPath?: string,
  *   backendFactory?: (environment: AdapterEnvironment) => import('../kernel/supervisor.mjs').KernelBackend,
  * }} input
  * @returns {AdapterConfig}
@@ -226,6 +231,40 @@ export function loadAdapterConfig(input) {
     adapterBytes: input.adapterBytes,
     expectedAdapterDigest: environment.adapterDigest,
   });
+  const bundleValues = [
+    input.env.TONO_ADAPTER_BUNDLE_ROOT,
+    input.env.TONO_ADAPTER_BUNDLE_MANIFEST,
+    input.env.TONO_ADAPTER_BUNDLE_DIGEST,
+  ];
+  const bundlePresent = bundleValues.filter((value) => value !== undefined).length;
+  if (bundlePresent !== 0 && bundlePresent !== bundleValues.length) {
+    throw policyFail(
+      'adapter env bundle fields',
+      'must be either all present or all absent',
+      String(bundlePresent),
+    );
+  }
+  if (bundlePresent === bundleValues.length) {
+    if (input.entryPath === undefined) {
+      throw policyFail(
+        'adapter entrypoint path',
+        'must be supplied when an adapter bundle is configured',
+        'missing',
+      );
+    }
+    verifyAdapterBundle({
+      root: readAbsolutePath(
+        /** @type {string} */ (input.env.TONO_ADAPTER_BUNDLE_ROOT),
+        'adapter env.TONO_ADAPTER_BUNDLE_ROOT',
+      ),
+      manifestPath: readAbsolutePath(
+        /** @type {string} */ (input.env.TONO_ADAPTER_BUNDLE_MANIFEST),
+        'adapter env.TONO_ADAPTER_BUNDLE_MANIFEST',
+      ),
+      entryPath: readAbsolutePath(input.entryPath, 'adapter entrypoint path'),
+      expectedBundleDigest: /** @type {string} */ (input.env.TONO_ADAPTER_BUNDLE_DIGEST),
+    });
+  }
   const policy = loadPolicyPack({
     manifestPath: environment.manifestPath,
     lockPath: environment.lockPath,
@@ -467,14 +506,15 @@ export async function activatePiAdapter(input) {
  * entrypoint while keeping the same wrapper-owned digest binding.
  *
  * @param {Uint8Array} adapterBytes
+ * @param {string} [entryPath] absolute entrypoint path for import-closure verification
  * @returns {(pi: any) => Promise<void>}
  */
-export function createPiExtensionEntrypoint(adapterBytes) {
+export function createPiExtensionEntrypoint(adapterBytes, entryPath) {
   if (!(adapterBytes instanceof Uint8Array) || adapterBytes.length === 0) {
     throw policyFail('adapter entrypoint bytes', 'must be a non-empty Uint8Array', 'type mismatch');
   }
   return async function membranePiHostAdapter(pi) {
-    const config = loadAdapterConfig({ env: process.env, adapterBytes });
+    const config = loadAdapterConfig({ env: process.env, adapterBytes, entryPath });
     await activatePiAdapter({ pi, config });
   };
 }

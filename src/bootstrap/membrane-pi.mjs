@@ -6,6 +6,7 @@ import { isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { loadPolicyPack } from '../membrane/host/policy-pack.mjs';
+import { verifyAdapterBundle } from './adapter-bundle.mjs';
 import { fail } from './bootstrap-error.mjs';
 import { readExpectedAdapterDigest } from './adapter-digest.mjs';
 import { buildMinimalEnvironment, forbiddenEnvironmentDiagnostic } from './environment.mjs';
@@ -140,6 +141,10 @@ function readExpectedAdapterDigestFile(expectedAdapterDigestPath) {
  * @property {'help' | 'rpc'} [mode]
  * @property {Record<string, string | undefined>} [environment]
  * @property {PolicyPackInput} [policyPack]
+ * @property {AdapterBundleInput} [adapterBundle]
+ * @typedef {Object} AdapterBundleInput
+ * @property {string} manifestPath
+ * @property {string} bundleDigest
  * @typedef {Object} PolicyPackInput
  * @property {string} manifestPath
  * @property {string} lockPath
@@ -166,6 +171,7 @@ function readExpectedAdapterDigestFile(expectedAdapterDigestPath) {
  * @property {string} traceFile
  * @property {'help' | 'rpc'} mode
  * @property {string | null} policyDigest
+ * @property {string | null} adapterBundleDigest
  * @property {string[]} protectedArgs
  * @property {Record<string, string>} protectedEnv
  */
@@ -207,6 +213,33 @@ export function createProtectedPlan(input) {
     fail('adapter-digest', expectedAdapterDigest, adapterDigest);
   }
 
+  let adapterBundle = null;
+  /** @type {string | null} */
+  let adapterBundleManifestPath = null;
+  if (input.adapterBundle !== undefined) {
+    const manifestPath = assertAbsolutePath(
+      input.adapterBundle.manifestPath,
+      'adapterBundle.manifestPath',
+    );
+    if (
+      typeof input.adapterBundle.bundleDigest !== 'string' ||
+      !/^[0-9a-f]{64}$/.test(input.adapterBundle.bundleDigest)
+    ) {
+      fail(
+        'adapter-bundle-digest',
+        'lowercase SHA-256 adapter bundle digest',
+        String(input.adapterBundle.bundleDigest),
+      );
+    }
+    adapterBundle = verifyAdapterBundle({
+      root: repoRoot,
+      manifestPath,
+      entryPath: adapterPath,
+      expectedBundleDigest: input.adapterBundle.bundleDigest,
+    });
+    adapterBundleManifestPath = manifestPath;
+  }
+
   if (expectedProtocolVersion !== MEMBRANE_BOOTSTRAP_PROTOCOL_VERSION) {
     fail('adapter-protocol', MEMBRANE_BOOTSTRAP_PROTOCOL_VERSION, expectedProtocolVersion);
   }
@@ -232,6 +265,11 @@ export function createProtectedPlan(input) {
   const adapterEnvironment = {
     TONO_ADAPTER_DIGEST: adapterDigest,
   };
+  if (adapterBundle !== null && adapterBundleManifestPath !== null) {
+    adapterEnvironment.TONO_ADAPTER_BUNDLE_ROOT = repoRoot;
+    adapterEnvironment.TONO_ADAPTER_BUNDLE_MANIFEST = adapterBundleManifestPath;
+    adapterEnvironment.TONO_ADAPTER_BUNDLE_DIGEST = adapterBundle.bundleDigest;
+  }
   /** @type {string[]} */
   const approvedToolNames = ['read'];
   let policyDigest = null;
@@ -339,6 +377,7 @@ export function createProtectedPlan(input) {
     traceFile,
     mode,
     policyDigest,
+    adapterBundleDigest: adapterBundle?.bundleDigest ?? null,
     protectedArgs,
     protectedEnv,
   };

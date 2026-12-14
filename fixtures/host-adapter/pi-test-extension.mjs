@@ -10,8 +10,9 @@ import { fileURLToPath } from 'node:url';
 import { createPiExtensionEntrypoint } from '../../src/membrane/host/adapter.mjs';
 import membraneFauxProvider from '../host-investigation/pi/faux-provider.mjs';
 
-const entrypointBytes = new Uint8Array(readFileSync(fileURLToPath(import.meta.url)));
-const membraneAdapter = createPiExtensionEntrypoint(entrypointBytes);
+const entrypointPath = fileURLToPath(import.meta.url);
+const entrypointBytes = new Uint8Array(readFileSync(entrypointPath));
+const membraneAdapter = createPiExtensionEntrypoint(entrypointBytes, entrypointPath);
 
 /**
  * @param {any} pi

@@ -7,10 +7,10 @@
 - Kernel contract: `docs/kernel-runtime-spec.md`
 - Policy contract: `docs/host-policy-spec.md`
 
-Implementation status (2026-12-14): wrapper-owned policy-pack ingestion, adapter digest
-binding, the real pi extension, session-start tool registration, result sanitation,
-protected startup/readiness/shutdown, and a real model-issued tool call through a public
-faux provider exist under `src/membrane/host/`, `fixtures/host-adapter/`, and
+Implementation status (2026-12-14): wrapper-owned policy-pack ingestion, full adapter
+import-closure verification, the real pi extension, session-start tool registration, result
+sanitation, protected startup/readiness/shutdown, and a real model-issued tool call through a
+public faux provider exist under `src/membrane/host/`, `fixtures/host-adapter/`, and
 `scripts/bootstrap/host-adapter*.mjs`. Both the QuickJS worker and the pinned Wasmtime daemon
 repeat the startup and tool-call smoke cases through real pi. The tool-call smoke case proves
 one approved guest tool round-trips through pi; it does not prove registration denials,
@@ -98,6 +98,9 @@ TONO_POLICY_LOCK
 TONO_GUEST_ARTIFACT
 TONO_POLICY_DIGEST
 TONO_ADAPTER_DIGEST
+TONO_ADAPTER_BUNDLE_ROOT
+TONO_ADAPTER_BUNDLE_MANIFEST
+TONO_ADAPTER_BUNDLE_DIGEST
 TONO_KERNEL_BACKEND
 TONO_KERNEL_DAEMON (Wasmtime only)
 ```
@@ -108,7 +111,12 @@ Rules:
 - Caller-supplied `PI_*` and `MEMBRANE_CALLER_*` values remain rejected by the wrapper.
 - The adapter rereads and revalidates the exact manifest, lockfile, and guest artifact.
 - The adapter computes the policy digest and compares it to `TONO_POLICY_DIGEST`.
-- The adapter verifies its own digest against `TONO_ADAPTER_DIGEST`.
+- The adapter verifies its own bytes against `TONO_ADAPTER_DIGEST`.
+- When the wrapper provides an adapter bundle, the adapter re-verifies every file in the
+  exact relative import closure of its own entrypoint and the canonical bundle digest.
+  Bundle fields are all-or-nothing; a partial bundle fails closed.
+- `TONO_ADAPTER_DIGEST` pins the entrypoint file; the bundle digest pins the full trusted
+  adapter module graph. Neither is a hermetic distribution or TOCTOU proof.
 - Missing, duplicate, unknown, or mismatched identity input fails closed before guest start.
 - Guest payloads can never modify these values.
 - Paths and environment values are never traced or returned to the guest.
@@ -309,6 +317,7 @@ payload is recorded.
 | `INV-HOST-008` | Egress is exact-allowlist, resolved-address-authorized, and secret substitution occurs only at the host boundary.                      |
 | `INV-HOST-009` | Trap/disposal settles pending work and sweeps zero host registrations; a stale epoch cannot be resumed.                                |
 | `INV-HOST-010` | The adapter uses only the pinned public pi API and never patches host code or depends on internal modules.                             |
+| `INV-HOST-011` | The wrapper and adapter verify the exact adapter import closure and canonical bundle digest before guest start.                        |
 
 ## 15. Required Phase F evidence
 

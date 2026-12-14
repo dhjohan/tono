@@ -33,10 +33,10 @@ test('Phase F freezes wrapper identity and policy-before-effect ordering', () =>
 });
 
 test('Phase F records all host invariants and runtime case boundaries', () => {
-  for (let index = 1; index <= 10; index += 1) {
+  for (let index = 1; index <= 11; index += 1) {
     assert.match(spec, new RegExp(`INV-HOST-0${String(index).padStart(2, '0')}`));
   }
-  assert.match(invariants, /INV-HOST-001\.\.010/);
+  assert.match(invariants, /INV-HOST-001\.\.011/);
   for (const caseId of [
     'MI-TOOL-001',
     'MI-HOOK-001',

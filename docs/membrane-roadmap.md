@@ -396,7 +396,8 @@ bridges, trace additions, and `INV-HOST-001..010`. Implementation has started wi
 persistent host session (`start -> run -> live -> invoke -> dispose`) in the preferred
 QuickJS backend, the pinned Wasmtime daemon, and the shared supervisor. Both harnesses prove
 one booted guest serving a host-to-guest `tool.call` and disposing with zero retained
-resources. A real pi adapter now covers wrapper-owned policy-pack admission, digest binding,
+resources. A real pi adapter now covers wrapper-owned policy-pack admission, full adapter
+import-closure verification, digest binding,
 session-start tool registration, result sanitation, and protected startup/readiness/shutdown;
 `node scripts/bootstrap/host-adapter-run.mjs` passes on the retained pi target. A public
 faux-provider harness now drives one model-issued call to an approved guest tool through pi's
