@@ -123,7 +123,7 @@ renderer/network/secret/filesystem behavior, Tier 1 UI behavior, Tier 2, OS-sand
 confinement, production deployment, or any host support claim. The Phase D host-adapter
 runtime rows and the full adversarial matrix remain `not-run`.
 
-## Phase F host-adapter cases — startup harness implemented, runtime cases not-run
+## Phase F host-adapter cases — startup/tool/reload smoke implemented, adversarial cases not-run
 
 The Phase F host-adapter contract is frozen in `docs/host-adapter-spec.md`. A real pi adapter
 and policy pack now exist under `src/membrane/host/` and `fixtures/host-adapter/`, and
@@ -141,6 +141,18 @@ harness verifies both the guest result and the final assistant turn. The same st
 tool-call harnesses run with the pinned Wasmtime daemon via
 `TONO_EVIDENCE_KERNEL_BACKEND=wasmtime`. This is a positive smoke case only; it does not prove
 denial behavior or complete `MI-TOOL-001`.
+
+`PI-HOST-ADAPTER-RELOAD-ORDER` passes via
+`node scripts/bootstrap/host-adapter-reload-run.mjs reload` on Windows 11 x64 with Node.js
+`22.19.0`, through both QuickJS and Wasmtime. The harness requires the public reload command,
+an actual `ctx.reload()` lifecycle, disposal before reloaded readiness, model reselection, a
+new post-reload transcript turn, and epoched `membrane.host.evidence.v1` records. Both epochs
+must report observed backend exit, zero retained supervisor resources, no final registrations,
+and no trap class; the new epoch must not observe the old `kernel_echo` registration. Evaluator
+negative controls independently reject retained resources, stale registrations, bad epochs,
+missing exits, missing lifecycle records, and absent post-reload message growth. Ubuntu 24.04
+x64 reload evidence is `not-run`. This fixture-scoped smoke case is not general guest cleanup
+evidence and does not complete `PI-LIFECYCLE-RELOAD` or `MI-CRASH-001`.
 
 The following runtime cases remain `not-run`; they require real denial, hook, UI, crash, and
 network traffic through the protected pi launch:

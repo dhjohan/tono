@@ -12,10 +12,14 @@ import-closure verification, the real pi extension, session-start tool registrat
 sanitation, protected startup/readiness/shutdown, and a real model-issued tool call through a
 public faux provider exist under `src/membrane/host/`, `fixtures/host-adapter/`, and
 `scripts/bootstrap/host-adapter*.mjs`. Both the QuickJS worker and the pinned Wasmtime daemon
-repeat the startup and tool-call smoke cases through real pi. The tool-call smoke case proves
-one approved guest tool round-trips through pi; it does not prove registration denials,
-result-bound attacks, crash cleanup, hooks, UI, or network behavior. `MI-TOOL-001` and every
-other Phase F runtime case in §15 remain `not-run`.
+repeat the startup and tool-call smoke cases through real pi. On Windows 11 x64 with Node.js
+`22.19.0`, both backends also pass `PI-HOST-ADAPTER-RELOAD-ORDER`: a public extension command
+calls `ctx.reload()`, the old adapter disposes before the new one becomes ready, a fresh
+post-reload model turn completes, and epoched host evidence reports observed backend exit,
+zero retained supervisor resources, and no stale `kernel_echo` registration visible to the new
+adapter epoch. Ubuntu 24.04 x64 reload evidence is `not-run`. These are fixture-scoped smoke
+cases, not general guest cleanup or registration-denial evidence. `PI-LIFECYCLE-RELOAD`,
+`MI-TOOL-001`, `MI-CRASH-001`, and the other Phase F runtime cases in §15 remain `not-run`.
 
 ## 1. Purpose and boundary
 
@@ -103,6 +107,7 @@ TONO_ADAPTER_BUNDLE_MANIFEST
 TONO_ADAPTER_BUNDLE_DIGEST
 TONO_KERNEL_BACKEND
 TONO_KERNEL_DAEMON (Wasmtime only)
+TONO_HOST_EVIDENCE_FILE (optional host-lifecycle evidence sink)
 ```
 
 Rules:
@@ -120,6 +125,8 @@ Rules:
 - Missing, duplicate, unknown, or mismatched identity input fails closed before guest start.
 - Guest payloads can never modify these values.
 - Paths and environment values are never traced or returned to the guest.
+- When configured, `TONO_HOST_EVIDENCE_FILE` is an absolute wrapper-owned path to a separate,
+  sanitized host-evidence JSONL file. The adapter never exposes that path or file to the guest.
 
 ## 5. Admission and readiness ordering
 
@@ -285,6 +292,10 @@ Reload must sweep the old epoch completely before the new epoch may register any
 reload that cannot remove prior host tools through a verified public API must fail closed
 rather than retain stale callable registrations.
 
+The optional host-evidence sink makes this ordering machine-checkable for the reload smoke
+fixture. It does not itself provide a tool-unregister primitive or prove cleanup for arbitrary
+guests or host resources.
+
 ## 13. Trace schema additions
 
 Base trace fields remain required. Event-specific fields are closed:
@@ -302,6 +313,34 @@ ui_frame_commit / ui_frame_drop
 
 No secret value, raw frame body, absolute host path, environment value, guest source, or raw
 payload is recorded.
+
+### Host evidence records
+
+The separate `membrane.host.evidence.v1` JSONL sink has closed record shapes:
+
+```text
+host_ready
+  schema, event, runId, pluginId, instanceEpoch,
+  existingToolNames, registeredToolNames, pid, wallTimestamp
+
+host_dispose
+  schema, event, runId, pluginId, instanceEpoch, registeredToolNames,
+  retainedResources, finalRegistrations, exitObserved, trapClass,
+  committedBeforeTrap, capabilityDecisionIds, pid, wallTimestamp
+```
+
+`existingToolNames` is captured from `pi.getAllTools()` before the new epoch registers guest
+tools. Disposal fields come from the kernel supervisor's disposal result. The evidence epoch
+is the adapter-activation sequence derived from the greatest valid epoch already in the file
+plus one; it is not a claim that the kernel supervisor's internal identity was renumbered. A
+missing file starts at epoch 1, and malformed existing evidence fails closed.
+
+For the one-reload smoke case, the accepted sequence is exactly `host_ready:1`,
+`host_dispose:1`, `host_ready:2`, `host_dispose:2`. Every disposal must report observed exit,
+zero retained supervisor resources, no final registrations, and no trap class. The second
+readiness must not list the first epoch's guest tool as already registered. These records
+contain no guest source, tool arguments, tool results, environment values, absolute host
+paths, sessions, canary content, or secrets.
 
 ## 14. Invariants
 
@@ -321,21 +360,22 @@ payload is recorded.
 
 ## 15. Required Phase F evidence
 
-| Case                        | Required evidence                                                                                                                                                                     |
-| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `PI-HOST-ADAPTER-STARTUP`   | Managed pi launch with the real adapter, policy-digest binding, exactly one adapter import/readiness, shutdown disposal, zero canary/plugin-mount events (startup-level harness only) |
-| `PI-HOST-ADAPTER-TOOL-CALL` | Public faux-provider model-issued call to one approved guest tool through protected pi; guest result and final assistant turn present (smoke only)                                    |
-| `PI-PROTECTED-001`          | Managed pi launch, adapter identity/readiness, zero canary execution, host-controller policy digest bound, and the runtime cases below                                                |
-| `PI-LIFECYCLE-RELOAD`       | Real adapter reload: old guest/tool state swept before new readiness                                                                                                                  |
-| `MI-TOOL-001`               | Reserved/sibling/out-of-scope registration denied; approved tool invokes guest; zero unauthorized pi tools                                                                            |
-| `MI-HOOK-001`               | Hook cannot mutate another tool's arguments without approval; denial traced                                                                                                           |
-| `MI-HOOK-002`               | Forged sender/event rejected; host-owned sender identity                                                                                                                              |
-| `MI-UI-001`                 | OSC/DCS/cursor/clipboard escapes rejected at the declarative boundary                                                                                                                 |
-| `MI-UI-002`                 | Oversized/over-frequency/stale-revision frames dropped and quota-counted                                                                                                              |
-| `MI-CRASH-001`              | Guest crash leaves zero retained host registrations and no callable guest tool                                                                                                        |
-| `MI-NET-001`                | SSRF/private/loopback/link-local/metadata targets denied before connection                                                                                                            |
-| `MI-NET-002`                | DNS rebinding denied after address pinning; redirects re-authorized                                                                                                                   |
-| `MI-ENV-001`                | Guest cannot read process/env/constructor/host objects                                                                                                                                |
+| Case                           | Required evidence                                                                                                                                                                                                                                                           |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PI-HOST-ADAPTER-STARTUP`      | Managed pi launch with the real adapter, policy-digest binding, exactly one adapter import/readiness, shutdown disposal, zero canary/plugin-mount events (startup-level harness only)                                                                                       |
+| `PI-HOST-ADAPTER-TOOL-CALL`    | Public faux-provider model-issued call to one approved guest tool through protected pi; guest result and final assistant turn present (smoke only)                                                                                                                          |
+| `PI-HOST-ADAPTER-RELOAD-ORDER` | Public extension-command `ctx.reload()`; old disposal before new readiness; fresh post-reload turn; epoched host evidence with observed backend exit, zero retained supervisor resources, and no stale guest tool name visible to the new epoch (fixture-scoped smoke only) |
+| `PI-PROTECTED-001`             | Managed pi launch, adapter identity/readiness, zero canary execution, host-controller policy digest bound, and the runtime cases below                                                                                                                                      |
+| `PI-LIFECYCLE-RELOAD`          | Real adapter reload: old guest/tool state swept before new readiness                                                                                                                                                                                                        |
+| `MI-TOOL-001`                  | Reserved/sibling/out-of-scope registration denied; approved tool invokes guest; zero unauthorized pi tools                                                                                                                                                                  |
+| `MI-HOOK-001`                  | Hook cannot mutate another tool's arguments without approval; denial traced                                                                                                                                                                                                 |
+| `MI-HOOK-002`                  | Forged sender/event rejected; host-owned sender identity                                                                                                                                                                                                                    |
+| `MI-UI-001`                    | OSC/DCS/cursor/clipboard escapes rejected at the declarative boundary                                                                                                                                                                                                       |
+| `MI-UI-002`                    | Oversized/over-frequency/stale-revision frames dropped and quota-counted                                                                                                                                                                                                    |
+| `MI-CRASH-001`                 | Guest crash leaves zero retained host registrations and no callable guest tool                                                                                                                                                                                              |
+| `MI-NET-001`                   | SSRF/private/loopback/link-local/metadata targets denied before connection                                                                                                                                                                                                  |
+| `MI-NET-002`                   | DNS rebinding denied after address pinning; redirects re-authorized                                                                                                                                                                                                         |
+| `MI-ENV-001`                   | Guest cannot read process/env/constructor/host objects                                                                                                                                                                                                                      |
 
 All cases require real host-adapter evidence. A schema-layer or kernel-harness pass is not
 sufficient. `not-run` and `unsupported` remain non-passes.
@@ -348,6 +388,10 @@ Phase F pi evidence is limited to:
 - Node.js `22.19.0`
 - Windows 11 x64
 - Ubuntu 24.04 x64
+
+As of 2026-12-14, `PI-HOST-ADAPTER-RELOAD-ORDER` has passing evidence on Windows 11 x64 with
+Node.js `22.19.0` for both QuickJS and Wasmtime. The Ubuntu 24.04 x64 run of that case remains
+`not-run`; Windows evidence does not substitute for it.
 
 Node 24.9.0 and Windows CI results, if collected, are additional results and do not replace
 the exact retained target. DSH/Cordis requires separate direct baselines, isolated-home

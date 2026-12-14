@@ -1,0 +1,160 @@
+import assert from 'node:assert/strict';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+
+import {
+  appendHostEvidenceRecord,
+  parseHostEvidence,
+  readHostEvidenceFile,
+  validateHostEvidenceRecord,
+} from '../../src/membrane/host/host-evidence.mjs';
+
+const RUN_ID = 'v1:12345678-1234-4123-8123-123456789abc';
+const TIMESTAMP = '2026-12-14T00:00:00.000Z';
+
+function readyRecord(overrides = {}) {
+  return {
+    schema: 'membrane.host.evidence.v1',
+    event: 'host_ready',
+    runId: RUN_ID,
+    pluginId: 'host-adapter-fixture',
+    instanceEpoch: 1,
+    existingToolNames: ['read'],
+    registeredToolNames: ['kernel_echo'],
+    pid: 123,
+    wallTimestamp: TIMESTAMP,
+    ...overrides,
+  };
+}
+
+function disposeRecord(overrides = {}) {
+  return {
+    schema: 'membrane.host.evidence.v1',
+    event: 'host_dispose',
+    runId: RUN_ID,
+    pluginId: 'host-adapter-fixture',
+    instanceEpoch: 1,
+    registeredToolNames: ['kernel_echo'],
+    retainedResources: 0,
+    finalRegistrations: [],
+    exitObserved: true,
+    trapClass: null,
+    committedBeforeTrap: ['kernel_echo'],
+    capabilityDecisionIds: ['dec-0123456789abcdef'],
+    pid: 123,
+    wallTimestamp: TIMESTAMP,
+    ...overrides,
+  };
+}
+
+/**
+ * @param {(directory: string) => void} run
+ */
+function withTempDirectory(run) {
+  const directory = mkdtempSync(join(tmpdir(), 'tono-host-evidence-test-'));
+  try {
+    run(directory);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+test('host evidence validates closed ready and dispose records', () => {
+  const ready = validateHostEvidenceRecord(readyRecord());
+  const dispose = validateHostEvidenceRecord(disposeRecord());
+  assert.equal(ready.event, 'host_ready');
+  assert.equal(dispose.event, 'host_dispose');
+  assert.ok(Object.isFrozen(ready));
+  assert.ok(Object.isFrozen(dispose));
+  assert.ok(Object.isFrozen(ready.registeredToolNames));
+
+  for (const broken of [
+    null,
+    [],
+    readyRecord({ schema: 'other' }),
+    readyRecord({ event: 'guest_ready' }),
+    readyRecord({ runId: 'caller-supplied' }),
+    readyRecord({ instanceEpoch: 0 }),
+    readyRecord({ instanceEpoch: 1.5 }),
+    readyRecord({ existingToolNames: 'read' }),
+    readyRecord({ registeredToolNames: ['bad name'] }),
+    readyRecord({ pid: -1 }),
+    readyRecord({ wallTimestamp: 'not-a-time' }),
+    readyRecord({ arguments: { secret: 'value' } }),
+    disposeRecord({ retainedResources: -1 }),
+    disposeRecord({ exitObserved: 'yes' }),
+    disposeRecord({ trapClass: 'Fatal Trap' }),
+    disposeRecord({ capabilityDecisionIds: ['decision-1'] }),
+    disposeRecord({ environment: { SECRET: 'value' } }),
+  ]) {
+    assert.throws(() => validateHostEvidenceRecord(broken), TypeError);
+  }
+});
+
+test('host evidence parses JSONL strictly and rejects malformed or duplicate-key lines', () => {
+  const records = parseHostEvidence(
+    `${JSON.stringify(readyRecord())}\n${JSON.stringify(disposeRecord())}\n`,
+  );
+  assert.equal(records.length, 2);
+  assert.equal(records[0].event, 'host_ready');
+  assert.equal(records[1].event, 'host_dispose');
+  assert.deepEqual(parseHostEvidence('\n'), []);
+
+  assert.throws(() => parseHostEvidence('{"schema":'), /line 1 is not valid JSON/);
+  assert.throws(
+    () => parseHostEvidence('{"schema":"membrane.host.evidence.v1","schema":"other"}'),
+    /line 1 is not valid JSON/,
+  );
+  assert.throws(
+    () => parseHostEvidence(`${JSON.stringify(readyRecord({ instanceEpoch: 0 }))}\n`),
+    /line 1 is invalid/,
+  );
+});
+
+test('host evidence allocates monotonic epochs across complete and failed activations', () => {
+  withTempDirectory((directory) => {
+    const file = join(directory, 'evidence.jsonl');
+    assert.deepEqual(readHostEvidenceFile(file), { records: [], nextEpoch: 1 });
+
+    appendHostEvidenceRecord(file, readyRecord());
+    assert.equal(readHostEvidenceFile(file).nextEpoch, 2);
+    appendHostEvidenceRecord(file, disposeRecord());
+    assert.equal(readHostEvidenceFile(file).nextEpoch, 2);
+    appendHostEvidenceRecord(file, readyRecord({ instanceEpoch: 2, existingToolNames: ['read'] }));
+    assert.equal(readHostEvidenceFile(file).nextEpoch, 3);
+
+    const failedOnly = join(directory, 'failed-only.jsonl');
+    appendHostEvidenceRecord(failedOnly, disposeRecord());
+    assert.equal(readHostEvidenceFile(failedOnly).nextEpoch, 2);
+
+    const malformed = join(directory, 'malformed.jsonl');
+    writeFileSync(malformed, '{"schema":', 'utf8');
+    assert.throws(() => readHostEvidenceFile(malformed), /not valid JSON/);
+  });
+});
+
+test('host evidence rejects invalid or oversized appends without creating a pass artifact', () => {
+  withTempDirectory((directory) => {
+    const invalid = join(directory, 'invalid.jsonl');
+    assert.throws(
+      () => appendHostEvidenceRecord(invalid, readyRecord({ toolArguments: ['secret'] })),
+      /not permitted/,
+    );
+    assert.equal(existsSync(invalid), false);
+
+    const oversized = join(directory, 'oversized.jsonl');
+    const record = disposeRecord({
+      committedBeforeTrap: Array.from({ length: 1024 }, () => 'a'.repeat(128)),
+    });
+    assert.throws(() => appendHostEvidenceRecord(oversized, record), /record cap/);
+    assert.equal(existsSync(oversized), false);
+
+    const valid = join(directory, 'valid.jsonl');
+    appendHostEvidenceRecord(valid, readyRecord());
+    const lines = readFileSync(valid, 'utf8').trim().split('\n');
+    assert.equal(lines.length, 1);
+    assert.equal(JSON.parse(lines[0]).event, 'host_ready');
+  });
+});

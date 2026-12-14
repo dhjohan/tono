@@ -51,12 +51,16 @@ test('Phase F records all host invariants and runtime case boundaries', () => {
     assert.ok(spec.includes(caseId), `host-adapter spec missing ${caseId}`);
     assert.ok(contract.includes(caseId), `contract missing ${caseId}`);
   }
-  assert.match(contract, /Phase F host-adapter cases — startup harness implemented/);
+  assert.match(contract, /Phase F host-adapter cases — startup\/tool\/reload smoke implemented/);
+  assert.match(contract, /PI-HOST-ADAPTER-RELOAD-ORDER/);
+  assert.match(spec, /PI-HOST-ADAPTER-RELOAD-ORDER/);
+  assert.match(spec, /TONO_HOST_EVIDENCE_FILE/);
 });
 
 test('Phase F runtime cases remain explicitly not-run', () => {
   assert.match(roadmap, /Phase F host-adapter contract is frozen/);
   assert.match(roadmap, /Implementation has started with the\s+persistent host session/);
   assert.match(roadmap, /network behavior remain `not-run`/);
+  assert.match(roadmap, /Ubuntu 24\.04 x64 reload evidence is\s+`not-run`/);
   assert.match(agents, /tool-call smoke case is not `MI-TOOL-001`/);
 });

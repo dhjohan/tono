@@ -16,6 +16,20 @@ const MANIFEST_PATH = join(REPO_ROOT, 'fixtures', 'host-adapter', 'adapter-bundl
 const DIGEST_PATH = join(REPO_ROOT, 'fixtures', 'host-adapter', 'adapter-bundle.sha256');
 const ENTRY_PATH = join(REPO_ROOT, 'src', 'membrane', 'host', 'pi-extension.mjs');
 const BUNDLE_DIGEST = readFileSync(DIGEST_PATH, 'utf8').trim();
+const TEST_MANIFEST_PATH = join(
+  REPO_ROOT,
+  'fixtures',
+  'host-adapter',
+  'pi-test-adapter-bundle.json',
+);
+const TEST_DIGEST_PATH = join(
+  REPO_ROOT,
+  'fixtures',
+  'host-adapter',
+  'pi-test-adapter-bundle.sha256',
+);
+const TEST_ENTRY_PATH = join(REPO_ROOT, 'fixtures', 'host-adapter', 'pi-test-extension.mjs');
+const TEST_BUNDLE_DIGEST = readFileSync(TEST_DIGEST_PATH, 'utf8').trim();
 
 test('the committed adapter bundle covers the exact entrypoint closure', () => {
   const manifest = JSON.parse(readFileSync(MANIFEST_PATH, 'utf8'));
@@ -31,6 +45,24 @@ test('the committed adapter bundle covers the exact entrypoint closure', () => {
   assert.equal(verification.bundleDigest, BUNDLE_DIGEST);
   assert.ok(verification.files.includes('src/membrane/kernel/quickjs/worker.mjs'));
   assert.ok(verification.files.includes('src/membrane/host/adapter.mjs'));
+  assert.ok(verification.files.includes('src/membrane/host/host-evidence.mjs'));
+});
+
+test('the test adapter bundle covers the exact reload fixture entrypoint closure', () => {
+  const manifest = JSON.parse(readFileSync(TEST_MANIFEST_PATH, 'utf8'));
+  assert.equal(manifest.schema, 'membrane.adapter-bundle.v1');
+  assert.equal(manifest.entry, 'fixtures/host-adapter/pi-test-extension.mjs');
+  assert.equal(computeAdapterBundleDigest(manifest.entry, manifest.files), TEST_BUNDLE_DIGEST);
+  const verification = verifyAdapterBundle({
+    root: REPO_ROOT,
+    manifestPath: TEST_MANIFEST_PATH,
+    entryPath: TEST_ENTRY_PATH,
+    expectedBundleDigest: TEST_BUNDLE_DIGEST,
+  });
+  assert.equal(verification.bundleDigest, TEST_BUNDLE_DIGEST);
+  assert.ok(verification.files.includes('fixtures/host-adapter/pi-test-extension.mjs'));
+  assert.ok(verification.files.includes('fixtures/host-investigation/pi/faux-provider.mjs'));
+  assert.ok(verification.files.includes('src/membrane/host/host-evidence.mjs'));
 });
 
 test('a manifest that omits a closure module fails closed', () => {

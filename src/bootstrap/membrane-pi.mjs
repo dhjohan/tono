@@ -139,6 +139,7 @@ function readExpectedAdapterDigestFile(expectedAdapterDigestPath) {
  * @property {string} [expectedAdapterDigestPath]
  * @property {string} [runRoot]
  * @property {'help' | 'rpc'} [mode]
+ * @property {string} [hostEvidencePath]
  * @property {Record<string, string | undefined>} [environment]
  * @property {PolicyPackInput} [policyPack]
  * @property {AdapterBundleInput} [adapterBundle]
@@ -172,6 +173,7 @@ function readExpectedAdapterDigestFile(expectedAdapterDigestPath) {
  * @property {'help' | 'rpc'} mode
  * @property {string | null} policyDigest
  * @property {string | null} adapterBundleDigest
+ * @property {string | null} hostEvidencePath
  * @property {string[]} protectedArgs
  * @property {Record<string, string>} protectedEnv
  */
@@ -261,10 +263,19 @@ export function createProtectedPlan(input) {
   mkdirSync(agentDir, { recursive: true });
   mkdirSync(sessionDir, { recursive: true });
 
+  /** @type {string | null} */
+  let hostEvidencePath = null;
+  if (input.hostEvidencePath !== undefined) {
+    hostEvidencePath = assertAbsolutePath(input.hostEvidencePath, 'hostEvidencePath');
+  }
+
   /** @type {Record<string, string>} */
   const adapterEnvironment = {
     TONO_ADAPTER_DIGEST: adapterDigest,
   };
+  if (hostEvidencePath !== null) {
+    adapterEnvironment.TONO_HOST_EVIDENCE_FILE = hostEvidencePath;
+  }
   if (adapterBundle !== null && adapterBundleManifestPath !== null) {
     adapterEnvironment.TONO_ADAPTER_BUNDLE_ROOT = repoRoot;
     adapterEnvironment.TONO_ADAPTER_BUNDLE_MANIFEST = adapterBundleManifestPath;
@@ -378,6 +389,7 @@ export function createProtectedPlan(input) {
     mode,
     policyDigest,
     adapterBundleDigest: adapterBundle?.bundleDigest ?? null,
+    hostEvidencePath,
     protectedArgs,
     protectedEnv,
   };
