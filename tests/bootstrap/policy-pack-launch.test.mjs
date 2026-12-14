@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { rmSync, readFileSync } from 'node:fs';
+import { existsSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -23,6 +23,11 @@ const preflight = runMountPreflight({
   lockfileText: readFileSync(LOCK_PATH, 'utf8'),
   entryBytes: new Uint8Array(readFileSync(ENTRY_PATH)),
 });
+const HOST_INSTALLED = existsSync(
+  fileURLToPath(new URL('../../fixtures/host-investigation/pi/node_modules', import.meta.url)),
+);
+const testWithHost = HOST_INSTALLED ? test : test.skip;
+
 const POLICY_DIGEST = computePolicyDigest({
   pluginId: /** @type {string} */ (preflight.manifest.pluginId),
   version: /** @type {string} */ (preflight.manifest.version),
@@ -33,7 +38,7 @@ const POLICY_DIGEST = computePolicyDigest({
   approvalId: /** @type {string} */ (preflight.lockEntry.approvalId),
 });
 
-test('the protected launch binds wrapper-owned policy paths and digests', () => {
+testWithHost('the protected launch binds wrapper-owned policy paths and digests', () => {
   const { adapterPath, adapterDigestPath } = getDefaultAdapterPaths();
   const runRoot = join(tmpdir(), `tono-policy-launch-${randomUUID()}`);
   try {
@@ -65,7 +70,7 @@ test('the protected launch binds wrapper-owned policy paths and digests', () => 
   }
 });
 
-test('the protected launch refuses a policy digest mismatch', () => {
+testWithHost('the protected launch refuses a policy digest mismatch', () => {
   const { adapterPath, adapterDigestPath } = getDefaultAdapterPaths();
   const runRoot = join(tmpdir(), `tono-policy-launch-${randomUUID()}`);
   try {
@@ -93,47 +98,50 @@ test('the protected launch refuses a policy digest mismatch', () => {
   }
 });
 
-test('the protected launch requires a daemon path for wasmtime and rejects one for quickjs', () => {
-  const { adapterPath, adapterDigestPath } = getDefaultAdapterPaths();
-  const runRoot = join(tmpdir(), `tono-policy-launch-${randomUUID()}`);
-  try {
-    const base = /** @type {Parameters<typeof createProtectedPlan>[0]} */ ({
-      adapterPath,
-      expectedAdapterDigestPath: adapterDigestPath,
-      runId: createRunId(),
-      traceFile: join(runRoot, 'trace.jsonl'),
-      runRoot,
-      mode: 'help',
-      policyPack: {
-        manifestPath: MANIFEST_PATH,
-        lockPath: LOCK_PATH,
-        entryPath: ENTRY_PATH,
-        policyDigest: POLICY_DIGEST,
-        kernelBackend: 'wasmtime',
-      },
-    });
-    assert.throws(() => createProtectedPlan(base), /absolute Wasmtime daemon path/);
-    assert.throws(
-      () =>
-        createProtectedPlan({
-          adapterPath,
-          expectedAdapterDigestPath: adapterDigestPath,
-          runId: createRunId(),
-          traceFile: join(runRoot, 'trace.jsonl'),
-          runRoot,
-          mode: 'help',
-          policyPack: {
-            manifestPath: MANIFEST_PATH,
-            lockPath: LOCK_PATH,
-            entryPath: ENTRY_PATH,
-            policyDigest: POLICY_DIGEST,
-            kernelBackend: 'quickjs',
-            kernelDaemon: join(PACK_ROOT, 'daemon'),
-          },
-        }),
-      /no Wasmtime daemon for the quickjs backend/,
-    );
-  } finally {
-    rmSync(runRoot, { recursive: true, force: true });
-  }
-});
+testWithHost(
+  'the protected launch requires a daemon path for wasmtime and rejects one for quickjs',
+  () => {
+    const { adapterPath, adapterDigestPath } = getDefaultAdapterPaths();
+    const runRoot = join(tmpdir(), `tono-policy-launch-${randomUUID()}`);
+    try {
+      const base = /** @type {Parameters<typeof createProtectedPlan>[0]} */ ({
+        adapterPath,
+        expectedAdapterDigestPath: adapterDigestPath,
+        runId: createRunId(),
+        traceFile: join(runRoot, 'trace.jsonl'),
+        runRoot,
+        mode: 'help',
+        policyPack: {
+          manifestPath: MANIFEST_PATH,
+          lockPath: LOCK_PATH,
+          entryPath: ENTRY_PATH,
+          policyDigest: POLICY_DIGEST,
+          kernelBackend: 'wasmtime',
+        },
+      });
+      assert.throws(() => createProtectedPlan(base), /absolute Wasmtime daemon path/);
+      assert.throws(
+        () =>
+          createProtectedPlan({
+            adapterPath,
+            expectedAdapterDigestPath: adapterDigestPath,
+            runId: createRunId(),
+            traceFile: join(runRoot, 'trace.jsonl'),
+            runRoot,
+            mode: 'help',
+            policyPack: {
+              manifestPath: MANIFEST_PATH,
+              lockPath: LOCK_PATH,
+              entryPath: ENTRY_PATH,
+              policyDigest: POLICY_DIGEST,
+              kernelBackend: 'quickjs',
+              kernelDaemon: join(PACK_ROOT, 'daemon'),
+            },
+          }),
+        /no Wasmtime daemon for the quickjs backend/,
+      );
+    } finally {
+      rmSync(runRoot, { recursive: true, force: true });
+    }
+  },
+);
