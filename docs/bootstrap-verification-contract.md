@@ -143,16 +143,19 @@ tool-call harnesses run with the pinned Wasmtime daemon via
 denial behavior or complete `MI-TOOL-001`.
 
 `PI-HOST-ADAPTER-RELOAD-ORDER` passes via
-`node scripts/bootstrap/host-adapter-reload-run.mjs reload` on Windows 11 x64 with Node.js
-`22.19.0`, through both QuickJS and Wasmtime. The harness requires the public reload command,
-an actual `ctx.reload()` lifecycle, disposal before reloaded readiness, model reselection, a
-new post-reload transcript turn, and epoched `membrane.host.evidence.v1` records. Both epochs
-must report observed backend exit, zero retained supervisor resources, no final registrations,
-and no trap class; the new epoch must not observe the old `kernel_echo` registration. Evaluator
-negative controls independently reject retained resources, stale registrations, bad epochs,
-missing exits, missing lifecycle records, and absent post-reload message growth. Ubuntu 24.04
-x64 reload evidence is `not-run`. This fixture-scoped smoke case is not general guest cleanup
-evidence and does not complete `PI-LIFECYCLE-RELOAD` or `MI-CRASH-001`.
+`node scripts/bootstrap/host-adapter-reload-run.mjs reload` on Windows 11 x64 and Ubuntu
+24.04 x64 with Node.js `22.19.0`, through both QuickJS and Wasmtime. The harness requires the
+public reload command, an actual `ctx.reload()` lifecycle, disposal before reloaded readiness,
+model reselection, a new post-reload transcript turn, and epoched `membrane.host.evidence.v1`
+records. Both epochs must report observed backend exit, zero retained supervisor resources, no
+final registrations, and no trap class; the new epoch must not observe the old `kernel_echo`
+registration. Evaluator negative controls independently reject retained resources, stale
+registrations, bad epochs, missing exits, missing lifecycle records, and absent post-reload
+message growth. Passing cases: Windows QuickJS `PI-HOST-ADAPTER-RELOAD-ORDER-83084054`,
+Windows Wasmtime `PI-HOST-ADAPTER-RELOAD-ORDER-c0013d21`, Ubuntu CI QuickJS
+`PI-HOST-ADAPTER-RELOAD-ORDER-3c2e3f89`, Ubuntu CI Wasmtime
+`PI-HOST-ADAPTER-RELOAD-ORDER-991a4d2b`. This fixture-scoped smoke case is not general guest
+cleanup evidence and does not complete `PI-LIFECYCLE-RELOAD` or `MI-CRASH-001`.
 
 The following runtime cases remain `not-run`; they require real denial, hook, UI, crash, and
 network traffic through the protected pi launch:

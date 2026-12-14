@@ -12,14 +12,18 @@ import-closure verification, the real pi extension, session-start tool registrat
 sanitation, protected startup/readiness/shutdown, and a real model-issued tool call through a
 public faux provider exist under `src/membrane/host/`, `fixtures/host-adapter/`, and
 `scripts/bootstrap/host-adapter*.mjs`. Both the QuickJS worker and the pinned Wasmtime daemon
-repeat the startup and tool-call smoke cases through real pi. On Windows 11 x64 with Node.js
-`22.19.0`, both backends also pass `PI-HOST-ADAPTER-RELOAD-ORDER`: a public extension command
-calls `ctx.reload()`, the old adapter disposes before the new one becomes ready, a fresh
-post-reload model turn completes, and epoched host evidence reports observed backend exit,
-zero retained supervisor resources, and no stale `kernel_echo` registration visible to the new
-adapter epoch. Ubuntu 24.04 x64 reload evidence is `not-run`. These are fixture-scoped smoke
-cases, not general guest cleanup or registration-denial evidence. `PI-LIFECYCLE-RELOAD`,
-`MI-TOOL-001`, `MI-CRASH-001`, and the other Phase F runtime cases in §15 remain `not-run`.
+repeat the startup and tool-call smoke cases through real pi. On Windows 11 x64 and Ubuntu
+24.04 x64 with Node.js `22.19.0`, both backends also pass `PI-HOST-ADAPTER-RELOAD-ORDER`: a
+public extension command calls `ctx.reload()`, the old adapter disposes before the new one
+becomes ready, a fresh post-reload model turn completes, and epoched host evidence reports
+observed backend exit, zero retained supervisor resources, and no stale `kernel_echo`
+registration visible to the new adapter epoch. Windows evidence: QuickJS
+`PI-HOST-ADAPTER-RELOAD-ORDER-83084054`, Wasmtime `PI-HOST-ADAPTER-RELOAD-ORDER-c0013d21`.
+Ubuntu CI evidence (PR #53 run 49401917194): QuickJS
+`PI-HOST-ADAPTER-RELOAD-ORDER-3c2e3f89`, Wasmtime
+`PI-HOST-ADAPTER-RELOAD-ORDER-991a4d2b`. These are fixture-scoped smoke cases, not general
+guest cleanup or registration-denial evidence. `PI-LIFECYCLE-RELOAD`, `MI-TOOL-001`,
+`MI-CRASH-001`, and the other Phase F runtime cases in §15 remain `not-run`.
 
 ## 1. Purpose and boundary
 
@@ -389,9 +393,8 @@ Phase F pi evidence is limited to:
 - Windows 11 x64
 - Ubuntu 24.04 x64
 
-As of 2026-12-14, `PI-HOST-ADAPTER-RELOAD-ORDER` has passing evidence on Windows 11 x64 with
-Node.js `22.19.0` for both QuickJS and Wasmtime. The Ubuntu 24.04 x64 run of that case remains
-`not-run`; Windows evidence does not substitute for it.
+As of 2026-12-14, `PI-HOST-ADAPTER-RELOAD-ORDER` has passing evidence on Windows 11 x64 and
+Ubuntu 24.04 x64 with Node.js `22.19.0` for both QuickJS and Wasmtime.
 
 Node 24.9.0 and Windows CI results, if collected, are additional results and do not replace
 the exact retained target. DSH/Cordis requires separate direct baselines, isolated-home

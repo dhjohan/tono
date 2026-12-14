@@ -61,6 +61,6 @@ test('Phase F runtime cases remain explicitly not-run', () => {
   assert.match(roadmap, /Phase F host-adapter contract is frozen/);
   assert.match(roadmap, /Implementation has started with the\s+persistent host session/);
   assert.match(roadmap, /network behavior remain `not-run`/);
-  assert.match(roadmap, /Ubuntu 24\.04 x64 reload evidence is\s+`not-run`/);
+  assert.match(roadmap, /Windows 11 x64 and Ubuntu 24\.04 x64 with Node\.js `22\.19\.0`/);
   assert.match(agents, /tool-call smoke case is not `MI-TOOL-001`/);
 });
