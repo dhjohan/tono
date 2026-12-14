@@ -129,11 +129,15 @@ The Phase F host-adapter contract is frozen in `docs/host-adapter-spec.md`. A re
 and policy pack now exist under `src/membrane/host/` and `fixtures/host-adapter/`, and
 `PI-HOST-ADAPTER-STARTUP` passes via `node scripts/bootstrap/host-adapter-run.mjs` on the
 retained target. That case proves managed startup, policy-digest binding, one adapter
-import/readiness, shutdown disposal, and zero canary/plugin-mount events; it does not invoke
-a guest tool through pi.
+import/readiness, shutdown disposal, and zero canary/plugin-mount events.
 
-The following runtime cases remain `not-run`; they require real tool/hook/UI/network traffic
-through the protected pi launch:
+`PI-HOST-ADAPTER-TOOL-CALL` passes via `node scripts/bootstrap/host-adapter-tool-run.mjs`.
+A public faux provider emits a model-issued call to the approved `kernel_echo` tool, and the
+harness verifies both the guest result and the final assistant turn. This is a positive smoke
+case only; it does not prove denial behavior or complete `MI-TOOL-001`.
+
+The following runtime cases remain `not-run`; they require real denial, hook, UI, crash, and
+network traffic through the protected pi launch:
 
 ```text
 MI-ENV-001

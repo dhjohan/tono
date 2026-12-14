@@ -65,6 +65,9 @@ testWithHost('the protected launch binds wrapper-owned policy paths and digests'
     assert.equal(plan.protectedEnv.TONO_ADAPTER_DIGEST, plan.adapterDigest);
     assert.equal(plan.protectedEnv.TONO_KERNEL_BACKEND, 'quickjs');
     assert.equal(plan.protectedEnv.TONO_KERNEL_DAEMON, undefined);
+    const toolsFlag = plan.protectedArgs.indexOf('--tools');
+    assert.ok(toolsFlag >= 0);
+    assert.deepEqual(plan.protectedArgs[toolsFlag + 1].split(',').sort(), ['kernel_echo', 'read']);
   } finally {
     rmSync(runRoot, { recursive: true, force: true });
   }

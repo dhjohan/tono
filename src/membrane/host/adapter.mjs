@@ -460,3 +460,21 @@ export async function activatePiAdapter(input) {
     dispose,
   });
 }
+
+/**
+ * Build the pi extension factory for one exact entrypoint byte sequence. The production
+ * entrypoint passes its own module bytes; a trusted test harness can use a different
+ * entrypoint while keeping the same wrapper-owned digest binding.
+ *
+ * @param {Uint8Array} adapterBytes
+ * @returns {(pi: any) => Promise<void>}
+ */
+export function createPiExtensionEntrypoint(adapterBytes) {
+  if (!(adapterBytes instanceof Uint8Array) || adapterBytes.length === 0) {
+    throw policyFail('adapter entrypoint bytes', 'must be a non-empty Uint8Array', 'type mismatch');
+  }
+  return async function membranePiHostAdapter(pi) {
+    const config = loadAdapterConfig({ env: process.env, adapterBytes });
+    await activatePiAdapter({ pi, config });
+  };
+}

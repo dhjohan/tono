@@ -48,3 +48,5 @@ jobs:
         run: node scripts/bootstrap/lifecycle-run.mjs lifecycle
       - name: Run real host-adapter startup proof
         run: node scripts/bootstrap/host-adapter-run.mjs
+      - name: Run real pi tool-call smoke proof
+        run: node scripts/bootstrap/host-adapter-tool-run.mjs

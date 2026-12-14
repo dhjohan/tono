@@ -1,0 +1,261 @@
+/**
+ * Phase F real-tool-call smoke evidence.
+ *
+ * Loads the Membrane adapter and a public faux provider into one protected pi launch.
+ * The faux provider emits a model-issued `kernel_echo` call through pi's normal tool
+ * pipeline; the harness verifies the guest result and final assistant text.
+ *
+ * This does not cover reserved/sibling/out-of-scope registration denials, hooks, crash
+ * cleanup, or any other Phase F runtime case. `MI-TOOL-001` remains `not-run`.
+ */
+
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { once } from 'node:events';
+import { tmpdir } from 'node:os';
+import { join, relative, resolve } from 'node:path';
+import { createInterface } from 'node:readline';
+import { fileURLToPath } from 'node:url';
+
+import { buildMinimalEnvironment } from '../../src/bootstrap/environment.mjs';
+import { createProtectedPlan, startProtectedPi } from '../../src/bootstrap/membrane-pi.mjs';
+import { createRunId } from '../../src/bootstrap/trace.mjs';
+import { MODEL_ID, PROVIDER_ID } from '../../fixtures/host-investigation/pi/faux-provider.mjs';
+import {
+  evaluateToolCallEvidence,
+  findToolResultText,
+} from './host-adapter-tool-call-evidence.mjs';
+
+const repoRoot = resolve(fileURLToPath(new URL('../..', import.meta.url)));
+const rawReportDir = join(repoRoot, 'reports', 'bootstrap', 'raw');
+const packRoot = join(repoRoot, 'fixtures', 'host-adapter', 'policy-pack');
+const adapterPath = join(repoRoot, 'fixtures', 'host-adapter', 'pi-test-extension.mjs');
+const adapterDigestPath = join(repoRoot, 'fixtures', 'host-adapter', 'pi-test-extension.sha256');
+
+export const HOST_ADAPTER_TOOL_CASE_ID = 'PI-HOST-ADAPTER-TOOL-CALL';
+
+/**
+ * @typedef {import('node:child_process').ChildProcessWithoutNullStreams} RpcChild
+ * @typedef {{ send: (command: Record<string, unknown>) => Promise<Record<string, unknown>>, close: () => void }} RpcClient
+ */
+
+/**
+ * @param {RpcChild} child
+ * @returns {RpcClient}
+ */
+function createRpcClient(child) {
+  let nextId = 0;
+  /** @type {Map<string, { resolve: (value: Record<string, unknown>) => void; reject: (reason: Error) => void; timer: NodeJS.Timeout }>} */
+  const pending = new Map();
+  /** @type {string[]} */
+  const stderrChunks = [];
+  const lines = createInterface({ input: child.stdout });
+  lines.on('line', (line) => {
+    /** @type {unknown} */
+    let message;
+    try {
+      message = JSON.parse(line);
+    } catch {
+      return;
+    }
+    if (typeof message !== 'object' || message === null) {
+      return;
+    }
+    const record = /** @type {Record<string, unknown>} */ (message);
+    if (record.type === 'response' && typeof record.id === 'string') {
+      const request = pending.get(record.id);
+      if (request === undefined) {
+        return;
+      }
+      clearTimeout(request.timer);
+      pending.delete(record.id);
+      request.resolve(record);
+    }
+  });
+  child.stderr.setEncoding('utf8');
+  child.stderr.on('data', (chunk) => stderrChunks.push(String(chunk)));
+  child.once('error', (error) => {
+    for (const request of pending.values()) {
+      clearTimeout(request.timer);
+      request.reject(error);
+    }
+    pending.clear();
+  });
+  return {
+    /**
+     * @param {Record<string, unknown>} command
+     */
+    send(command) {
+      nextId += 1;
+      const id = String(nextId);
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          pending.delete(id);
+          reject(
+            new Error(
+              `timeout waiting for ${String(command.type)}; stderr=${stderrChunks.join('')}`,
+            ),
+          );
+        }, 30_000);
+        pending.set(id, { resolve, reject, timer });
+        child.stdin.write(`${JSON.stringify({ ...command, id })}\n`);
+      });
+    },
+    close() {
+      lines.close();
+    },
+  };
+}
+
+/**
+ * @param {RpcChild} child
+ */
+async function stopChild(child) {
+  if (child.exitCode !== null || child.signalCode !== null) {
+    return;
+  }
+  child.stdin.end();
+  await Promise.race([
+    once(child, 'close'),
+    new Promise((resolve) => {
+      setTimeout(resolve, 5000);
+    }),
+  ]);
+  if (child.exitCode === null && child.signalCode === null) {
+    child.kill('SIGKILL');
+    await Promise.race([
+      once(child, 'close'),
+      new Promise((resolve) => {
+        setTimeout(resolve, 5000);
+      }),
+    ]);
+  }
+}
+
+/**
+ * @param {Record<string, unknown>} response
+ * @param {string} command
+ */
+function requireSuccess(response, command) {
+  if (response.success !== true) {
+    throw new Error(`${command} failed: ${String(response.error)}`);
+  }
+  return response;
+}
+
+/**
+ * @param {RpcClient} rpc
+ */
+async function waitForIdle(rpc) {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const state = requireSuccess(await rpc.send({ type: 'get_state' }), 'get_state');
+    const data = /** @type {Record<string, unknown>} */ (state.data);
+    if (data.isStreaming === false) {
+      return data;
+    }
+    await new Promise((resolve) => {
+      setTimeout(resolve, 100);
+    });
+  }
+  throw new Error('pi did not become idle after the tool-call prompt');
+}
+
+async function main() {
+  const policyDigest = readFileSync(join(packRoot, 'policy.sha256'), 'utf8').trim();
+  const adapterDigest = readFileSync(adapterDigestPath, 'utf8').trim();
+  const runId = createRunId();
+  const safe = `${HOST_ADAPTER_TOOL_CASE_ID.toLowerCase()}-${runId.replaceAll(':', '-')}`;
+  const runRoot = mkdtempSync(join(tmpdir(), 'tono-host-tool-'));
+  const traceFile = join(rawReportDir, `${safe}.jsonl`);
+  mkdirSync(rawReportDir, { recursive: true });
+  /** @type {string | null} */
+  let errorMessage = null;
+  /** @type {string | null} */
+  let toolResultText = null;
+  let assistantText = '';
+  /** @type {RpcChild | null} */
+  let child = null;
+  /** @type {RpcClient | null} */
+  let rpc = null;
+  try {
+    const plan = createProtectedPlan({
+      adapterPath,
+      expectedAdapterDigest: adapterDigest,
+      runId,
+      traceFile,
+      runRoot,
+      mode: 'rpc',
+      environment: buildMinimalEnvironment(process.env, { PI_OFFLINE: '1' }),
+      policyPack: {
+        manifestPath: join(packRoot, 'membrane.manifest.json'),
+        lockPath: join(packRoot, 'membrane.lock'),
+        entryPath: join(packRoot, 'guest.mjs'),
+        policyDigest,
+        kernelBackend: 'quickjs',
+      },
+    });
+    child = /** @type {RpcChild} */ (startProtectedPi(plan));
+    rpc = createRpcClient(child);
+    requireSuccess(
+      await rpc.send({ type: 'set_model', provider: PROVIDER_ID, modelId: MODEL_ID }),
+      'set_model',
+    );
+    requireSuccess(
+      await rpc.send({ type: 'prompt', message: 'call the approved echo tool' }),
+      'prompt',
+    );
+    await waitForIdle(rpc);
+    const messages = requireSuccess(await rpc.send({ type: 'get_messages' }), 'get_messages');
+    toolResultText = findToolResultText(messages.data);
+    const last = requireSuccess(
+      await rpc.send({ type: 'get_last_assistant_text' }),
+      'get_last_assistant_text',
+    );
+    const lastData = /** @type {Record<string, unknown>} */ (last.data);
+    assistantText = typeof lastData.text === 'string' ? lastData.text : '';
+  } catch (error) {
+    errorMessage = error instanceof Error ? error.message : String(error);
+  } finally {
+    rpc?.close();
+    if (child !== null) {
+      await stopChild(child);
+    }
+    try {
+      rmSync(runRoot, { recursive: true, force: true });
+    } catch {
+      // Best-effort local cleanup; not guest cleanup evidence.
+    }
+  }
+
+  const evaluation = evaluateToolCallEvidence({ toolResultText, assistantText, errorMessage });
+  const report = {
+    schemaVersion: 1,
+    component: 'host-adapter-tool-call',
+    caseId: `${HOST_ADAPTER_TOOL_CASE_ID}-${randomUUID().slice(0, 8)}`,
+    status: evaluation.status,
+    policyDigest,
+    adapterDigest,
+    provider: PROVIDER_ID,
+    model: MODEL_ID,
+    toolResultText,
+    assistantText,
+    failures: evaluation.failures,
+    traceReference: relative(repoRoot, traceFile).replaceAll('\\', '/'),
+    notRunCases: ['MI-TOOL-001', 'MI-CRASH-001', 'MI-HOOK-001', 'MI-HOOK-002'],
+  };
+  writeFileSync(
+    join(rawReportDir, `${safe}.report.json`),
+    `${JSON.stringify(report, null, 2)}\n`,
+    'utf8',
+  );
+  process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+  return evaluation.status === 'pass' ? 0 : 1;
+}
+
+const isMainModule =
+  typeof process.argv[1] === 'string' &&
+  resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (isMainModule) {
+  process.exitCode = await main();
+}

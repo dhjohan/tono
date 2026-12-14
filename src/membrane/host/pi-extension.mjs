@@ -9,15 +9,8 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-import { activatePiAdapter, loadAdapterConfig } from './adapter.mjs';
+import { createPiExtensionEntrypoint } from './adapter.mjs';
 
 const adapterBytes = new Uint8Array(readFileSync(fileURLToPath(import.meta.url)));
 
-/**
- * @param {any} pi
- * @returns {Promise<void>}
- */
-export default async function membranePiHostAdapter(pi) {
-  const config = loadAdapterConfig({ env: process.env, adapterBytes });
-  await activatePiAdapter({ pi, config });
-}
+export default createPiExtensionEntrypoint(adapterBytes);

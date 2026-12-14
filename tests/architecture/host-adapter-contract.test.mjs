@@ -57,6 +57,6 @@ test('Phase F records all host invariants and runtime case boundaries', () => {
 test('Phase F runtime cases remain explicitly not-run', () => {
   assert.match(roadmap, /Phase F host-adapter contract is frozen/);
   assert.match(roadmap, /Implementation has started with the\s+persistent host session/);
-  assert.match(roadmap, /every Phase F runtime case remains `not-run`/);
-  assert.match(agents, /No Phase F runtime capability case passes yet/);
+  assert.match(roadmap, /network behavior remain `not-run`/);
+  assert.match(agents, /tool-call smoke case is not `MI-TOOL-001`/);
 });

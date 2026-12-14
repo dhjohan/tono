@@ -228,30 +228,12 @@ export function createProtectedPlan(input) {
   mkdirSync(agentDir, { recursive: true });
   mkdirSync(sessionDir, { recursive: true });
 
-  const protectedArgs = [
-    ...(mode === 'rpc' ? ['--mode', 'rpc'] : ['--help', '--no-session']),
-    '--no-extensions',
-    '--no-approve',
-    '--offline',
-    '--no-mcp',
-    '--no-skills',
-    '--no-prompt-templates',
-    '--no-themes',
-    '--no-context-files',
-    '--tools',
-    'read',
-    '--agent-dir',
-    agentDir,
-    '--session-dir',
-    sessionDir,
-    '--extension',
-    adapterPath,
-  ];
-
   /** @type {Record<string, string>} */
   const adapterEnvironment = {
     TONO_ADAPTER_DIGEST: adapterDigest,
   };
+  /** @type {string[]} */
+  const approvedToolNames = ['read'];
   let policyDigest = null;
   if (input.policyPack !== undefined) {
     const manifestPath = assertAbsolutePath(
@@ -299,7 +281,38 @@ export function createProtectedPlan(input) {
     if (kernelDaemon !== null) {
       adapterEnvironment.TONO_KERNEL_DAEMON = kernelDaemon;
     }
+    const tools = policy.capabilities.tools;
+    if (typeof tools === 'object' && tools !== null && !Array.isArray(tools)) {
+      const register = /** @type {Record<string, unknown>} */ (tools).register;
+      if (Array.isArray(register)) {
+        for (const name of register) {
+          if (typeof name === 'string' && !approvedToolNames.includes(name)) {
+            approvedToolNames.push(name);
+          }
+        }
+      }
+    }
   }
+
+  const protectedArgs = [
+    ...(mode === 'rpc' ? ['--mode', 'rpc'] : ['--help', '--no-session']),
+    '--no-extensions',
+    '--no-approve',
+    '--offline',
+    '--no-mcp',
+    '--no-skills',
+    '--no-prompt-templates',
+    '--no-themes',
+    '--no-context-files',
+    '--tools',
+    approvedToolNames.join(','),
+    '--agent-dir',
+    agentDir,
+    '--session-dir',
+    sessionDir,
+    '--extension',
+    adapterPath,
+  ];
 
   const protectedEnv = buildMinimalEnvironment(environment, {
     PI_OFFLINE: '1',
