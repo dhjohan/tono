@@ -65,6 +65,8 @@ jobs:
         run: rustup toolchain install 1.100.1 --profile minimal --component clippy,rustfmt
       - name: Install locked dependencies without lifecycle scripts
         run: npm ci
+      - name: Install pinned pi fixture without lifecycle scripts
+        run: npm ci --prefix fixtures/host-investigation/pi --ignore-scripts
       - name: Check Rust formatting
         run: cargo fmt --manifest-path runtime/wasmtime-daemon/Cargo.toml -- --check
       - name: Lint Rust with warnings denied
@@ -75,6 +77,14 @@ jobs:
         run: npm run kernel:wasmtime
       - name: Run cross-kernel parity evidence
         run: npm run kernel:parity
+      - name: Run real-pi Wasmtime startup evidence
+        env:
+          TONO_EVIDENCE_KERNEL_BACKEND: wasmtime
+        run: node scripts/bootstrap/host-adapter-run.mjs
+      - name: Run real-pi Wasmtime tool-call evidence
+        env:
+          TONO_EVIDENCE_KERNEL_BACKEND: wasmtime
+        run: node scripts/bootstrap/host-adapter-tool-run.mjs
 
   rust-audit:
     name: Rust dependency audit

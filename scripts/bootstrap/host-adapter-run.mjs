@@ -21,6 +21,7 @@ import { buildMinimalEnvironment } from '../../src/bootstrap/environment.mjs';
 import { createProtectedPlan, startProtectedPi } from '../../src/bootstrap/membrane-pi.mjs';
 import { createRunId, validateTraceEvent } from '../../src/bootstrap/trace.mjs';
 import { HOST_ADAPTER_IDENTITY } from '../../src/membrane/host/adapter.mjs';
+import { policyPackBackendOptions, selectHostEvidenceBackend } from './host-adapter-backend.mjs';
 
 const repoRoot = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const rawReportDir = join(repoRoot, 'reports', 'bootstrap', 'raw');
@@ -196,6 +197,7 @@ async function main() {
   }
   const policyDigest = readFileSync(join(packRoot, 'policy.sha256'), 'utf8').trim();
   const adapterDigest = readFileSync(adapterDigestPath, 'utf8').trim();
+  const backend = selectHostEvidenceBackend();
   const runId = createRunId();
   const safe = `${HOST_ADAPTER_STARTUP_CASE_ID.toLowerCase()}-${runId.replaceAll(':', '-')}`;
   const runRoot = mkdtempSync(join(tmpdir(), 'tono-host-adapter-'));
@@ -219,7 +221,7 @@ async function main() {
         lockPath: join(packRoot, 'membrane.lock'),
         entryPath: join(packRoot, 'guest.mjs'),
         policyDigest,
-        kernelBackend: 'quickjs',
+        ...policyPackBackendOptions(backend),
       },
     });
     const child = /** @type {RpcChild} */ (startProtectedPi(plan));
@@ -253,6 +255,7 @@ async function main() {
     hostVersion: '1.8.0',
     policyDigest,
     adapterDigest,
+    kernelBackend: backend.kind,
     counts: evaluation.counts,
     failures: evaluation.failures,
     traceReference: relative(repoRoot, traceFile).replaceAll('\\', '/'),

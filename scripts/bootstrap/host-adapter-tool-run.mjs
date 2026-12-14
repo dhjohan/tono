@@ -21,6 +21,7 @@ import { buildMinimalEnvironment } from '../../src/bootstrap/environment.mjs';
 import { createProtectedPlan, startProtectedPi } from '../../src/bootstrap/membrane-pi.mjs';
 import { createRunId } from '../../src/bootstrap/trace.mjs';
 import { MODEL_ID, PROVIDER_ID } from '../../fixtures/host-adapter/faux-ids.mjs';
+import { policyPackBackendOptions, selectHostEvidenceBackend } from './host-adapter-backend.mjs';
 import {
   evaluateToolCallEvidence,
   findToolResultText,
@@ -163,6 +164,7 @@ async function waitForIdle(rpc) {
 async function main() {
   const policyDigest = readFileSync(join(packRoot, 'policy.sha256'), 'utf8').trim();
   const adapterDigest = readFileSync(adapterDigestPath, 'utf8').trim();
+  const backend = selectHostEvidenceBackend();
   const runId = createRunId();
   const safe = `${HOST_ADAPTER_TOOL_CASE_ID.toLowerCase()}-${runId.replaceAll(':', '-')}`;
   const runRoot = mkdtempSync(join(tmpdir(), 'tono-host-tool-'));
@@ -191,7 +193,7 @@ async function main() {
         lockPath: join(packRoot, 'membrane.lock'),
         entryPath: join(packRoot, 'guest.mjs'),
         policyDigest,
-        kernelBackend: 'quickjs',
+        ...policyPackBackendOptions(backend),
       },
     });
     child = /** @type {RpcChild} */ (startProtectedPi(plan));
@@ -235,6 +237,7 @@ async function main() {
     status: evaluation.status,
     policyDigest,
     adapterDigest,
+    kernelBackend: backend.kind,
     provider: PROVIDER_ID,
     model: MODEL_ID,
     toolResultText,

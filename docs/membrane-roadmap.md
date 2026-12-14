@@ -400,9 +400,10 @@ resources. A real pi adapter now covers wrapper-owned policy-pack admission, dig
 session-start tool registration, result sanitation, and protected startup/readiness/shutdown;
 `node scripts/bootstrap/host-adapter-run.mjs` passes on the retained pi target. A public
 faux-provider harness now drives one model-issued call to an approved guest tool through pi's
-normal pipeline and verifies the guest result and final assistant turn. This is a smoke case,
-not `MI-TOOL-001`: registration denials, result-bound attacks, crash cleanup, hooks, UI, and
-network behavior remain `not-run`. The Phase E kernel harness, the persistent session, and the
+normal pipeline and verifies the guest result and final assistant turn. The startup and
+tool-call smoke cases run through both the QuickJS worker and the pinned Wasmtime daemon. This
+is a smoke case, not `MI-TOOL-001`: registration denials, result-bound attacks, crash cleanup,
+hooks, UI, and network behavior remain `not-run`. The Phase E kernel harness, the persistent session, and the
 startup/tool smoke harnesses are not runtime capability evidence. DSH/Cordis remains excluded
 pending its own reconnaissance and composition proof.
 

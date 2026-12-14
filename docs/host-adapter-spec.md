@@ -11,10 +11,11 @@ Implementation status (2026-12-14): wrapper-owned policy-pack ingestion, adapter
 binding, the real pi extension, session-start tool registration, result sanitation,
 protected startup/readiness/shutdown, and a real model-issued tool call through a public
 faux provider exist under `src/membrane/host/`, `fixtures/host-adapter/`, and
-`scripts/bootstrap/host-adapter*.mjs`. The tool-call smoke case proves one approved guest tool
-round-trips through pi; it does not prove registration denials, result-bound attacks, crash
-cleanup, hooks, UI, or network behavior. `MI-TOOL-001` and every other Phase F runtime case in
-§15 remain `not-run`.
+`scripts/bootstrap/host-adapter*.mjs`. Both the QuickJS worker and the pinned Wasmtime daemon
+repeat the startup and tool-call smoke cases through real pi. The tool-call smoke case proves
+one approved guest tool round-trips through pi; it does not prove registration denials,
+result-bound attacks, crash cleanup, hooks, UI, or network behavior. `MI-TOOL-001` and every
+other Phase F runtime case in §15 remain `not-run`.
 
 ## 1. Purpose and boundary
 

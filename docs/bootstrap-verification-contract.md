@@ -133,8 +133,10 @@ import/readiness, shutdown disposal, and zero canary/plugin-mount events.
 
 `PI-HOST-ADAPTER-TOOL-CALL` passes via `node scripts/bootstrap/host-adapter-tool-run.mjs`.
 A public faux provider emits a model-issued call to the approved `kernel_echo` tool, and the
-harness verifies both the guest result and the final assistant turn. This is a positive smoke
-case only; it does not prove denial behavior or complete `MI-TOOL-001`.
+harness verifies both the guest result and the final assistant turn. The same startup and
+tool-call harnesses run with the pinned Wasmtime daemon via
+`TONO_EVIDENCE_KERNEL_BACKEND=wasmtime`. This is a positive smoke case only; it does not prove
+denial behavior or complete `MI-TOOL-001`.
 
 The following runtime cases remain `not-run`; they require real denial, hook, UI, crash, and
 network traffic through the protected pi launch:
