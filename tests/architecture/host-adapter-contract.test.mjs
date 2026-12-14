@@ -51,12 +51,12 @@ test('Phase F records all host invariants and runtime case boundaries', () => {
     assert.ok(spec.includes(caseId), `host-adapter spec missing ${caseId}`);
     assert.ok(contract.includes(caseId), `contract missing ${caseId}`);
   }
-  assert.match(contract, /Phase F host-adapter cases — not yet implemented/);
+  assert.match(contract, /Phase F host-adapter cases — startup harness implemented/);
 });
 
-test('Phase F contract remains explicitly unimplemented', () => {
+test('Phase F runtime cases remain explicitly not-run', () => {
   assert.match(roadmap, /Phase F host-adapter contract is frozen/);
   assert.match(roadmap, /Implementation has started with the\s+persistent host session/);
   assert.match(roadmap, /every Phase F runtime case remains `not-run`/);
-  assert.match(agents, /no real pi host adapter exists yet/);
+  assert.match(agents, /No Phase F runtime capability case passes yet/);
 });

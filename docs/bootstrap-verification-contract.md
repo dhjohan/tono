@@ -123,11 +123,17 @@ renderer/network/secret/filesystem behavior, Tier 1 UI behavior, Tier 2, OS-sand
 confinement, production deployment, or any host support claim. The Phase D host-adapter
 runtime rows and the full adversarial matrix remain `not-run`.
 
-## Phase F host-adapter cases — not yet implemented
+## Phase F host-adapter cases — startup harness implemented, runtime cases not-run
 
-The Phase F host-adapter contract is frozen in `docs/host-adapter-spec.md`, but no real pi
-adapter exists yet. The following cases remain `not-run`; they require a real protected pi
-launch, a persistent kernel session, and the real public host bridge:
+The Phase F host-adapter contract is frozen in `docs/host-adapter-spec.md`. A real pi adapter
+and policy pack now exist under `src/membrane/host/` and `fixtures/host-adapter/`, and
+`PI-HOST-ADAPTER-STARTUP` passes via `node scripts/bootstrap/host-adapter-run.mjs` on the
+retained target. That case proves managed startup, policy-digest binding, one adapter
+import/readiness, shutdown disposal, and zero canary/plugin-mount events; it does not invoke
+a guest tool through pi.
+
+The following runtime cases remain `not-run`; they require real tool/hook/UI/network traffic
+through the protected pi launch:
 
 ```text
 MI-ENV-001

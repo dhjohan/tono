@@ -1,0 +1,462 @@
+/**
+ * Trusted pi host adapter.
+ *
+ * The adapter runs inside the pi process as a public extension. It revalidates the
+ * wrapper-owned policy pack and adapter digest, boots one persistent kernel session,
+ * registers only approved guest tools through `pi.registerTool`, mediates every
+ * invocation through the shared supervisor, and disposes the guest on session shutdown.
+ *
+ * The guest never receives a pi object, extension context, event-bus reference, tool
+ * handler, renderer, socket, secret, or timer. This module is host code; it makes no
+ * capability-enforcement claim beyond the decisions recorded by the kernel supervisor.
+ */
+
+import { readFileSync } from 'node:fs';
+import { isAbsolute } from 'node:path';
+
+import { createTraceWriter } from '../../bootstrap/trace.mjs';
+import { createQuickJSBackend } from '../kernel/quickjs/backend.mjs';
+import { createKernelSupervisor } from '../kernel/supervisor.mjs';
+import { createWasmtimeBackend } from '../kernel/wasmtime/backend.mjs';
+import { policyFail } from '../schema-error.mjs';
+import { loadPolicyPack, verifyAdapterDigest } from './policy-pack.mjs';
+import { sanitizeToolResult } from './tool-result.mjs';
+
+export const HOST_ADAPTER_IDENTITY = 'membrane-pi-host-adapter';
+const SOURCE_PATH = '<membrane-host-adapter>';
+
+const ENV_KEYS = new Set([
+  'TONO_HOST',
+  'TONO_LAUNCH_MODE',
+  'TONO_RUN_ID',
+  'TONO_TRACE_FILE',
+  'TONO_POLICY_MANIFEST',
+  'TONO_POLICY_LOCK',
+  'TONO_GUEST_ARTIFACT',
+  'TONO_POLICY_DIGEST',
+  'TONO_ADAPTER_DIGEST',
+  'TONO_KERNEL_BACKEND',
+  'TONO_KERNEL_DAEMON',
+]);
+const REQUIRED_ENV_KEYS = Object.freeze([
+  'TONO_HOST',
+  'TONO_LAUNCH_MODE',
+  'TONO_RUN_ID',
+  'TONO_TRACE_FILE',
+  'TONO_POLICY_MANIFEST',
+  'TONO_POLICY_LOCK',
+  'TONO_GUEST_ARTIFACT',
+  'TONO_POLICY_DIGEST',
+  'TONO_ADAPTER_DIGEST',
+  'TONO_KERNEL_BACKEND',
+]);
+const RUN_ID_PATTERN = /^v1:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const SHA256_PATTERN = /^[0-9a-f]{64}$/;
+const KERNEL_BACKENDS = new Set(['quickjs', 'wasmtime']);
+
+/**
+ * @typedef {Object} AdapterEnvironment
+ * @property {'pi'} host
+ * @property {'managed'} launchMode
+ * @property {string} runId
+ * @property {string} traceFile
+ * @property {string} manifestPath
+ * @property {string} lockPath
+ * @property {string} entryPath
+ * @property {string} policyDigest
+ * @property {string} adapterDigest
+ * @property {'quickjs' | 'wasmtime'} kernelBackend
+ * @property {string | null} kernelDaemon
+ * @typedef {Object} AdapterConfig
+ * @property {AdapterEnvironment} environment
+ * @property {import('./policy-pack.mjs').PolicyPack} policy
+ * @property {Uint8Array} entryBytes
+ * @property {string} adapterDigest
+ * @property {import('../kernel/supervisor.mjs').KernelBackend} backend
+ */
+
+/**
+ * @param {unknown} value
+ * @returns {value is Record<string, unknown>}
+ */
+function isPlainRecord(value) {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * @param {Record<string, string | undefined>} env
+ * @param {string} key
+ * @returns {string}
+ */
+function readEnvString(env, key) {
+  const value = env[key];
+  if (typeof value !== 'string' || value.length === 0) {
+    throw policyFail(`adapter env.${key}`, 'must be a non-empty wrapper-owned value', value);
+  }
+  return value;
+}
+
+/**
+ * @param {string} value
+ * @param {string} field
+ * @returns {string}
+ */
+function readAbsolutePath(value, field) {
+  if (!isAbsolute(value)) {
+    throw policyFail(field, 'must be an absolute wrapper-owned path', value);
+  }
+  return value;
+}
+
+/**
+ * Validate the closed wrapper-owned adapter environment. Unknown `TONO_*` values and
+ * caller-supplied identity overrides fail closed.
+ *
+ * @param {Record<string, string | undefined>} env
+ * @returns {AdapterEnvironment}
+ */
+export function readAdapterEnvironment(env) {
+  if (!isPlainRecord(env)) {
+    throw policyFail('adapter env', 'must be a plain environment record', 'type mismatch');
+  }
+  for (const key of Object.keys(env)) {
+    if (key.startsWith('TONO_') && !ENV_KEYS.has(key)) {
+      throw policyFail(`adapter env.${key}`, 'is not a permitted wrapper-owned value', key);
+    }
+  }
+  for (const key of REQUIRED_ENV_KEYS) {
+    if (!Object.prototype.hasOwnProperty.call(env, key)) {
+      throw policyFail(`adapter env.${key}`, 'is required', undefined);
+    }
+  }
+  const host = readEnvString(env, 'TONO_HOST');
+  if (host !== 'pi') {
+    throw policyFail('adapter env.TONO_HOST', 'must equal pi', host);
+  }
+  const launchMode = readEnvString(env, 'TONO_LAUNCH_MODE');
+  if (launchMode !== 'managed') {
+    throw policyFail('adapter env.TONO_LAUNCH_MODE', 'must equal managed', launchMode);
+  }
+  const runId = readEnvString(env, 'TONO_RUN_ID');
+  if (!RUN_ID_PATTERN.test(runId)) {
+    throw policyFail('adapter env.TONO_RUN_ID', 'must be a wrapper-owned run identifier', runId);
+  }
+  const policyDigest = readEnvString(env, 'TONO_POLICY_DIGEST');
+  if (!SHA256_PATTERN.test(policyDigest)) {
+    throw policyFail(
+      'adapter env.TONO_POLICY_DIGEST',
+      'must be a lowercase SHA-256 digest',
+      policyDigest,
+    );
+  }
+  const adapterDigest = readEnvString(env, 'TONO_ADAPTER_DIGEST');
+  if (!SHA256_PATTERN.test(adapterDigest)) {
+    throw policyFail(
+      'adapter env.TONO_ADAPTER_DIGEST',
+      'must be a lowercase SHA-256 digest',
+      adapterDigest,
+    );
+  }
+  const kernelBackend = readEnvString(env, 'TONO_KERNEL_BACKEND');
+  if (!KERNEL_BACKENDS.has(kernelBackend)) {
+    throw policyFail(
+      'adapter env.TONO_KERNEL_BACKEND',
+      'must be quickjs or wasmtime',
+      kernelBackend,
+    );
+  }
+  const kernelDaemon = env.TONO_KERNEL_DAEMON;
+  if (kernelBackend === 'wasmtime') {
+    if (typeof kernelDaemon !== 'string' || kernelDaemon.length === 0) {
+      throw policyFail(
+        'adapter env.TONO_KERNEL_DAEMON',
+        'must be present for the wasmtime backend',
+        kernelDaemon,
+      );
+    }
+    readAbsolutePath(kernelDaemon, 'adapter env.TONO_KERNEL_DAEMON');
+  } else if (kernelDaemon !== undefined) {
+    throw policyFail(
+      'adapter env.TONO_KERNEL_DAEMON',
+      'must be absent for the quickjs backend',
+      kernelDaemon,
+    );
+  }
+  return Object.freeze({
+    host: /** @type {'pi'} */ ('pi'),
+    launchMode: /** @type {'managed'} */ ('managed'),
+    runId,
+    traceFile: readAbsolutePath(
+      readEnvString(env, 'TONO_TRACE_FILE'),
+      'adapter env.TONO_TRACE_FILE',
+    ),
+    manifestPath: readAbsolutePath(
+      readEnvString(env, 'TONO_POLICY_MANIFEST'),
+      'adapter env.TONO_POLICY_MANIFEST',
+    ),
+    lockPath: readAbsolutePath(
+      readEnvString(env, 'TONO_POLICY_LOCK'),
+      'adapter env.TONO_POLICY_LOCK',
+    ),
+    entryPath: readAbsolutePath(
+      readEnvString(env, 'TONO_GUEST_ARTIFACT'),
+      'adapter env.TONO_GUEST_ARTIFACT',
+    ),
+    policyDigest,
+    adapterDigest,
+    kernelBackend: /** @type {'quickjs' | 'wasmtime'} */ (kernelBackend),
+    kernelDaemon: kernelDaemon ?? null,
+  });
+}
+
+/**
+ * Validate the adapter's own module bytes and load the wrapper-owned policy pack. This
+ * runs before any pi tool is registered or any guest is started.
+ *
+ * @param {{
+ *   env: Record<string, string | undefined>,
+ *   adapterBytes: Uint8Array,
+ *   backendFactory?: (environment: AdapterEnvironment) => import('../kernel/supervisor.mjs').KernelBackend,
+ * }} input
+ * @returns {AdapterConfig}
+ */
+export function loadAdapterConfig(input) {
+  const environment = readAdapterEnvironment(input.env);
+  verifyAdapterDigest({
+    adapterBytes: input.adapterBytes,
+    expectedAdapterDigest: environment.adapterDigest,
+  });
+  const policy = loadPolicyPack({
+    manifestPath: environment.manifestPath,
+    lockPath: environment.lockPath,
+    entryPath: environment.entryPath,
+    expectedPolicyDigest: environment.policyDigest,
+  });
+  let entryBytes;
+  try {
+    entryBytes = new Uint8Array(readFileSync(environment.entryPath));
+  } catch {
+    throw policyFail(
+      'adapter env.TONO_GUEST_ARTIFACT',
+      'must remain readable at adapter start',
+      'read failed',
+    );
+  }
+  const backend =
+    input.backendFactory !== undefined
+      ? input.backendFactory(environment)
+      : environment.kernelBackend === 'quickjs'
+        ? createQuickJSBackend({ persistent: true })
+        : createWasmtimeBackend({
+            daemonPath: /** @type {string} */ (environment.kernelDaemon),
+            persistent: true,
+          });
+  return Object.freeze({
+    environment,
+    policy,
+    entryBytes,
+    adapterDigest: environment.adapterDigest,
+    backend,
+  });
+}
+
+/**
+ * @param {unknown} pi
+ */
+function assertPiSurface(pi) {
+  if (!isPlainRecord(pi)) {
+    throw policyFail('pi extension API', 'must be the public pi extension object', 'type mismatch');
+  }
+  for (const method of ['on', 'registerTool', 'getAllTools']) {
+    if (typeof pi[method] !== 'function') {
+      throw policyFail(
+        `pi extension API.${method}`,
+        'must be exposed by the pinned public pi API',
+        typeof pi[method],
+      );
+    }
+  }
+}
+
+/**
+ * @param {import('../kernel/supervisor.mjs').KernelSupervisorSnapshot} snapshot
+ * @param {string[]} existingNames
+ * @returns {ReadonlyArray<Readonly<Record<string, unknown>>>}
+ */
+function readRegistrations(snapshot, existingNames) {
+  const taken = new Set(existingNames);
+  const registrations = snapshot.toolRegistrations.map((entry) => {
+    const name = entry.name;
+    if (typeof name !== 'string') {
+      throw policyFail('guest tool registration.name', 'must be a string', name);
+    }
+    if (taken.has(name)) {
+      throw policyFail(
+        'guest tool registration.name',
+        'must not collide with an existing pi tool',
+        name,
+      );
+    }
+    taken.add(name);
+    return entry;
+  });
+  return registrations;
+}
+
+/**
+ * Activate the kernel session and register approved guest tools with pi.
+ *
+ * @param {{
+ *   pi: any,
+ *   config: AdapterConfig,
+ *   trace?: ReturnType<typeof createTraceWriter>,
+ * }} input
+ */
+export async function activatePiAdapter(input) {
+  const { pi, config } = input;
+  assertPiSurface(pi);
+  const ownsTrace = input.trace === undefined;
+  const trace =
+    input.trace ??
+    createTraceWriter(config.environment.traceFile, {
+      runId: config.environment.runId,
+      host: 'pi',
+      launchMode: 'managed',
+    });
+  trace.write({
+    eventType: 'adapter_import',
+    identity: HOST_ADAPTER_IDENTITY,
+    sourcePath: SOURCE_PATH,
+    artifactDigest: config.adapterDigest,
+  });
+
+  /** @type {import('../kernel/supervisor.mjs').KernelSupervisor | null} */
+  let supervisor = null;
+  let started = false;
+  let activated = false;
+  let disposed = false;
+
+  async function activateSession() {
+    if (disposed) {
+      throw policyFail('host adapter session', 'must not start after disposal', 'disposed');
+    }
+    if (activated) {
+      return;
+    }
+    activated = true;
+    const existingTools = /** @type {unknown[]} */ (pi.getAllTools());
+    const existingNames = existingTools
+      .map((tool) => (isPlainRecord(tool) ? tool.name : undefined))
+      .filter((name) => typeof name === 'string');
+    const candidate = createKernelSupervisor({
+      identity: { pluginId: config.policy.pluginId, instanceEpoch: 1 },
+      tier: config.policy.tier,
+      manifestCapabilities: config.policy.capabilities,
+      limits: /** @type {import('../kernel/supervisor.mjs').KernelLimits} */ (
+        config.policy.capabilities.limits
+      ),
+      artifactBytes: config.entryBytes,
+      artifactDigest: config.policy.entrySha256,
+      backend: config.backend,
+      keepAliveOnComplete: true,
+      failureThreshold: 3,
+    });
+    supervisor = candidate;
+    try {
+      await candidate.start();
+      started = true;
+      await candidate.run();
+      const snapshot = candidate.snapshot();
+      const registrations = readRegistrations(snapshot, existingNames);
+      for (const registration of registrations) {
+        const name = /** @type {string} */ (registration.name);
+        const description =
+          typeof registration.description === 'string' ? registration.description : name;
+        const parameters = isPlainRecord(registration.parameters)
+          ? registration.parameters
+          : { type: 'object', properties: {} };
+        pi.registerTool({
+          name,
+          label: name,
+          description,
+          parameters,
+          execute: async (/** @type {string} */ _toolCallId, /** @type {unknown} */ params) => {
+            const invoked = await candidate.invoke('tool.call', { name, arguments: params });
+            if (!invoked.ok) {
+              return {
+                content: [
+                  { type: 'text', text: `membrane tool call denied: ${String(invoked.code)}` },
+                ],
+                details: { code: invoked.code ?? 'unknown' },
+                isError: true,
+              };
+            }
+            let text;
+            try {
+              text = sanitizeToolResult(invoked.result);
+            } catch {
+              return {
+                content: [
+                  { type: 'text', text: 'membrane tool result rejected by the host bound' },
+                ],
+                details: { code: 'E_SCHEMA_INVALID' },
+                isError: true,
+              };
+            }
+            return {
+              content: [{ type: 'text', text }],
+              details: { decisionId: invoked.decisionId ?? null },
+            };
+          },
+        });
+      }
+      trace.write({
+        eventType: 'membrane_ready',
+        identity: HOST_ADAPTER_IDENTITY,
+        sourcePath: SOURCE_PATH,
+        artifactDigest: config.adapterDigest,
+      });
+    } catch (error) {
+      await dispose();
+      throw error;
+    }
+  }
+
+  async function dispose() {
+    if (disposed) {
+      return supervisor === null ? null : supervisor.dispose();
+    }
+    disposed = true;
+    let result = null;
+    if (started && supervisor !== null) {
+      result = await supervisor.dispose();
+    }
+    trace.write({
+      eventType: 'adapter_dispose',
+      identity: HOST_ADAPTER_IDENTITY,
+      sourcePath: SOURCE_PATH,
+      artifactDigest: config.adapterDigest,
+    });
+    if (ownsTrace) {
+      trace.close();
+    }
+    return result;
+  }
+
+  pi.on('session_start', async () => {
+    await activateSession();
+  });
+  pi.on('session_shutdown', async () => {
+    await dispose();
+  });
+
+  return Object.freeze({
+    identity: HOST_ADAPTER_IDENTITY,
+    policyDigest: config.policy.policyDigest,
+    pluginId: config.policy.pluginId,
+    tier: config.policy.tier,
+    snapshot: () => (supervisor === null ? null : supervisor.snapshot()),
+    activateSession,
+    dispose,
+  });
+}

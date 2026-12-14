@@ -1,0 +1,24 @@
+{
+  "schema": "membrane.v1",
+  "pluginId": "host-adapter-fixture",
+  "version": "0.1.0",
+  "tier": 1,
+  "entry": "guest.mjs",
+  "entrySha256": "829a3026f0be51420d5682fe5daebe40ea61edee19c2dcbc92e460d2fbd8d8ce",
+  "hostContracts": {
+    "piExtensionApi": "^1.1.0"
+  },
+  "capabilities": {
+    "tools": {
+      "register": ["kernel_echo"],
+      "allowOverrideBuiltins": false
+    },
+    "limits": {
+      "memoryBytes": 8388608,
+      "initTimeoutMs": 10000,
+      "callTimeoutMs": 10000,
+      "fuelPerCall": 50000000,
+      "maxInflightHostCalls": 4
+    }
+  }
+}

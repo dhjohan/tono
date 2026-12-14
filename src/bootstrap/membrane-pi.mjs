@@ -5,8 +5,9 @@ import { tmpdir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { readExpectedAdapterDigest } from './adapter-digest.mjs';
+import { loadPolicyPack } from '../membrane/host/policy-pack.mjs';
 import { fail } from './bootstrap-error.mjs';
+import { readExpectedAdapterDigest } from './adapter-digest.mjs';
 import { buildMinimalEnvironment, forbiddenEnvironmentDiagnostic } from './environment.mjs';
 import { createTraceWriter } from './trace.mjs';
 
@@ -138,6 +139,14 @@ function readExpectedAdapterDigestFile(expectedAdapterDigestPath) {
  * @property {string} [runRoot]
  * @property {'help' | 'rpc'} [mode]
  * @property {Record<string, string | undefined>} [environment]
+ * @property {PolicyPackInput} [policyPack]
+ * @typedef {Object} PolicyPackInput
+ * @property {string} manifestPath
+ * @property {string} lockPath
+ * @property {string} entryPath
+ * @property {string} policyDigest
+ * @property {'quickjs' | 'wasmtime'} [kernelBackend]
+ * @property {string} [kernelDaemon]
  */
 
 /**
@@ -156,6 +165,7 @@ function readExpectedAdapterDigestFile(expectedAdapterDigestPath) {
  * @property {string} sessionDir
  * @property {string} traceFile
  * @property {'help' | 'rpc'} mode
+ * @property {string | null} policyDigest
  * @property {string[]} protectedArgs
  * @property {Record<string, string>} protectedEnv
  */
@@ -238,12 +248,66 @@ export function createProtectedPlan(input) {
     adapterPath,
   ];
 
+  /** @type {Record<string, string>} */
+  const adapterEnvironment = {
+    TONO_ADAPTER_DIGEST: adapterDigest,
+  };
+  let policyDigest = null;
+  if (input.policyPack !== undefined) {
+    const manifestPath = assertAbsolutePath(
+      input.policyPack.manifestPath,
+      'policyPack.manifestPath',
+    );
+    const lockPath = assertAbsolutePath(input.policyPack.lockPath, 'policyPack.lockPath');
+    const entryPath = assertAbsolutePath(input.policyPack.entryPath, 'policyPack.entryPath');
+    if (
+      typeof input.policyPack.policyDigest !== 'string' ||
+      !/^[0-9a-f]{64}$/.test(input.policyPack.policyDigest)
+    ) {
+      fail(
+        'policy-digest',
+        'lowercase SHA-256 policy digest',
+        String(input.policyPack.policyDigest),
+      );
+    }
+    const kernelBackend = input.policyPack.kernelBackend ?? 'quickjs';
+    if (kernelBackend !== 'quickjs' && kernelBackend !== 'wasmtime') {
+      fail('kernel-backend', 'quickjs or wasmtime', String(kernelBackend));
+    }
+    const kernelDaemon =
+      input.policyPack.kernelDaemon === undefined
+        ? null
+        : assertAbsolutePath(input.policyPack.kernelDaemon, 'policyPack.kernelDaemon');
+    if (kernelBackend === 'wasmtime' && kernelDaemon === null) {
+      fail('kernel-daemon', 'absolute Wasmtime daemon path', 'missing');
+    }
+    if (kernelBackend === 'quickjs' && kernelDaemon !== null) {
+      fail('kernel-daemon', 'no Wasmtime daemon for the quickjs backend', kernelDaemon);
+    }
+    const policy = loadPolicyPack({
+      manifestPath,
+      lockPath,
+      entryPath,
+      expectedPolicyDigest: input.policyPack.policyDigest,
+    });
+    policyDigest = policy.policyDigest;
+    adapterEnvironment.TONO_POLICY_MANIFEST = manifestPath;
+    adapterEnvironment.TONO_POLICY_LOCK = lockPath;
+    adapterEnvironment.TONO_GUEST_ARTIFACT = entryPath;
+    adapterEnvironment.TONO_POLICY_DIGEST = policyDigest;
+    adapterEnvironment.TONO_KERNEL_BACKEND = kernelBackend;
+    if (kernelDaemon !== null) {
+      adapterEnvironment.TONO_KERNEL_DAEMON = kernelDaemon;
+    }
+  }
+
   const protectedEnv = buildMinimalEnvironment(environment, {
     PI_OFFLINE: '1',
     TONO_HOST: 'pi',
     TONO_LAUNCH_MODE: 'managed',
     TONO_RUN_ID: runId,
     TONO_TRACE_FILE: traceFile,
+    ...adapterEnvironment,
   });
 
   return {
@@ -261,6 +325,7 @@ export function createProtectedPlan(input) {
     sessionDir,
     traceFile,
     mode,
+    policyDigest,
     protectedArgs,
     protectedEnv,
   };

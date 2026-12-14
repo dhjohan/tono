@@ -396,9 +396,12 @@ bridges, trace additions, and `INV-HOST-001..010`. Implementation has started wi
 persistent host session (`start -> run -> live -> invoke -> dispose`) in the preferred
 QuickJS backend, the pinned Wasmtime daemon, and the shared supervisor. Both harnesses prove
 one booted guest serving a host-to-guest `tool.call` and disposing with zero retained
-resources. No real pi adapter exists, and every Phase F runtime case remains `not-run`; the
-Phase E kernel harness and the persistent session are not host-adapter evidence. DSH/Cordis
-remains excluded pending its own reconnaissance and composition proof.
+resources. A real pi adapter now covers wrapper-owned policy-pack admission, digest binding,
+session-start tool registration, result sanitation, and protected startup/readiness/shutdown;
+`node scripts/bootstrap/host-adapter-run.mjs` passes on the retained pi target. No guest tool
+has yet been invoked through pi, and every Phase F runtime case remains `not-run`. The Phase E
+kernel harness, the persistent session, and the startup harness are not runtime capability
+evidence. DSH/Cordis remains excluded pending its own reconnaissance and composition proof.
 
 Implementation slices:
 

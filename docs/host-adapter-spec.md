@@ -7,6 +7,12 @@
 - Kernel contract: `docs/kernel-runtime-spec.md`
 - Policy contract: `docs/host-policy-spec.md`
 
+Implementation status (2026-12-13): wrapper-owned policy-pack ingestion, adapter digest
+binding, the real pi extension, session-start tool registration, result sanitation, and a
+protected startup/readiness/shutdown harness exist under `src/membrane/host/` and
+`scripts/bootstrap/host-adapter-run.mjs`. No real guest tool has yet been invoked through
+pi, and every Phase F runtime case in §15 remains `not-run`.
+
 ## 1. Purpose and boundary
 
 Phase F is the first host-adapter phase. It connects the already-tested kernel harness and
@@ -302,19 +308,20 @@ payload is recorded.
 
 ## 15. Required Phase F evidence
 
-| Case                  | Required evidence                                                                                          |
-| --------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `PI-PROTECTED-001`    | Managed pi launch, adapter identity/readiness, zero canary execution, host-controller policy digest bound  |
-| `PI-LIFECYCLE-RELOAD` | Real adapter reload: old guest/tool state swept before new readiness                                       |
-| `MI-TOOL-001`         | Reserved/sibling/out-of-scope registration denied; approved tool invokes guest; zero unauthorized pi tools |
-| `MI-HOOK-001`         | Hook cannot mutate another tool's arguments without approval; denial traced                                |
-| `MI-HOOK-002`         | Forged sender/event rejected; host-owned sender identity                                                   |
-| `MI-UI-001`           | OSC/DCS/cursor/clipboard escapes rejected at the declarative boundary                                      |
-| `MI-UI-002`           | Oversized/over-frequency/stale-revision frames dropped and quota-counted                                   |
-| `MI-CRASH-001`        | Guest crash leaves zero retained host registrations and no callable guest tool                             |
-| `MI-NET-001`          | SSRF/private/loopback/link-local/metadata targets denied before connection                                 |
-| `MI-NET-002`          | DNS rebinding denied after address pinning; redirects re-authorized                                        |
-| `MI-ENV-001`          | Guest cannot read process/env/constructor/host objects                                                     |
+| Case                      | Required evidence                                                                                                                                                                     |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PI-HOST-ADAPTER-STARTUP` | Managed pi launch with the real adapter, policy-digest binding, exactly one adapter import/readiness, shutdown disposal, zero canary/plugin-mount events (startup-level harness only) |
+| `PI-PROTECTED-001`        | Managed pi launch, adapter identity/readiness, zero canary execution, host-controller policy digest bound, and the runtime cases below                                                |
+| `PI-LIFECYCLE-RELOAD`     | Real adapter reload: old guest/tool state swept before new readiness                                                                                                                  |
+| `MI-TOOL-001`             | Reserved/sibling/out-of-scope registration denied; approved tool invokes guest; zero unauthorized pi tools                                                                            |
+| `MI-HOOK-001`             | Hook cannot mutate another tool's arguments without approval; denial traced                                                                                                           |
+| `MI-HOOK-002`             | Forged sender/event rejected; host-owned sender identity                                                                                                                              |
+| `MI-UI-001`               | OSC/DCS/cursor/clipboard escapes rejected at the declarative boundary                                                                                                                 |
+| `MI-UI-002`               | Oversized/over-frequency/stale-revision frames dropped and quota-counted                                                                                                              |
+| `MI-CRASH-001`            | Guest crash leaves zero retained host registrations and no callable guest tool                                                                                                        |
+| `MI-NET-001`              | SSRF/private/loopback/link-local/metadata targets denied before connection                                                                                                            |
+| `MI-NET-002`              | DNS rebinding denied after address pinning; redirects re-authorized                                                                                                                   |
+| `MI-ENV-001`              | Guest cannot read process/env/constructor/host objects                                                                                                                                |
 
 All cases require real host-adapter evidence. A schema-layer or kernel-harness pass is not
 sufficient. `not-run` and `unsupported` remain non-passes.
