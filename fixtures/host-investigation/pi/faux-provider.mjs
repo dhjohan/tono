@@ -14,8 +14,7 @@ import {
   fauxToolCall,
 } from '@earendil-works/pi-ai/providers/faux';
 
-export const PROVIDER_ID = 'membrane-faux';
-export const MODEL_ID = 'membrane-faux-model';
+import { MODEL_ID, PROVIDER_ID } from '../../host-adapter/faux-ids.mjs';
 
 /**
  * @param {any} pi

@@ -20,7 +20,7 @@ import { fileURLToPath } from 'node:url';
 import { buildMinimalEnvironment } from '../../src/bootstrap/environment.mjs';
 import { createProtectedPlan, startProtectedPi } from '../../src/bootstrap/membrane-pi.mjs';
 import { createRunId } from '../../src/bootstrap/trace.mjs';
-import { MODEL_ID, PROVIDER_ID } from '../../fixtures/host-investigation/pi/faux-provider.mjs';
+import { MODEL_ID, PROVIDER_ID } from '../../fixtures/host-adapter/faux-ids.mjs';
 import {
   evaluateToolCallEvidence,
   findToolResultText,
