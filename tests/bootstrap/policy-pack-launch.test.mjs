@@ -65,9 +65,44 @@ testWithHost('the protected launch binds wrapper-owned policy paths and digests'
     assert.equal(plan.protectedEnv.TONO_ADAPTER_DIGEST, plan.adapterDigest);
     assert.equal(plan.protectedEnv.TONO_KERNEL_BACKEND, 'quickjs');
     assert.equal(plan.protectedEnv.TONO_KERNEL_DAEMON, undefined);
+    assert.equal(plan.hostEvidencePath, null);
+    assert.equal(plan.protectedEnv.TONO_HOST_EVIDENCE_FILE, undefined);
     const toolsFlag = plan.protectedArgs.indexOf('--tools');
     assert.ok(toolsFlag >= 0);
     assert.deepEqual(plan.protectedArgs[toolsFlag + 1].split(',').sort(), ['kernel_echo', 'read']);
+  } finally {
+    rmSync(runRoot, { recursive: true, force: true });
+  }
+});
+
+testWithHost('the protected launch binds an optional absolute host evidence path', () => {
+  const { adapterPath, adapterDigestPath } = getDefaultAdapterPaths();
+  const runRoot = join(tmpdir(), `tono-policy-launch-${randomUUID()}`);
+  try {
+    const hostEvidencePath = join(runRoot, 'host-evidence.jsonl');
+    const input = /** @type {Parameters<typeof createProtectedPlan>[0]} */ ({
+      adapterPath,
+      expectedAdapterDigestPath: adapterDigestPath,
+      runId: createRunId(),
+      traceFile: join(runRoot, 'trace.jsonl'),
+      runRoot,
+      mode: 'help',
+      hostEvidencePath,
+      policyPack: {
+        manifestPath: MANIFEST_PATH,
+        lockPath: LOCK_PATH,
+        entryPath: ENTRY_PATH,
+        policyDigest: POLICY_DIGEST,
+        kernelBackend: 'quickjs',
+      },
+    });
+    const plan = createProtectedPlan(input);
+    assert.equal(plan.hostEvidencePath, hostEvidencePath);
+    assert.equal(plan.protectedEnv.TONO_HOST_EVIDENCE_FILE, hostEvidencePath);
+    assert.throws(
+      () => createProtectedPlan({ ...input, hostEvidencePath: 'relative/evidence.jsonl' }),
+      /absolute hostEvidencePath/,
+    );
   } finally {
     rmSync(runRoot, { recursive: true, force: true });
   }

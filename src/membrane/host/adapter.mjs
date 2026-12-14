@@ -16,6 +16,7 @@ import { isAbsolute } from 'node:path';
 
 import { verifyAdapterBundle } from '../../bootstrap/adapter-bundle.mjs';
 import { createTraceWriter } from '../../bootstrap/trace.mjs';
+import { appendHostEvidenceRecord, readHostEvidenceFile } from './host-evidence.mjs';
 import { createQuickJSBackend } from '../kernel/quickjs/backend.mjs';
 import { createKernelSupervisor } from '../kernel/supervisor.mjs';
 import { createWasmtimeBackend } from '../kernel/wasmtime/backend.mjs';
@@ -41,6 +42,7 @@ const ENV_KEYS = new Set([
   'TONO_ADAPTER_BUNDLE_DIGEST',
   'TONO_KERNEL_BACKEND',
   'TONO_KERNEL_DAEMON',
+  'TONO_HOST_EVIDENCE_FILE',
 ]);
 const REQUIRED_ENV_KEYS = Object.freeze([
   'TONO_HOST',
@@ -71,6 +73,7 @@ const KERNEL_BACKENDS = new Set(['quickjs', 'wasmtime']);
  * @property {string} adapterDigest
  * @property {'quickjs' | 'wasmtime'} kernelBackend
  * @property {string | null} kernelDaemon
+ * @property {string | null} hostEvidenceFile
  * @typedef {Object} AdapterConfig
  * @property {AdapterEnvironment} environment
  * @property {import('./policy-pack.mjs').PolicyPack} policy
@@ -186,6 +189,17 @@ export function readAdapterEnvironment(env) {
       kernelDaemon,
     );
   }
+  const hostEvidenceFile = env.TONO_HOST_EVIDENCE_FILE;
+  if (hostEvidenceFile !== undefined) {
+    if (hostEvidenceFile.length === 0) {
+      throw policyFail(
+        'adapter env.TONO_HOST_EVIDENCE_FILE',
+        'must be a non-empty absolute path when set',
+        hostEvidenceFile,
+      );
+    }
+    readAbsolutePath(hostEvidenceFile, 'adapter env.TONO_HOST_EVIDENCE_FILE');
+  }
   return Object.freeze({
     host: /** @type {'pi'} */ ('pi'),
     launchMode: /** @type {'managed'} */ ('managed'),
@@ -210,6 +224,7 @@ export function readAdapterEnvironment(env) {
     adapterDigest,
     kernelBackend: /** @type {'quickjs' | 'wasmtime'} */ (kernelBackend),
     kernelDaemon: kernelDaemon ?? null,
+    hostEvidenceFile: hostEvidenceFile ?? null,
   });
 }
 
@@ -369,6 +384,23 @@ export async function activatePiAdapter(input) {
     artifactDigest: config.adapterDigest,
   });
 
+  /** @type {{ filePath: string, runId: string, pluginId: string, instanceEpoch: number } | null} */
+  let hostEvidence = null;
+  if (config.environment.hostEvidenceFile !== null) {
+    // The epoch is derived from the records already in the wrapper-owned file, so a
+    // host reload that re-imports this module cannot reuse an epoch. A malformed
+    // existing file fails closed before any guest starts.
+    const existing = readHostEvidenceFile(config.environment.hostEvidenceFile);
+    hostEvidence = {
+      filePath: config.environment.hostEvidenceFile,
+      runId: config.environment.runId,
+      pluginId: config.policy.pluginId,
+      instanceEpoch: existing.nextEpoch,
+    };
+  }
+  /** @type {string[]} */
+  let registeredToolNames = [];
+
   /** @type {import('../kernel/supervisor.mjs').KernelSupervisor | null} */
   let supervisor = null;
   let started = false;
@@ -407,6 +439,9 @@ export async function activatePiAdapter(input) {
       await candidate.run();
       const snapshot = candidate.snapshot();
       const registrations = readRegistrations(snapshot, existingNames);
+      registeredToolNames = registrations.map(
+        (registration) => /** @type {string} */ (registration.name),
+      );
       for (const registration of registrations) {
         const name = /** @type {string} */ (registration.name);
         const description =
@@ -455,6 +490,19 @@ export async function activatePiAdapter(input) {
         sourcePath: SOURCE_PATH,
         artifactDigest: config.adapterDigest,
       });
+      if (hostEvidence) {
+        appendHostEvidenceRecord(hostEvidence.filePath, {
+          schema: 'membrane.host.evidence.v1',
+          event: 'host_ready',
+          runId: hostEvidence.runId,
+          pluginId: hostEvidence.pluginId,
+          instanceEpoch: hostEvidence.instanceEpoch,
+          existingToolNames: existingNames,
+          registeredToolNames,
+          pid: process.pid,
+          wallTimestamp: new Date().toISOString(),
+        });
+      }
     } catch (error) {
       await dispose();
       throw error;
@@ -466,9 +514,34 @@ export async function activatePiAdapter(input) {
       return supervisor === null ? null : supervisor.dispose();
     }
     disposed = true;
+    /** @type {import('../kernel/supervisor.mjs').KernelRunResult | null} */
     let result = null;
     if (started && supervisor !== null) {
       result = await supervisor.dispose();
+    }
+    /** @type {unknown} */
+    let evidenceError = null;
+    if (hostEvidence) {
+      try {
+        appendHostEvidenceRecord(hostEvidence.filePath, {
+          schema: 'membrane.host.evidence.v1',
+          event: 'host_dispose',
+          runId: hostEvidence.runId,
+          pluginId: hostEvidence.pluginId,
+          instanceEpoch: hostEvidence.instanceEpoch,
+          registeredToolNames,
+          retainedResources: result?.retainedResources ?? 0,
+          finalRegistrations: result?.finalRegistrations ?? [],
+          exitObserved: result?.exitObserved ?? false,
+          trapClass: result?.trapClass ?? null,
+          committedBeforeTrap: result?.committedBeforeTrap ?? [],
+          capabilityDecisionIds: result?.capabilityDecisionIds ?? [],
+          pid: process.pid,
+          wallTimestamp: new Date().toISOString(),
+        });
+      } catch (error) {
+        evidenceError = error;
+      }
     }
     trace.write({
       eventType: 'adapter_dispose',
@@ -478,6 +551,9 @@ export async function activatePiAdapter(input) {
     });
     if (ownsTrace) {
       trace.close();
+    }
+    if (evidenceError !== null) {
+      throw evidenceError;
     }
     return result;
   }

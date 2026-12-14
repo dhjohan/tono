@@ -50,3 +50,5 @@ jobs:
         run: node scripts/bootstrap/host-adapter-run.mjs
       - name: Run real pi tool-call smoke proof
         run: node scripts/bootstrap/host-adapter-tool-run.mjs
+      - name: Run real pi QuickJS reload smoke evidence
+        run: node scripts/bootstrap/host-adapter-reload-run.mjs reload

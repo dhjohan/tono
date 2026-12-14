@@ -36,7 +36,11 @@
     },
     {
       "path": "src/membrane/host/adapter.mjs",
-      "sha256": "0bfe79bf58b753f1954ee8eb46e67946d6e1871ba27eda32526010ca3e3888e4"
+      "sha256": "ea97375696c69d1a23093bd5db7a93a152a723ce42ce123559fe2287a5c02b5c"
+    },
+    {
+      "path": "src/membrane/host/host-evidence.mjs",
+      "sha256": "b4a9e1dd026376c64ff217f88b1893489c0af6f16e5418ab5b34e2055fcad082"
     },
     {
       "path": "src/membrane/host/pi-extension.mjs",

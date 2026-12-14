@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
@@ -12,6 +13,7 @@ import {
   readAdapterEnvironment,
 } from '../../src/membrane/host/adapter.mjs';
 import { computePolicyDigest } from '../../src/membrane/host/policy-pack.mjs';
+import { readHostEvidenceFile } from '../../src/membrane/host/host-evidence.mjs';
 import { createQuickJSBackend } from '../../src/membrane/kernel/quickjs/backend.mjs';
 import { SchemaError } from '../../src/membrane/schema-error.mjs';
 
@@ -142,6 +144,13 @@ test('adapter environment is closed and rejects caller identity overrides', () =
   const valid = readAdapterEnvironment(adapterEnvironment());
   assert.equal(valid.host, 'pi');
   assert.equal(valid.kernelBackend, 'quickjs');
+  assert.equal(valid.hostEvidenceFile, null);
+  const evidenceFile = join(PACK_ROOT, 'host-evidence.jsonl');
+  assert.equal(
+    readAdapterEnvironment(adapterEnvironment({ TONO_HOST_EVIDENCE_FILE: evidenceFile }))
+      .hostEvidenceFile,
+    evidenceFile,
+  );
 
   for (const broken of [
     adapterEnvironment({ TONO_HOST: 'dsh' }),
@@ -151,6 +160,8 @@ test('adapter environment is closed and rejects caller identity overrides', () =
     adapterEnvironment({ TONO_POLICY_DIGEST: 'not-a-digest' }),
     adapterEnvironment({ TONO_KERNEL_BACKEND: 'wasmtime' }),
     adapterEnvironment({ TONO_KERNEL_DAEMON: '/tmp/daemon' }),
+    adapterEnvironment({ TONO_HOST_EVIDENCE_FILE: 'relative/evidence.jsonl' }),
+    adapterEnvironment({ TONO_HOST_EVIDENCE_FILE: '' }),
   ]) {
     assert.throws(
       () => readAdapterEnvironment(broken),
@@ -231,4 +242,149 @@ test('adapter refuses a tool-name collision before registering any tool', async 
   );
   assert.deepEqual(pi.getTools(), []);
   assert.ok(trace.events.includes('adapter_dispose'));
+});
+
+test('adapter writes epoched ready and clean disposal evidence across activations', async () => {
+  const runRoot = mkdtempSync(join(tmpdir(), 'tono-adapter-evidence-'));
+  try {
+    const evidenceFile = join(runRoot, 'host-evidence.jsonl');
+    const runId = `v1:${randomUUID()}`;
+    const makeConfig = () =>
+      loadAdapterConfig({
+        env: adapterEnvironment({
+          TONO_RUN_ID: runId,
+          TONO_HOST_EVIDENCE_FILE: evidenceFile,
+        }),
+        adapterBytes: EXTENSION_BYTES,
+        backendFactory: () => createQuickJSBackend({ persistent: true }),
+      });
+
+    const firstPi = createFakePi([{ name: 'read' }]);
+    const first = await activatePiAdapter({
+      pi: firstPi,
+      config: makeConfig(),
+      trace: /** @type {never} */ (createFakeTrace()),
+    });
+    await firstPi.invoke('session_start');
+    await firstPi.invoke('session_shutdown');
+    assert.equal(first.snapshot()?.state, 'disposed');
+
+    const secondPi = createFakePi([{ name: 'read' }]);
+    const second = await activatePiAdapter({
+      pi: secondPi,
+      config: makeConfig(),
+      trace: /** @type {never} */ (createFakeTrace()),
+    });
+    await secondPi.invoke('session_start');
+    await secondPi.invoke('session_shutdown');
+    assert.equal(second.snapshot()?.state, 'disposed');
+
+    const { records, nextEpoch } = readHostEvidenceFile(evidenceFile);
+    assert.equal(nextEpoch, 3);
+    assert.deepEqual(
+      records.map((record) => `${String(record.event)}:${String(record.instanceEpoch)}`),
+      ['host_ready:1', 'host_dispose:1', 'host_ready:2', 'host_dispose:2'],
+    );
+    assert.deepEqual(records[0].existingToolNames, ['read']);
+    assert.deepEqual(records[0].registeredToolNames, ['kernel_echo']);
+    assert.deepEqual(records[2].existingToolNames, ['read']);
+    for (const record of records.filter((entry) => entry.event === 'host_dispose')) {
+      assert.equal(record.runId, runId);
+      assert.equal(record.exitObserved, true);
+      assert.equal(record.retainedResources, 0);
+      assert.deepEqual(record.finalRegistrations, []);
+      assert.equal(record.trapClass, null);
+    }
+  } finally {
+    rmSync(runRoot, { recursive: true, force: true });
+  }
+});
+
+test('a stale tool collision cannot emit a successful reloaded readiness record', async () => {
+  const runRoot = mkdtempSync(join(tmpdir(), 'tono-adapter-stale-evidence-'));
+  try {
+    const evidenceFile = join(runRoot, 'host-evidence.jsonl');
+    const runId = `v1:${randomUUID()}`;
+    const makeConfig = () =>
+      loadAdapterConfig({
+        env: adapterEnvironment({
+          TONO_RUN_ID: runId,
+          TONO_HOST_EVIDENCE_FILE: evidenceFile,
+        }),
+        adapterBytes: EXTENSION_BYTES,
+        backendFactory: () => createQuickJSBackend({ persistent: true }),
+      });
+    const firstPi = createFakePi();
+    await activatePiAdapter({
+      pi: firstPi,
+      config: makeConfig(),
+      trace: /** @type {never} */ (createFakeTrace()),
+    });
+    await firstPi.invoke('session_start');
+    await firstPi.invoke('session_shutdown');
+
+    const stalePi = createFakePi([{ name: 'kernel_echo' }]);
+    await activatePiAdapter({
+      pi: stalePi,
+      config: makeConfig(),
+      trace: /** @type {never} */ (createFakeTrace()),
+    });
+    await assert.rejects(
+      async () => stalePi.invoke('session_start'),
+      /must not collide with an existing pi tool/,
+    );
+    assert.deepEqual(stalePi.getTools(), []);
+    const { records } = readHostEvidenceFile(evidenceFile);
+    assert.deepEqual(
+      records.map((record) => `${String(record.event)}:${String(record.instanceEpoch)}`),
+      ['host_ready:1', 'host_dispose:1', 'host_dispose:2'],
+    );
+  } finally {
+    rmSync(runRoot, { recursive: true, force: true });
+  }
+});
+
+test('malformed host evidence fails before adapter handlers or guests start', async () => {
+  const runRoot = mkdtempSync(join(tmpdir(), 'tono-adapter-malformed-evidence-'));
+  try {
+    const evidenceFile = join(runRoot, 'host-evidence.jsonl');
+    writeFileSync(evidenceFile, '{"schema":', 'utf8');
+    const pi = createFakePi();
+    const trace = createFakeTrace();
+    const config = loadAdapterConfig({
+      env: adapterEnvironment({ TONO_HOST_EVIDENCE_FILE: evidenceFile }),
+      adapterBytes: EXTENSION_BYTES,
+      backendFactory: () => createQuickJSBackend({ persistent: true }),
+    });
+    await assert.rejects(
+      async () => activatePiAdapter({ pi, config, trace: /** @type {never} */ (trace) }),
+      /not valid JSON/,
+    );
+    assert.equal(pi.getHandler('session_start'), undefined);
+    assert.equal(pi.getHandler('session_shutdown'), undefined);
+    assert.deepEqual(trace.events, ['adapter_import']);
+  } finally {
+    rmSync(runRoot, { recursive: true, force: true });
+  }
+});
+
+test('host evidence write failures reject activation and still dispose the supervisor', async () => {
+  const runRoot = mkdtempSync(join(tmpdir(), 'tono-adapter-write-evidence-'));
+  try {
+    const evidenceFile = join(runRoot, 'host-evidence.jsonl');
+    const pi = createFakePi();
+    const trace = createFakeTrace();
+    const config = loadAdapterConfig({
+      env: adapterEnvironment({ TONO_HOST_EVIDENCE_FILE: evidenceFile }),
+      adapterBytes: EXTENSION_BYTES,
+      backendFactory: () => createQuickJSBackend({ persistent: true }),
+    });
+    const handle = await activatePiAdapter({ pi, config, trace: /** @type {never} */ (trace) });
+    mkdirSync(evidenceFile);
+    await assert.rejects(async () => pi.invoke('session_start'));
+    assert.ok(trace.events.includes('adapter_dispose'));
+    assert.equal(handle.snapshot()?.state, 'disposed');
+  } finally {
+    rmSync(runRoot, { recursive: true, force: true });
+  }
 });

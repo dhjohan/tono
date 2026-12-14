@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 
 import { createPiExtensionEntrypoint } from '../../src/membrane/host/adapter.mjs';
 import membraneFauxProvider from '../host-investigation/pi/faux-provider.mjs';
+import { RELOAD_COMMAND_NAME } from './faux-ids.mjs';
 
 const entrypointPath = fileURLToPath(import.meta.url);
 const entrypointBytes = new Uint8Array(readFileSync(entrypointPath));
@@ -20,4 +21,10 @@ const membraneAdapter = createPiExtensionEntrypoint(entrypointBytes, entrypointP
 export default async function membranePiToolTestEntrypoint(pi) {
   await membraneAdapter(pi);
   membraneFauxProvider(pi);
+  pi.registerCommand(RELOAD_COMMAND_NAME, {
+    description: 'Membrane protected reload probe',
+    handler: async (args, ctx) => {
+      await ctx.reload();
+    },
+  });
 }
