@@ -433,13 +433,25 @@ export function createWasmtimeBackend(options) {
     child.stderr.on('data', (chunk) => {
       stderrBytes += chunk.length;
     });
-    child.once('error', (error) => {
+    /**
+     * A broken daemon pipe (for example EPIPE when disposal writes after the daemon
+     * already exited on a guest trap) is a backend failure, never an unhandled
+     * stream `error` event that would crash the host process. Exit remains the only
+     * proof of termination; this handler only settles pending work as trapped.
+     *
+     * @param {Error} error
+     */
+    function handleTransportError(error) {
       if (readyReject !== null) {
         readyReject(error);
       }
       failPendingInvocations('E_TRAP_DESTROYED');
       finishRun({ outcome: 'trap', trapClass: 'backend' });
-    });
+    }
+    child.once('error', handleTransportError);
+    child.stdin.on('error', handleTransportError);
+    child.stdout.on('error', handleTransportError);
+    child.stderr.on('error', handleTransportError);
     child.once('exit', (code) => {
       exitObserved = true;
       failPendingInvocations('E_TRAP_DESTROYED');
