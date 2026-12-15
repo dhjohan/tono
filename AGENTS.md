@@ -45,6 +45,7 @@ node scripts/bootstrap/lifecycle-run.mjs lifecycle
 node scripts/bootstrap/host-adapter-run.mjs
 node scripts/bootstrap/host-adapter-tool-run.mjs
 node scripts/bootstrap/host-adapter-reload-run.mjs reload
+node scripts/bootstrap/host-adapter-reload-run.mjs lifecycle
 node scripts/bootstrap/build-adapter-bundles.mjs # regenerate committed adapter bundles after import-closure changes
 ```
 

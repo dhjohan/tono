@@ -11,20 +11,26 @@ import { parseHostEvidence } from '../../src/membrane/host/host-evidence.mjs';
 
 export { parseHostEvidence };
 
-const EXPECTED_TRACE_LIFECYCLE = Object.freeze([
-  'adapter_import',
-  'membrane_ready',
-  'adapter_dispose',
-  'adapter_import',
-  'membrane_ready',
-  'adapter_dispose',
-]);
-const EXPECTED_EVIDENCE_LIFECYCLE = Object.freeze([
-  'host_ready:1',
-  'host_dispose:1',
-  'host_ready:2',
-  'host_dispose:2',
-]);
+/**
+ * @param {number} reloadCount
+ */
+function expectedTraceLifecycle(reloadCount) {
+  return Array.from({ length: reloadCount + 1 }, () => [
+    'adapter_import',
+    'membrane_ready',
+    'adapter_dispose',
+  ]).flat();
+}
+
+/**
+ * @param {number} reloadCount
+ */
+function expectedEvidenceLifecycle(reloadCount) {
+  return Array.from({ length: reloadCount + 1 }, (_value, index) => [
+    `host_ready:${index + 1}`,
+    `host_dispose:${index + 1}`,
+  ]).flat();
+}
 const HOST_SPAWN_IDENTITY = 'membrane-pi';
 const FORBIDDEN_LAUNCH_EVENTS = new Set(['canary_import', 'canary_factory', 'plugin_mount']);
 
@@ -156,19 +162,21 @@ function launchProvenanceChecks(records, failures, expectedRunId) {
  * reloaded adapter's readiness record, not merely an idle model stream.
  *
  * @param {import('../../src/bootstrap/trace.mjs').TraceRecord[]} records
+ * @param {number} [completedReloads]
  */
-export function isReloadLifecycleReady(records) {
+export function isReloadLifecycleReady(records, completedReloads = 1) {
   const adapter = adapterRecords(records);
   const counts = lifecycleCounts(adapter);
   const hostSpawns = records.filter((entry) => entry.eventType === 'host_spawn');
   const forbidden = records.filter((entry) => FORBIDDEN_LAUNCH_EVENTS.has(entry.eventType));
+  const expectedEpochs = completedReloads + 1;
   return (
     hostSpawns.length === 1 &&
     hostSpawns[0]?.identity === HOST_SPAWN_IDENTITY &&
     forbidden.length === 0 &&
-    counts.imports >= 2 &&
-    counts.disposes >= 1 &&
-    counts.ready >= 2 &&
+    counts.imports >= expectedEpochs &&
+    counts.disposes >= completedReloads &&
+    counts.ready >= expectedEpochs &&
     hasDisposeBeforeReady(adapter)
   );
 }
@@ -177,25 +185,33 @@ export function isReloadLifecycleReady(records) {
  * @param {import('../../src/bootstrap/trace.mjs').TraceRecord[]} records
  * @param {string[]} failures
  * @param {string | null} expectedRunId
+ * @param {number} reloadCount
  */
-function traceChecks(records, failures, expectedRunId) {
+function traceChecks(records, failures, expectedRunId, reloadCount) {
   launchProvenanceChecks(records, failures, expectedRunId);
   const adapter = adapterRecords(records);
   const counts = lifecycleCounts(adapter);
-  if (counts.imports !== 2) {
-    failures.push(`expected exactly 2 adapter_import records, found ${counts.imports}`);
+  const expectedEpochs = reloadCount + 1;
+  if (counts.imports !== expectedEpochs) {
+    failures.push(
+      `expected exactly ${expectedEpochs} adapter_import records, found ${counts.imports}`,
+    );
   }
-  if (counts.disposes !== 2) {
-    failures.push(`expected exactly 2 adapter_dispose records, found ${counts.disposes}`);
+  if (counts.disposes !== expectedEpochs) {
+    failures.push(
+      `expected exactly ${expectedEpochs} adapter_dispose records, found ${counts.disposes}`,
+    );
   }
-  if (counts.ready !== 2) {
-    failures.push(`expected exactly 2 membrane_ready records, found ${counts.ready}`);
+  if (counts.ready !== expectedEpochs) {
+    failures.push(
+      `expected exactly ${expectedEpochs} membrane_ready records, found ${counts.ready}`,
+    );
   }
   if (!hasDisposeBeforeReady(adapter)) {
     failures.push('expected adapter_dispose followed by a later membrane_ready');
   }
   const lifecycle = adapter.map((entry) => entry.eventType);
-  if (JSON.stringify(lifecycle) !== JSON.stringify(EXPECTED_TRACE_LIFECYCLE)) {
+  if (JSON.stringify(lifecycle) !== JSON.stringify(expectedTraceLifecycle(reloadCount))) {
     failures.push(
       `expected the complete reload/shutdown trace lifecycle, found ${lifecycle.join(',')}`,
     );
@@ -207,8 +223,9 @@ function traceChecks(records, failures, expectedRunId) {
  * @param {ReadonlyArray<Readonly<Record<string, unknown>>>} evidence
  * @param {string[]} failures
  * @param {string | null} expectedRunId
+ * @param {number} reloadCount
  */
-function hostEvidenceChecks(evidence, failures, expectedRunId) {
+function hostEvidenceChecks(evidence, failures, expectedRunId, reloadCount) {
   if (expectedRunId !== null) {
     const mismatched = evidence.filter((record) => record.runId !== expectedRunId);
     if (mismatched.length > 0) {
@@ -217,16 +234,19 @@ function hostEvidenceChecks(evidence, failures, expectedRunId) {
   }
   const ready = evidence.filter((record) => record.event === 'host_ready');
   const disposes = evidence.filter((record) => record.event === 'host_dispose');
-  if (ready.length !== 2) {
-    failures.push(`expected exactly 2 host_ready records, found ${ready.length}`);
+  const expectedEpochs = reloadCount + 1;
+  if (ready.length !== expectedEpochs) {
+    failures.push(`expected exactly ${expectedEpochs} host_ready records, found ${ready.length}`);
   }
-  if (disposes.length !== 2) {
-    failures.push(`expected exactly 2 host_dispose records, found ${disposes.length}`);
+  if (disposes.length !== expectedEpochs) {
+    failures.push(
+      `expected exactly ${expectedEpochs} host_dispose records, found ${disposes.length}`,
+    );
   }
   const lifecycle = evidence.map(
     (record) => `${String(record.event)}:${String(record.instanceEpoch)}`,
   );
-  if (JSON.stringify(lifecycle) !== JSON.stringify(EXPECTED_EVIDENCE_LIFECYCLE)) {
+  if (JSON.stringify(lifecycle) !== JSON.stringify(expectedEvidenceLifecycle(reloadCount))) {
     failures.push(`expected the complete host evidence lifecycle, found ${lifecycle.join(',')}`);
   }
   for (let index = 1; index < ready.length; index += 1) {
@@ -303,7 +323,7 @@ function hostEvidenceChecks(evidence, failures, expectedRunId) {
 export function evaluateReloadEvidence(input) {
   /** @type {string[]} */
   const failures = [];
-  const counts = traceChecks(input.records, failures, input.expectedRunId ?? null);
+  const counts = traceChecks(input.records, failures, input.expectedRunId ?? null, 1);
   if (input.errorMessage !== null) {
     failures.push(`case reported error: ${input.errorMessage}`);
   }
@@ -339,7 +359,109 @@ export function evaluateReloadEvidence(input) {
   } else if (!Array.isArray(input.hostEvidence) || input.hostEvidence.length === 0) {
     failures.push('host evidence is missing');
   } else {
-    hostEvidenceChecks(input.hostEvidence, failures, input.expectedRunId ?? null);
+    hostEvidenceChecks(input.hostEvidence, failures, input.expectedRunId ?? null, 1);
+  }
+  return {
+    status: failures.length === 0 ? 'pass' : 'fail',
+    failures,
+    counts,
+  };
+}
+
+/**
+ * Evaluate the two-reload lifecycle case. The input arrays contain the initial turn
+ * followed by one entry per reload for tool results and message counts, and one
+ * post-reload assistant text per reload.
+ *
+ * @param {{
+ *   records: import('../../src/bootstrap/trace.mjs').TraceRecord[],
+ *   errorMessage: string | null,
+ *   toolTexts: Array<string | null>,
+ *   postReloadAssistantTexts: string[],
+ *   reloadCommandObserved?: boolean,
+ *   modelReselected?: boolean,
+ *   hostEvidence?: ReadonlyArray<Readonly<Record<string, unknown>>> | null,
+ *   hostEvidenceError?: string | null,
+ *   expectedRunId?: string | null,
+ *   messageCountsAfterReload?: Array<number | null>,
+ *   messageCountsAfterTurn?: Array<number | null>,
+ *   hostExitCode?: number | null,
+ *   hostSignalCode?: string | null,
+ * }} input
+ */
+export function evaluateLifecycleEvidence(input) {
+  const reloadCount = 2;
+  /** @type {string[]} */
+  const failures = [];
+  const counts = traceChecks(input.records, failures, input.expectedRunId ?? null, reloadCount);
+  if (input.errorMessage !== null) {
+    failures.push(`case reported error: ${input.errorMessage}`);
+  }
+  if (input.hostExitCode !== 0 || input.hostSignalCode != null) {
+    failures.push(
+      `pi host did not exit gracefully (exitCode=${String(input.hostExitCode)}, signal=${String(input.hostSignalCode)})`,
+    );
+  }
+  if (input.reloadCommandObserved !== true) {
+    failures.push('pi did not expose the membrane-test-reload extension command');
+  }
+  if (input.modelReselected !== true) {
+    failures.push('the faux model was not reselected after reload');
+  }
+  if (input.toolTexts[0] == null || !input.toolTexts[0].includes('hello')) {
+    failures.push('pre-reload tool result did not reach the transcript');
+  }
+  for (let index = 1; index <= reloadCount; index += 1) {
+    const text = input.toolTexts[index];
+    if (text == null || !text.includes('hello')) {
+      failures.push(
+        index === 1
+          ? 'post-reload tool result did not reach the transcript'
+          : `post-reload ${index} tool result did not reach the transcript`,
+      );
+    }
+  }
+  if (input.postReloadAssistantTexts.length !== reloadCount) {
+    failures.push(
+      `expected ${reloadCount} post-reload assistant turns, found ${input.postReloadAssistantTexts.length}`,
+    );
+  } else {
+    const expectedMarkers = [
+      'post-reload membrane tool completed',
+      'post-reload 2 membrane tool completed',
+    ];
+    for (let index = 0; index < reloadCount; index += 1) {
+      if (!input.postReloadAssistantTexts[index].includes(expectedMarkers[index])) {
+        failures.push(
+          index === 0
+            ? 'post-reload final assistant text did not follow the tool result'
+            : `post-reload ${index + 1} final assistant text did not follow the tool result`,
+        );
+      }
+    }
+  }
+  const countsAfterReload = input.messageCountsAfterReload;
+  const countsAfterTurn = input.messageCountsAfterTurn;
+  const countsGrew =
+    Array.isArray(countsAfterReload) &&
+    Array.isArray(countsAfterTurn) &&
+    countsAfterReload.length === reloadCount &&
+    countsAfterTurn.length === reloadCount &&
+    countsAfterReload.every(
+      (baseline, index) =>
+        typeof baseline === 'number' &&
+        typeof countsAfterTurn[index] === 'number' &&
+        /** @type {number} */ (countsAfterTurn[index]) > baseline,
+    );
+  if (!countsGrew) {
+    failures.push('every post-reload prompt did not increase the transcript message count');
+  }
+  if (input.hostEvidenceError) {
+    failures.push(`host evidence could not be read: ${input.hostEvidenceError}`);
+  } else if (!Array.isArray(input.hostEvidence) || input.hostEvidence.length === 0) {
+    failures.push('host evidence is missing');
+  } else {
+    hostEvidenceChecks(input.hostEvidence, failures, input.expectedRunId ?? null, reloadCount);
   }
   return {
     status: failures.length === 0 ? 'pass' : 'fail',
