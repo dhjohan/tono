@@ -36,11 +36,11 @@
     },
     {
       "path": "src/membrane/host/adapter.mjs",
-      "sha256": "56e5efe19f57ec99437b324792c988f1238ffbbe52ecd3a612631efbdb9e0ee7"
+      "sha256": "de21eeee260c3be69c4985e3df6d3143c36f4aa89ce5484ed869f01b28cc0d66"
     },
     {
       "path": "src/membrane/host/host-evidence.mjs",
-      "sha256": "b4a9e1dd026376c64ff217f88b1893489c0af6f16e5418ab5b34e2055fcad082"
+      "sha256": "a225761ab292e74ca18983d83a25ee9e577c8191b1a78cc35a21677a17987c8d"
     },
     {
       "path": "src/membrane/host/pi-extension.mjs",

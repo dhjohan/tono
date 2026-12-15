@@ -28,6 +28,11 @@ const BUNDLES = Object.freeze([
     manifestPath: 'fixtures/host-adapter/pi-test-adapter-bundle.json',
     digestPath: 'fixtures/host-adapter/pi-test-adapter-bundle.sha256',
   }),
+  Object.freeze({
+    entry: 'fixtures/host-adapter/pi-collision-test-extension.mjs',
+    manifestPath: 'fixtures/host-adapter/pi-collision-adapter-bundle.json',
+    digestPath: 'fixtures/host-adapter/pi-collision-adapter-bundle.sha256',
+  }),
 ]);
 
 /**

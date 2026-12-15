@@ -56,3 +56,7 @@ jobs:
         run: node scripts/bootstrap/host-adapter-reload-run.mjs lifecycle
       - name: Run real pi QuickJS crash evidence
         run: node scripts/bootstrap/host-adapter-crash-run.mjs
+      - name: Run real pi QuickJS tool-denial evidence
+        run: node scripts/bootstrap/host-adapter-tool-denial-run.mjs denials
+      - name: Run real pi QuickJS tool-collision evidence
+        run: node scripts/bootstrap/host-adapter-tool-denial-run.mjs collision

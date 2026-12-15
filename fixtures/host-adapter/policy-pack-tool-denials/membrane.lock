@@ -1,0 +1,17 @@
+{
+  "lockVersion": 1,
+  "entries": [
+    {
+      "pluginId": "host-adapter-tool-denial-fixture",
+      "version": "0.1.0",
+      "tier": 1,
+      "entrySha256": "1a09f23a839810ea683193041ab97fcc0ab103c072340a43f3824bf532ba96c7",
+      "manifestSha256": "2f7985de3e85c1068bcd2971a282c18aba93b9a0e6d50334d77d73ead429efd0",
+      "capabilitiesSha256": "d4cd98ed4fb5e8804e5d89e62dba8c6badc571d91e8201d4f3b7e62e573ebd71",
+      "hostContracts": {
+        "piExtensionApi": "^1.1.0"
+      },
+      "approvalId": "host-adapter-tool-denial-fixture-0001"
+    }
+  ]
+}

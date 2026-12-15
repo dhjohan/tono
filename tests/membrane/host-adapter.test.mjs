@@ -337,7 +337,13 @@ test('a stale tool collision cannot emit a successful reloaded readiness record'
     const { records } = readHostEvidenceFile(evidenceFile);
     assert.deepEqual(
       records.map((record) => `${String(record.event)}:${String(record.instanceEpoch)}`),
-      ['host_ready:1', 'host_dispose:1', 'host_dispose:2'],
+      ['host_ready:1', 'host_dispose:1', 'host_tool_denied:2', 'host_dispose:2'],
+    );
+    assert.deepEqual(
+      /** @type {Array<{ scope: string, code: string }>} */ (records[2].denials).map(
+        ({ scope, code }) => ({ scope, code }),
+      ),
+      [{ scope: 'tools.register kernel_echo', code: 'E_TOOL_OWNERSHIP' }],
     );
   } finally {
     rmSync(runRoot, { recursive: true, force: true });

@@ -20,6 +20,7 @@ import { appendHostEvidenceRecord, readHostEvidenceFile } from './host-evidence.
 import { createQuickJSBackend } from '../kernel/quickjs/backend.mjs';
 import { createKernelSupervisor } from '../kernel/supervisor.mjs';
 import { createWasmtimeBackend } from '../kernel/wasmtime/backend.mjs';
+import { createPolicyDecisionRecord } from '../policy/decision.mjs';
 import { policyFail } from '../schema-error.mjs';
 import { loadPolicyPack, verifyAdapterDigest } from './policy-pack.mjs';
 import { sanitizeToolResult } from './tool-result.mjs';
@@ -357,6 +358,53 @@ function readRegistrations(snapshot, existingNames) {
   return registrations;
 }
 
+const REGISTRATION_DENIAL_CODES = new Set(['E_RESERVED_TOOL', 'E_CAP_DENIED', 'E_TOOL_OWNERSHIP']);
+
+/**
+ * Map every denied supervisor `tools.register …` decision to the frozen wire code
+ * recorded on its capability_denied trace. A denied registration decision without a
+ * trace code is corrupted evidence and fails closed. Structural guest failures trap
+ * in the supervisor and never appear here as policy denials.
+ *
+ * @param {import('../kernel/supervisor.mjs').KernelSupervisorSnapshot} snapshot
+ * @returns {Array<{ decisionId: string, scope: string, code: string }>}
+ */
+function readRegistrationDenials(snapshot) {
+  /** @type {Map<string, string>} */
+  const codeByDecisionId = new Map();
+  for (const trace of snapshot.traces) {
+    if (
+      trace.event === 'capability_denied' &&
+      typeof trace.decisionId === 'string' &&
+      typeof trace.code === 'string'
+    ) {
+      codeByDecisionId.set(trace.decisionId, trace.code);
+    }
+  }
+  /** @type {Array<{ decisionId: string, scope: string, code: string }>} */
+  const denials = [];
+  for (const decision of snapshot.decisions) {
+    if (decision.decision !== 'denied') {
+      continue;
+    }
+    const scope = decision.scope;
+    if (typeof scope !== 'string' || !scope.startsWith('tools.register')) {
+      continue;
+    }
+    const decisionId = /** @type {string} */ (decision.decisionId);
+    const code = codeByDecisionId.get(decisionId);
+    if (typeof code !== 'string' || !REGISTRATION_DENIAL_CODES.has(code)) {
+      throw policyFail(
+        'host registration denial evidence.code',
+        'must map every denied registration decision to a frozen wire code',
+        code ?? null,
+      );
+    }
+    denials.push({ decisionId, scope, code });
+  }
+  return denials;
+}
+
 /**
  * Activate the kernel session and register approved guest tools with pi.
  *
@@ -448,7 +496,53 @@ export async function activatePiAdapter(input) {
       started = true;
       await candidate.run();
       const snapshot = candidate.snapshot();
+      const supervisorDenials = readRegistrationDenials(snapshot);
+      const existingNameSet = new Set(existingNames);
+      const collisionDenials = snapshot.toolRegistrations
+        .filter((entry) => typeof entry.name === 'string' && existingNameSet.has(entry.name))
+        .map((entry) => {
+          const decision = createPolicyDecisionRecord(
+            'denied',
+            `tools.register ${String(entry.name)}`,
+          );
+          return {
+            decisionId: decision.decisionId,
+            scope: decision.scope,
+            code: 'E_TOOL_OWNERSHIP',
+          };
+        });
+      /**
+       * Record registration denials before any adapter tool effect. The kernel may
+       * have committed approved names, but no adapter pi tool exists yet, so
+       * `piToolNames` is the still-empty `registeredToolNames` list here.
+       */
+      const appendDenialEvidence = () => {
+        if (hostEvidence === null) {
+          return;
+        }
+        appendHostEvidenceRecord(hostEvidence.filePath, {
+          schema: 'membrane.host.evidence.v1',
+          event: 'host_tool_denied',
+          runId: hostEvidence.runId,
+          pluginId: hostEvidence.pluginId,
+          instanceEpoch: hostEvidence.instanceEpoch,
+          existingToolNames: existingNames,
+          kernelToolNames: snapshot.toolRegistrations
+            .map((entry) => entry.name)
+            .filter((name) => typeof name === 'string'),
+          piToolNames: registeredToolNames,
+          denials: [...supervisorDenials, ...collisionDenials],
+          pid: process.pid,
+          wallTimestamp: new Date().toISOString(),
+        });
+      };
+      if (collisionDenials.length > 0) {
+        appendDenialEvidence();
+      }
       const registrations = readRegistrations(snapshot, existingNames);
+      if (supervisorDenials.length > 0) {
+        appendDenialEvidence();
+      }
       registeredToolNames = registrations.map(
         (registration) => /** @type {string} */ (registration.name),
       );
