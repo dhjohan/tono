@@ -169,7 +169,24 @@ and graceful host exit. Passing cases are Windows QuickJS
 execute closure from a disposed epoch is denied. This distinct Phase F case does not rename or
 satisfy the bootstrap-layer `PI-LIFECYCLE-RELOAD` harness case.
 
-The following runtime cases remain `not-run`; they require real denial, hook, UI, crash, and
+`PI-HOST-ADAPTER-CRASH` passes via `node scripts/bootstrap/host-adapter-crash-run.mjs` on the
+same retained targets and backends. The crash-on-invocation guest registers `kernel_echo`
+successfully, then traps during a real model-issued invocation after readiness. The harness
+requires terminal `E_TRAP_DESTROYED` denials on the crashing turn, an immediate post-crash turn,
+and a post-reload turn (with no successful guest result and transcript growth on every turn);
+epoched host evidence for both epochs with observed backend exit, zero retained supervisor
+resources, empty final registrations, `kernel_echo` in `committedBeforeTrap`, capability
+decision IDs, and the `backend` invocation trap class; no stale `kernel_echo` visible to the
+reloaded epoch; and graceful host exit. Passing cases are Windows QuickJS
+`PI-HOST-ADAPTER-CRASH-a980c589`, Windows Wasmtime `PI-HOST-ADAPTER-CRASH-4ae086f8`, Ubuntu CI
+QuickJS `PI-HOST-ADAPTER-CRASH-dadffd03`, and Ubuntu CI Wasmtime
+`PI-HOST-ADAPTER-CRASH-c9af237c`. Direct supervisor baselines for both backends and adapter
+fencing tests prove the same post-readiness crash without pi. This completes the
+host-adapter scope of `MI-CRASH-001` for the exercised tool registration only; it is not
+general guest cleanup evidence, and the broader adversarial row for guests holding hooks,
+timers, or listeners still requires those resource classes to be exercised.
+
+The following runtime cases remain `not-run`; they require real denial, hook, UI, and
 network traffic through the protected pi launch:
 
 ```text
@@ -182,7 +199,6 @@ MI-HOOK-002
 MI-UI-001
 MI-UI-002
 MI-RATE-001
-MI-CRASH-001
 MI-INTEGRITY-001
 MI-TIER-001
 MI-TIER-002
