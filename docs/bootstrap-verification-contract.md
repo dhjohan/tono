@@ -139,8 +139,8 @@ import/readiness, shutdown disposal, and zero canary/plugin-mount events.
 A public faux provider emits a model-issued call to the approved `kernel_echo` tool, and the
 harness verifies both the guest result and the final assistant turn. The same startup and
 tool-call harnesses run with the pinned Wasmtime daemon via
-`TONO_EVIDENCE_KERNEL_BACKEND=wasmtime`. This is a positive smoke case only; it does not prove
-denial behavior or complete `MI-TOOL-001`.
+`TONO_EVIDENCE_KERNEL_BACKEND=wasmtime`. This is a positive smoke case only; it does not by
+itself prove denial behavior (see the tool-denial cases below).
 
 `PI-HOST-ADAPTER-RELOAD-ORDER` passes via
 `node scripts/bootstrap/host-adapter-reload-run.mjs reload` on Windows 11 x64 and Ubuntu
@@ -186,14 +186,42 @@ host-adapter scope of `MI-CRASH-001` for the exercised tool registration only; i
 general guest cleanup evidence, and the broader adversarial row for guests holding hooks,
 timers, or listeners still requires those resource classes to be exercised.
 
-The following runtime cases remain `not-run`; they require real denial, hook, UI, and
+`PI-HOST-ADAPTER-TOOL-DENIALS` passes via
+`node scripts/bootstrap/host-adapter-tool-denial-run.mjs denials` on the same retained targets
+and backends. The guest attempts reserved `admin`, out-of-scope `kernel_forbidden`, a mixed
+batch of approved `kernel_atomic` plus `kernel_forbidden`, and an override of its own
+`kernel_echo` registration before the approved registration. Wrapper-owned `host_tool_denied`
+evidence, appended before any adapter registration effect, must record exactly
+`E_RESERVED_TOOL` for `admin`, two `E_CAP_DENIED` denials for `kernel_forbidden`, and
+`E_CAP_DENIED` for the `kernel_echo` override, with unique decision IDs also journaled at
+disposal. Only `kernel_echo` may be committed in the kernel or registered with pi;
+`kernel_atomic` must never commit, proving the denied batch was atomic. A real model-issued
+`kernel_echo` call then succeeds. Passing cases are Windows QuickJS
+`PI-HOST-ADAPTER-TOOL-DENIALS-6fefec80`, Windows Wasmtime
+`PI-HOST-ADAPTER-TOOL-DENIALS-56f2399c`, Ubuntu CI QuickJS
+`PI-HOST-ADAPTER-TOOL-DENIALS-47b7eebd`, and Ubuntu CI Wasmtime
+`PI-HOST-ADAPTER-TOOL-DENIALS-4d9c1134`.
+
+`PI-HOST-ADAPTER-TOOL-COLLISION` passes via
+`node scripts/bootstrap/host-adapter-tool-denial-run.mjs collision` on the same retained
+targets and backends. A trusted sibling test extension owns `kernel_echo` in pi before
+activation; the adapter must deny the guest name with `E_TOOL_OWNERSHIP`, register zero
+adapter tools, emit no readiness, and dispose cleanly. Passing cases are Windows QuickJS
+`PI-HOST-ADAPTER-TOOL-COLLISION-0f4c7b6b`, Windows Wasmtime
+`PI-HOST-ADAPTER-TOOL-COLLISION-af96c2ec`, Ubuntu CI QuickJS
+`PI-HOST-ADAPTER-TOOL-COLLISION-093c8bd0`, and Ubuntu CI Wasmtime
+`PI-HOST-ADAPTER-TOOL-COLLISION-6b0f7159`. Together the two cases complete the host-adapter
+scope of `MI-TOOL-001` for the exercised registration boundary; the collision fixture is a
+host sibling through the public pi API, not evidence of multi-guest support, and foreign
+kernel-instance ownership remains covered by the pure policy tests.
+
+The following runtime cases remain `not-run`; they require real hook, UI, and
 network traffic through the protected pi launch:
 
 ```text
 MI-ENV-001
 MI-NET-001
 MI-NET-002
-MI-TOOL-001
 MI-HOOK-001
 MI-HOOK-002
 MI-UI-001

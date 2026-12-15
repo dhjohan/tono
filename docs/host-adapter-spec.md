@@ -33,11 +33,23 @@ model-issued invocation after readiness, returns only terminal `E_TRAP_DESTROYED
 backend exit, zero retained supervisor resources, and no stale `kernel_echo` at the next epoch.
 Windows evidence: QuickJS `PI-HOST-ADAPTER-CRASH-a980c589`, Wasmtime
 `PI-HOST-ADAPTER-CRASH-4ae086f8`. Ubuntu CI evidence: QuickJS `PI-HOST-ADAPTER-CRASH-dadffd03`,
-Wasmtime `PI-HOST-ADAPTER-CRASH-c9af237c`. The lifecycle cases are fixture-scoped smoke cases,
-not general guest cleanup or registration-denial evidence; the crash case completes the
-host-adapter scope of `MI-CRASH-001` for the exercised tool registration only.
-`PI-LIFECYCLE-RELOAD`, `MI-TOOL-001`, and the other Phase F runtime cases in §15 remain
-`not-run`.
+Wasmtime `PI-HOST-ADAPTER-CRASH-c9af237c`. Both backends also pass
+`PI-HOST-ADAPTER-TOOL-DENIALS` and `PI-HOST-ADAPTER-TOOL-COLLISION` on the retained targets:
+wrapper-owned `host_tool_denied` evidence records reserved `admin` (`E_RESERVED_TOOL`), two
+`kernel_forbidden` denials (`E_CAP_DENIED`, standalone and mixed batch), and an override denial
+(`E_CAP_DENIED`), with only `kernel_echo` registered with pi and a successful model-issued
+call; the sibling collision is denied with `E_TOOL_OWNERSHIP`, zero adapter registrations, and
+no readiness. Denials evidence: Windows QuickJS `PI-HOST-ADAPTER-TOOL-DENIALS-6fefec80`,
+Wasmtime `PI-HOST-ADAPTER-TOOL-DENIALS-56f2399c`; Ubuntu CI QuickJS
+`PI-HOST-ADAPTER-TOOL-DENIALS-47b7eebd`, Wasmtime `PI-HOST-ADAPTER-TOOL-DENIALS-4d9c1134`.
+Collision evidence: Windows QuickJS `PI-HOST-ADAPTER-TOOL-COLLISION-0f4c7b6b`, Wasmtime
+`PI-HOST-ADAPTER-TOOL-COLLISION-af96c2ec`; Ubuntu CI QuickJS
+`PI-HOST-ADAPTER-TOOL-COLLISION-093c8bd0`, Wasmtime `PI-HOST-ADAPTER-TOOL-COLLISION-6b0f7159`.
+The lifecycle cases are fixture-scoped smoke cases, not general guest cleanup evidence; the
+crash case completes the host-adapter scope of `MI-CRASH-001` for the exercised tool
+registration only, and the two tool cases together complete the host-adapter scope of
+`MI-TOOL-001` for the exercised registration boundary. `PI-LIFECYCLE-RELOAD` and the other
+Phase F runtime cases in §15 remain `not-run`.
 
 ## 1. Purpose and boundary
 
@@ -341,11 +353,21 @@ host_ready
   schema, event, runId, pluginId, instanceEpoch,
   existingToolNames, registeredToolNames, pid, wallTimestamp
 
+host_tool_denied
+  schema, event, runId, pluginId, instanceEpoch,
+  existingToolNames, kernelToolNames, piToolNames,
+  denials[{decisionId, scope, code}], pid, wallTimestamp
+
 host_dispose
   schema, event, runId, pluginId, instanceEpoch, registeredToolNames,
   retainedResources, finalRegistrations, exitObserved, trapClass,
   committedBeforeTrap, capabilityDecisionIds, pid, wallTimestamp
 ```
+
+`host_tool_denied` is emitted only when guest registration attempts were denied, after guest
+boot and before any adapter `pi.registerTool` effect or readiness. `kernelToolNames` are the
+supervisor-committed names; `piToolNames` must still be empty at emission. Denial codes are
+limited to `E_RESERVED_TOOL`, `E_CAP_DENIED`, and `E_TOOL_OWNERSHIP`.
 
 `existingToolNames` is captured from `pi.getAllTools()` before the new epoch registers guest
 tools. Disposal fields come from the kernel supervisor's disposal result. The evidence epoch
@@ -385,6 +407,8 @@ paths, sessions, canary content, or secrets.
 | `PI-HOST-ADAPTER-RELOAD-ORDER`     | Public extension-command `ctx.reload()`; old disposal before new readiness; fresh post-reload turn; epoched host evidence with observed backend exit, zero retained supervisor resources, and no stale guest tool name visible to the new epoch (fixture-scoped smoke only)                                                                                                                                                                                                                                                      |
 | `PI-HOST-ADAPTER-LIFECYCLE-RELOAD` | Two consecutive public reloads; complete epoched ready/dispose lifecycles for all three epochs; clean disposal before each later readiness; fresh successful tool turn after each reload; no stale guest tool name visible to a later epoch; denied captured stale execute closure in adapter tests (fixture-scoped lifecycle evidence only)                                                                                                                                                                                     |
 | `PI-HOST-ADAPTER-CRASH`            | Approved guest registers `kernel_echo`, then traps during a real model-issued invocation after readiness; terminal `E_TRAP_DESTROYED` denials on the crashing, immediate post-crash, and post-reload turns with no successful guest result; both epochs report observed backend exit, zero retained supervisor resources, empty final registrations, `kernel_echo` committed before the `backend` trap, and no stale tool name at the next epoch (host-adapter scope of `MI-CRASH-001` for the exercised tool registration only) |
+| `PI-HOST-ADAPTER-TOOL-DENIALS`     | Reserved, out-of-scope, mixed-batch, and override registrations denied with exact wrapper-owned `host_tool_denied` codes before readiness; approved-but-batched `kernel_atomic` never commits; only `kernel_echo` registered with pi; approved model-issued call succeeds (host-adapter scope of `MI-TOOL-001`)                                                                                                                                                                                                                  |
+| `PI-HOST-ADAPTER-TOOL-COLLISION`   | Sibling-owned pi `kernel_echo` denied with `E_TOOL_OWNERSHIP`; zero adapter registrations, no readiness, clean disposal (host-adapter scope of `MI-TOOL-001`)                                                                                                                                                                                                                                                                                                                                                                    |
 | `PI-PROTECTED-001`                 | Managed pi launch, adapter identity/readiness, zero canary execution, host-controller policy digest bound, and the runtime cases below                                                                                                                                                                                                                                                                                                                                                                                           |
 | `PI-LIFECYCLE-RELOAD`              | Real adapter reload: old guest/tool state swept before new readiness                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `MI-TOOL-001`                      | Reserved/sibling/out-of-scope registration denied; approved tool invokes guest; zero unauthorized pi tools                                                                                                                                                                                                                                                                                                                                                                                                                       |
@@ -413,7 +437,8 @@ As of 2026-12-14, `PI-HOST-ADAPTER-RELOAD-ORDER` has passing evidence on Windows
 Ubuntu 24.04 x64 with Node.js `22.19.0` for both QuickJS and Wasmtime.
 `PI-HOST-ADAPTER-LIFECYCLE-RELOAD` likewise has passing evidence on those targets/backends for
 two consecutive reloads. `PI-HOST-ADAPTER-CRASH` likewise passes on those targets/backends for
-a post-readiness model-issued invocation crash.
+a post-readiness model-issued invocation crash. `PI-HOST-ADAPTER-TOOL-DENIALS` and
+`PI-HOST-ADAPTER-TOOL-COLLISION` likewise pass on those targets/backends.
 
 Node 24.9.0 and Windows CI results, if collected, are additional results and do not replace
 the exact retained target. DSH/Cordis requires separate direct baselines, isolated-home

@@ -413,9 +413,14 @@ backends also pass `PI-HOST-ADAPTER-CRASH` on those targets: the approved guest 
 `kernel_echo`, traps during a real model-issued invocation after readiness, returns only
 terminal `E_TRAP_DESTROYED` denials including after reload, and both epochs report observed
 backend exit and zero retained supervisor resources with no stale tool name at the next epoch,
-completing the host-adapter scope of `MI-CRASH-001` for the exercised tool registration. The
-lifecycle cases are smoke cases, not `MI-TOOL-001` or `PI-LIFECYCLE-RELOAD`:
-registration denials, result-bound attacks, general guest cleanup, hooks, UI,
+completing the host-adapter scope of `MI-CRASH-001` for the exercised tool registration. Both
+backends also pass `PI-HOST-ADAPTER-TOOL-DENIALS` and `PI-HOST-ADAPTER-TOOL-COLLISION` on
+those targets: wrapper-owned denial evidence records reserved, out-of-scope, mixed-batch, and
+override denials with only the approved `kernel_echo` registered and callable, and a
+sibling-owned pi name is denied with `E_TOOL_OWNERSHIP` and zero adapter registrations,
+completing the host-adapter scope of `MI-TOOL-001` for the exercised registration boundary.
+The lifecycle cases are smoke cases, not `PI-LIFECYCLE-RELOAD`:
+result-bound attacks, general guest cleanup, hooks, UI,
 and network behavior remain `not-run`. The Phase E kernel harness, the persistent session, and
 the startup/tool/reload smoke harnesses are not runtime capability evidence. DSH/Cordis
 remains excluded pending its own reconnaissance and composition proof.
