@@ -25,6 +25,8 @@ const EXPECTED_EVIDENCE_LIFECYCLE = Object.freeze([
   'host_ready:2',
   'host_dispose:2',
 ]);
+const HOST_SPAWN_IDENTITY = 'membrane-pi';
+const FORBIDDEN_LAUNCH_EVENTS = new Set(['canary_import', 'canary_factory', 'plugin_mount']);
 
 /**
  * @param {unknown} value
@@ -126,6 +128,30 @@ function hasDisposeBeforeReady(adapter) {
 }
 
 /**
+ * @param {import('../../src/bootstrap/trace.mjs').TraceRecord[]} records
+ * @param {string[]} failures
+ * @param {string | null} expectedRunId
+ */
+function launchProvenanceChecks(records, failures, expectedRunId) {
+  const hostSpawns = records.filter((entry) => entry.eventType === 'host_spawn');
+  if (hostSpawns.length !== 1 || hostSpawns[0]?.identity !== HOST_SPAWN_IDENTITY) {
+    failures.push(`expected exactly 1 membrane-pi host_spawn record, found ${hostSpawns.length}`);
+  }
+  const forbidden = records.filter((entry) => FORBIDDEN_LAUNCH_EVENTS.has(entry.eventType));
+  if (forbidden.length > 0) {
+    failures.push(
+      `expected zero canary/plugin launch records, found ${forbidden.map((entry) => entry.eventType).join(',')}`,
+    );
+  }
+  if (expectedRunId !== null) {
+    const mismatched = records.filter((entry) => entry.runId !== expectedRunId);
+    if (mismatched.length > 0) {
+      failures.push(`trace contains ${mismatched.length} record(s) from an unexpected run`);
+    }
+  }
+}
+
+/**
  * The point at which a post-reload prompt may start. This deliberately requires the
  * reloaded adapter's readiness record, not merely an idle model stream.
  *
@@ -134,7 +160,12 @@ function hasDisposeBeforeReady(adapter) {
 export function isReloadLifecycleReady(records) {
   const adapter = adapterRecords(records);
   const counts = lifecycleCounts(adapter);
+  const hostSpawns = records.filter((entry) => entry.eventType === 'host_spawn');
+  const forbidden = records.filter((entry) => FORBIDDEN_LAUNCH_EVENTS.has(entry.eventType));
   return (
+    hostSpawns.length === 1 &&
+    hostSpawns[0]?.identity === HOST_SPAWN_IDENTITY &&
+    forbidden.length === 0 &&
     counts.imports >= 2 &&
     counts.disposes >= 1 &&
     counts.ready >= 2 &&
@@ -145,8 +176,10 @@ export function isReloadLifecycleReady(records) {
 /**
  * @param {import('../../src/bootstrap/trace.mjs').TraceRecord[]} records
  * @param {string[]} failures
+ * @param {string | null} expectedRunId
  */
-function traceChecks(records, failures) {
+function traceChecks(records, failures, expectedRunId) {
+  launchProvenanceChecks(records, failures, expectedRunId);
   const adapter = adapterRecords(records);
   const counts = lifecycleCounts(adapter);
   if (counts.imports !== 2) {
@@ -263,14 +296,21 @@ function hostEvidenceChecks(evidence, failures, expectedRunId) {
  *   expectedRunId?: string | null,
  *   messageCountAfterReload?: number | null,
  *   messageCountAfterPostPrompt?: number | null,
+ *   hostExitCode?: number | null,
+ *   hostSignalCode?: string | null,
  * }} input
  */
 export function evaluateReloadEvidence(input) {
   /** @type {string[]} */
   const failures = [];
-  const counts = traceChecks(input.records, failures);
+  const counts = traceChecks(input.records, failures, input.expectedRunId ?? null);
   if (input.errorMessage !== null) {
     failures.push(`case reported error: ${input.errorMessage}`);
+  }
+  if (input.hostExitCode !== 0 || input.hostSignalCode != null) {
+    failures.push(
+      `pi host did not exit gracefully (exitCode=${String(input.hostExitCode)}, signal=${String(input.hostSignalCode)})`,
+    );
   }
   if (input.reloadCommandObserved !== true) {
     failures.push('pi did not expose the membrane-test-reload extension command');

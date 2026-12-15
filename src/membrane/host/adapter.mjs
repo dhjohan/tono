@@ -377,26 +377,36 @@ export async function activatePiAdapter(input) {
       host: 'pi',
       launchMode: 'managed',
     });
-  trace.write({
-    eventType: 'adapter_import',
-    identity: HOST_ADAPTER_IDENTITY,
-    sourcePath: SOURCE_PATH,
-    artifactDigest: config.adapterDigest,
-  });
-
   /** @type {{ filePath: string, runId: string, pluginId: string, instanceEpoch: number } | null} */
   let hostEvidence = null;
-  if (config.environment.hostEvidenceFile !== null) {
-    // The epoch is derived from the records already in the wrapper-owned file, so a
-    // host reload that re-imports this module cannot reuse an epoch. A malformed
-    // existing file fails closed before any guest starts.
-    const existing = readHostEvidenceFile(config.environment.hostEvidenceFile);
-    hostEvidence = {
-      filePath: config.environment.hostEvidenceFile,
-      runId: config.environment.runId,
-      pluginId: config.policy.pluginId,
-      instanceEpoch: existing.nextEpoch,
-    };
+  try {
+    trace.write({
+      eventType: 'adapter_import',
+      identity: HOST_ADAPTER_IDENTITY,
+      sourcePath: SOURCE_PATH,
+      artifactDigest: config.adapterDigest,
+    });
+
+    if (config.environment.hostEvidenceFile !== null) {
+      // The epoch is derived from the records already in the wrapper-owned file, so a
+      // host reload that re-imports this module cannot reuse an epoch. A malformed
+      // existing file fails closed before any guest starts.
+      const existing = readHostEvidenceFile(config.environment.hostEvidenceFile);
+      hostEvidence = {
+        filePath: config.environment.hostEvidenceFile,
+        runId: config.environment.runId,
+        pluginId: config.policy.pluginId,
+        instanceEpoch: existing.nextEpoch,
+      };
+    }
+  } catch (error) {
+    // `createTraceWriter` opens the trace file immediately. If startup evidence cannot
+    // be initialized, close that owned writer before rejecting so failed activations do
+    // not retain a host file descriptor. No guest has started at this point.
+    if (ownsTrace) {
+      trace.close();
+    }
+    throw error;
   }
   /** @type {string[]} */
   let registeredToolNames = [];

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -363,6 +363,36 @@ test('malformed host evidence fails before adapter handlers or guests start', as
     assert.equal(pi.getHandler('session_start'), undefined);
     assert.equal(pi.getHandler('session_shutdown'), undefined);
     assert.deepEqual(trace.events, ['adapter_import']);
+  } finally {
+    rmSync(runRoot, { recursive: true, force: true });
+  }
+});
+
+test('malformed host evidence closes an owned trace writer before rejecting', async () => {
+  const runRoot = mkdtempSync(join(tmpdir(), 'tono-adapter-malformed-owned-trace-'));
+  try {
+    const evidenceFile = join(runRoot, 'host-evidence.jsonl');
+    const traceFile = join(runRoot, 'trace.jsonl');
+    const renamedTraceFile = join(runRoot, 'trace-renamed.jsonl');
+    writeFileSync(evidenceFile, '{"schema":', 'utf8');
+    const pi = createFakePi();
+    const config = loadAdapterConfig({
+      env: adapterEnvironment({
+        TONO_HOST_EVIDENCE_FILE: evidenceFile,
+        TONO_TRACE_FILE: traceFile,
+      }),
+      adapterBytes: EXTENSION_BYTES,
+      backendFactory: () => createQuickJSBackend({ persistent: true }),
+    });
+    await assert.rejects(async () => activatePiAdapter({ pi, config }), /not valid JSON/);
+
+    const lines = readFileSync(traceFile, 'utf8').trim().split('\n');
+    assert.equal(lines.length, 1);
+    assert.equal(JSON.parse(lines[0]).eventType, 'adapter_import');
+    // On Windows, renaming an open file fails. A successful rename proves the owned
+    // writer was closed on the failure path; other platforms also allow this operation.
+    renameSync(traceFile, renamedTraceFile);
+    assert.equal(pi.getHandler('session_start'), undefined);
   } finally {
     rmSync(runRoot, { recursive: true, force: true });
   }

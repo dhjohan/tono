@@ -36,7 +36,7 @@
     },
     {
       "path": "src/membrane/host/adapter.mjs",
-      "sha256": "ea97375696c69d1a23093bd5db7a93a152a723ce42ce123559fe2287a5c02b5c"
+      "sha256": "56e5efe19f57ec99437b324792c988f1238ffbbe52ecd3a612631efbdb9e0ee7"
     },
     {
       "path": "src/membrane/host/host-evidence.mjs",

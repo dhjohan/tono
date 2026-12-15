@@ -139,23 +139,36 @@ function createRpcClient(child) {
 }
 
 /**
- * Stop pi through its normal stdin-EOF shutdown path. Returns true only when no forced
- * termination was needed.
+ * Stop pi through its normal stdin-EOF shutdown path and report both the forced
+ * termination decision and the child's actual termination status.
  *
  * @param {RpcChild} child
+ * @returns {Promise<{ forcedTermination: boolean, exitCode: number | null, signalCode: string | null }>}
  */
 async function stopChild(child) {
   if (child.exitCode !== null || child.signalCode !== null) {
-    return true;
+    return {
+      forcedTermination: false,
+      exitCode: child.exitCode,
+      signalCode: child.signalCode,
+    };
   }
   child.stdin.end();
   await Promise.race([once(child, 'close'), delay(10_000)]);
   if (child.exitCode === null && child.signalCode === null) {
     child.kill('SIGKILL');
     await Promise.race([once(child, 'close'), delay(10_000)]);
-    return false;
+    return {
+      forcedTermination: true,
+      exitCode: child.exitCode,
+      signalCode: child.signalCode,
+    };
   }
-  return true;
+  return {
+    forcedTermination: false,
+    exitCode: child.exitCode,
+    signalCode: child.signalCode,
+  };
 }
 
 /**
@@ -329,6 +342,10 @@ async function main() {
   let postPromptDisposition = null;
   /** @type {string | null} */
   let hostVersion = null;
+  /** @type {number | null} */
+  let hostExitCode = null;
+  /** @type {string | null} */
+  let hostSignalCode = null;
   /** @type {RpcChild | null} */
   let child = null;
   /** @type {RpcClient | null} */
@@ -426,8 +443,10 @@ async function main() {
   } finally {
     rpc?.close();
     if (child !== null) {
-      const graceful = await stopChild(child);
-      if (!graceful && errorMessage === null) {
+      const shutdown = await stopChild(child);
+      hostExitCode = shutdown.exitCode;
+      hostSignalCode = shutdown.signalCode;
+      if (shutdown.forcedTermination && errorMessage === null) {
         errorMessage = 'pi required forced termination before final disposal evidence completed';
       }
     }
@@ -473,6 +492,8 @@ async function main() {
     expectedRunId: runId,
     messageCountAfterReload,
     messageCountAfterPostPrompt,
+    hostExitCode,
+    hostSignalCode,
   });
   const report = {
     schemaVersion: 1,
@@ -481,6 +502,8 @@ async function main() {
     status: evaluation.status,
     host: 'pi',
     hostVersion,
+    hostExitCode,
+    hostSignalCode,
     nodeVersion: process.versions.node,
     platform: process.platform,
     arch: process.arch,
