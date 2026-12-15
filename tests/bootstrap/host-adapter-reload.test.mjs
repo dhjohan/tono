@@ -27,6 +27,8 @@ const TOOL_RESULT = '{"name":"kernel_echo","value":"hello"}';
  * @property {string} expectedRunId
  * @property {number} messageCountAfterReload
  * @property {number} messageCountAfterPostPrompt
+ * @property {number | null} hostExitCode
+ * @property {string | null} hostSignalCode
  */
 
 /**
@@ -51,8 +53,19 @@ function traceRecord(eventType, sequence) {
   };
 }
 
+function hostSpawnRecord() {
+  return {
+    ...traceRecord('host_spawn', 1),
+    identity: 'membrane-pi',
+    sourcePath: '<wrapper>',
+    pid: 100,
+    ppid: 99,
+  };
+}
+
 function passingTrace() {
   return [
+    hostSpawnRecord(),
     traceRecord('adapter_import', 1),
     traceRecord('membrane_ready', 2),
     traceRecord('adapter_dispose', 3),
@@ -128,6 +141,8 @@ function passingInput() {
     expectedRunId: RUN_ID,
     messageCountAfterReload: 4,
     messageCountAfterPostPrompt: 8,
+    hostExitCode: 0,
+    hostSignalCode: null,
   };
 }
 
@@ -241,14 +256,14 @@ test('reload evidence rejects independent retention, lifecycle, and transcript f
       name: 'missing dispose-before-ready ordering',
       expected: 'adapter_dispose followed by a later membrane_ready',
       mutate: (input) => {
-        input.records.splice(2, 1);
+        input.records.splice(3, 1);
       },
     },
     {
       name: 'missing second adapter import',
       expected: 'exactly 2 adapter_import',
       mutate: (input) => {
-        input.records.splice(3, 1);
+        input.records.splice(4, 1);
       },
     },
     {
@@ -287,6 +302,49 @@ test('reload evidence rejects independent retention, lifecycle, and transcript f
       },
     },
     {
+      name: 'missing host spawn',
+      expected: 'exactly 1 membrane-pi host_spawn',
+      mutate: (input) => {
+        input.records.splice(0, 1);
+      },
+    },
+    {
+      name: 'duplicate host spawn',
+      expected: 'exactly 1 membrane-pi host_spawn',
+      mutate: (input) => {
+        input.records.unshift(hostSpawnRecord());
+      },
+    },
+    {
+      name: 'forbidden canary launch record',
+      expected: 'zero canary/plugin launch records',
+      mutate: (input) => {
+        input.records.splice(1, 0, traceRecord('canary_import', 99));
+      },
+    },
+    {
+      name: 'trace from unexpected run',
+      expected: 'unexpected run',
+      mutate: (input) => {
+        input.records[1].runId = OTHER_RUN_ID;
+      },
+    },
+    {
+      name: 'nonzero host exit',
+      expected: 'did not exit gracefully',
+      mutate: (input) => {
+        input.hostExitCode = 3;
+      },
+    },
+    {
+      name: 'signaled host exit',
+      expected: 'did not exit gracefully',
+      mutate: (input) => {
+        input.hostExitCode = null;
+        input.hostSignalCode = 'SIGTERM';
+      },
+    },
+    {
       name: 'reported case error',
       expected: 'case reported error',
       mutate: (input) => {
@@ -311,12 +369,14 @@ test('reload readiness polling never accepts idle-looking or partial lifecycle t
   assert.equal(isReloadLifecycleReady([]), false);
   assert.equal(isReloadLifecycleReady(passingTrace().slice(0, 3)), false);
   assert.equal(isReloadLifecycleReady(passingTrace().slice(0, 4)), false);
+  assert.equal(isReloadLifecycleReady(passingTrace().slice(1)), false);
 
   const withoutEarlyDispose = passingTrace();
-  withoutEarlyDispose.splice(2, 1);
+  withoutEarlyDispose.splice(3, 1);
   assert.equal(isReloadLifecycleReady(withoutEarlyDispose), false);
 
   const disposeOnlyAfterSecondReady = [
+    hostSpawnRecord(),
     traceRecord('adapter_import', 1),
     traceRecord('membrane_ready', 2),
     traceRecord('adapter_import', 3),

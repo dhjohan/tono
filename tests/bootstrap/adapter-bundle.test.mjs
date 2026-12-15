@@ -9,6 +9,7 @@ import {
   computeAdapterBundleDigest,
   verifyAdapterBundle,
 } from '../../src/bootstrap/adapter-bundle.mjs';
+import { createAdapterBundle } from '../../scripts/bootstrap/build-adapter-bundles.mjs';
 import { SchemaError } from '../../src/membrane/schema-error.mjs';
 
 const REPO_ROOT = fileURLToPath(new URL('../../', import.meta.url));
@@ -63,6 +64,16 @@ test('the test adapter bundle covers the exact reload fixture entrypoint closure
   assert.ok(verification.files.includes('fixtures/host-adapter/pi-test-extension.mjs'));
   assert.ok(verification.files.includes('fixtures/host-investigation/pi/faux-provider.mjs'));
   assert.ok(verification.files.includes('src/membrane/host/host-evidence.mjs'));
+});
+
+test('the tracked generator reproduces both committed adapter bundles', () => {
+  const production = createAdapterBundle(REPO_ROOT, 'src/membrane/host/pi-extension.mjs');
+  assert.deepEqual(production.manifest, JSON.parse(readFileSync(MANIFEST_PATH, 'utf8')));
+  assert.equal(production.digest, BUNDLE_DIGEST);
+
+  const fixture = createAdapterBundle(REPO_ROOT, 'fixtures/host-adapter/pi-test-extension.mjs');
+  assert.deepEqual(fixture.manifest, JSON.parse(readFileSync(TEST_MANIFEST_PATH, 'utf8')));
+  assert.equal(fixture.digest, TEST_BUNDLE_DIGEST);
 });
 
 test('a manifest that omits a closure module fails closed', () => {
