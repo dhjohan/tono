@@ -68,6 +68,27 @@ test('Phase F records all host invariants and runtime case boundaries', () => {
   assert.match(spec, /TONO_HOST_EVIDENCE_FILE/);
 });
 
+test('Phase F records refreshed implementation-head case IDs on all retained targets', () => {
+  const implementationHead = '74997d1f196f57bc39e8855717839b748c8882c2';
+  for (const source of [spec, contract]) {
+    assert.match(source, new RegExp(`implementation head\\s*\\\`?${implementationHead}`));
+  }
+  for (const caseId of [
+    'PI-HOST-ADAPTER-STARTUP',
+    'PI-HOST-ADAPTER-TOOL-CALL',
+    'PI-HOST-ADAPTER-RELOAD-ORDER',
+    'PI-HOST-ADAPTER-LIFECYCLE-RELOAD',
+    'PI-HOST-ADAPTER-CRASH',
+    'PI-HOST-ADAPTER-TOOL-DENIALS',
+    'PI-HOST-ADAPTER-TOOL-COLLISION',
+  ]) {
+    for (const source of [spec, contract]) {
+      const refreshedTable = source.split(implementationHead).slice(1).join('');
+      assert.ok(refreshedTable.includes(caseId), `refreshed records missing ${caseId}`);
+    }
+  }
+});
+
 test('Phase F runtime cases remain explicitly not-run', () => {
   assert.match(roadmap, /Phase F host-adapter contract is frozen/);
   assert.match(roadmap, /Implementation has started with the\s+persistent host session/);

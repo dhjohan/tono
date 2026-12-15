@@ -51,6 +51,21 @@ registration only, and the two tool cases together complete the host-adapter sco
 `MI-TOOL-001` for the exercised registration boundary. `PI-LIFECYCLE-RELOAD` and the other
 Phase F runtime cases in §15 remain `not-run`.
 
+Code-audit remediation reran every real-pi case on the retained targets from implementation head
+`74997d1f196f57bc39e8855717839b748c8882c2`. These records replace the preceding IDs as the
+current Windows 11 x64 / Ubuntu 24.04 x64 Node.js `22.19.0` evidence; startup and tool call are
+smoke cases and retain their exact result semantics:
+
+| Case                               | Windows QuickJS                             | Windows Wasmtime                            | Ubuntu QuickJS                              | Ubuntu Wasmtime                             |
+| ---------------------------------- | ------------------------------------------- | ------------------------------------------- | ------------------------------------------- | ------------------------------------------- |
+| `PI-HOST-ADAPTER-STARTUP`          | `PI-HOST-ADAPTER-STARTUP-cd0baab8`          | `PI-HOST-ADAPTER-STARTUP-9e46ab81`          | `PI-HOST-ADAPTER-STARTUP-8ef122c9`          | `PI-HOST-ADAPTER-STARTUP-ef409f4a`          |
+| `PI-HOST-ADAPTER-TOOL-CALL`        | `PI-HOST-ADAPTER-TOOL-CALL-9c306967`        | `PI-HOST-ADAPTER-TOOL-CALL-f1e7f15b`        | `PI-HOST-ADAPTER-TOOL-CALL-fca0d02e`        | `PI-HOST-ADAPTER-TOOL-CALL-71674b2f`        |
+| `PI-HOST-ADAPTER-RELOAD-ORDER`     | `PI-HOST-ADAPTER-RELOAD-ORDER-e97dbc44`     | `PI-HOST-ADAPTER-RELOAD-ORDER-7c34071f`     | `PI-HOST-ADAPTER-RELOAD-ORDER-bd0c2abf`     | `PI-HOST-ADAPTER-RELOAD-ORDER-976a43c4`     |
+| `PI-HOST-ADAPTER-LIFECYCLE-RELOAD` | `PI-HOST-ADAPTER-LIFECYCLE-RELOAD-17e45099` | `PI-HOST-ADAPTER-LIFECYCLE-RELOAD-c5facd75` | `PI-HOST-ADAPTER-LIFECYCLE-RELOAD-51f4d8be` | `PI-HOST-ADAPTER-LIFECYCLE-RELOAD-3d77ed1a` |
+| `PI-HOST-ADAPTER-CRASH`            | `PI-HOST-ADAPTER-CRASH-b0683027`            | `PI-HOST-ADAPTER-CRASH-f240311f`            | `PI-HOST-ADAPTER-CRASH-a9de3473`            | `PI-HOST-ADAPTER-CRASH-5a646aac`            |
+| `PI-HOST-ADAPTER-TOOL-DENIALS`     | `PI-HOST-ADAPTER-TOOL-DENIALS-94b88661`     | `PI-HOST-ADAPTER-TOOL-DENIALS-34538af9`     | `PI-HOST-ADAPTER-TOOL-DENIALS-631741a4`     | `PI-HOST-ADAPTER-TOOL-DENIALS-926ff43e`     |
+| `PI-HOST-ADAPTER-TOOL-COLLISION`   | `PI-HOST-ADAPTER-TOOL-COLLISION-0cd20e05`   | `PI-HOST-ADAPTER-TOOL-COLLISION-ed9830f7`   | `PI-HOST-ADAPTER-TOOL-COLLISION-79067de1`   | `PI-HOST-ADAPTER-TOOL-COLLISION-c3d2adab`   |
+
 ## 1. Purpose and boundary
 
 Phase F is the first host-adapter phase. It connects the already-tested kernel harness and

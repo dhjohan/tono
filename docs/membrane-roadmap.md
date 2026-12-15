@@ -419,6 +419,9 @@ those targets: wrapper-owned denial evidence records reserved, out-of-scope, mix
 override denials with only the approved `kernel_echo` registered and callable, and a
 sibling-owned pi name is denied with `E_TOOL_OWNERSHIP` and zero adapter registrations,
 completing the host-adapter scope of `MI-TOOL-001` for the exercised registration boundary.
+Code-audit remediation reran these seven cases on the retained targets from implementation head
+`74997d1f196f57bc39e8855717839b748c8882c2`; `docs/host-adapter-spec.md` and
+`docs/bootstrap-verification-contract.md` record the refreshed per-target case IDs.
 The lifecycle cases are smoke cases, not `PI-LIFECYCLE-RELOAD`:
 result-bound attacks, general guest cleanup, hooks, UI,
 and network behavior remain `not-run`. The Phase E kernel harness, the persistent session, and
