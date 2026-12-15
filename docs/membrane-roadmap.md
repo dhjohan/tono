@@ -407,8 +407,9 @@ Windows 11 x64 and Ubuntu 24.04 x64 with Node.js `22.19.0`, both backends also p
 fixture-scoped `PI-HOST-ADAPTER-RELOAD-ORDER` case: a public extension command invokes
 `ctx.reload()`, the old adapter disposes before the new one becomes ready, a fresh model turn
 follows, and epoched host evidence reports observed backend exit, zero retained supervisor
-resources, and no stale `kernel_echo` registration visible to the new epoch. These are smoke
-cases, not `MI-TOOL-001`, `PI-LIFECYCLE-RELOAD`, or `MI-CRASH-001`:
+resources, and no stale `kernel_echo` registration visible to the new epoch. Both backends also
+pass `PI-HOST-ADAPTER-LIFECYCLE-RELOAD` for two consecutive reloads on those targets. These are
+smoke cases, not `MI-TOOL-001`, `PI-LIFECYCLE-RELOAD`, or `MI-CRASH-001`:
 registration denials, result-bound attacks, general guest cleanup, crash cleanup, hooks, UI,
 and network behavior remain `not-run`. The Phase E kernel harness, the persistent session, and
 the startup/tool/reload smoke harnesses are not runtime capability evidence. DSH/Cordis
