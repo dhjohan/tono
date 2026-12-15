@@ -185,6 +185,10 @@ Host publishes:
 
 - `requestId` must reference an in-flight request of the same `pluginId` + `instanceEpoch`;
   aborting another instance's request is `E_CAP_DENIED`-equivalent and never delivered.
+- The SDK marks the target request cancelled only after the host acknowledges the abort
+  event with a valid response frame. If delivery or acknowledgement fails, the target
+  request stays pending and the abort may be retried; a failed abort never poisons the
+  in-flight request.
 - A guest may request cancellation of its own in-flight call via the payload of `tool.call`
   `cancelFor` field (bounded, same epoch); the host answers with the terminal frame.
 - A trapped or swept instance's pending requests end with `E_TRAP_DESTROYED` /
