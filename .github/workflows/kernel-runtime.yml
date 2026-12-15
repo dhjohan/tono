@@ -89,6 +89,10 @@ jobs:
         env:
           TONO_EVIDENCE_KERNEL_BACKEND: wasmtime
         run: node scripts/bootstrap/host-adapter-reload-run.mjs reload
+      - name: Run real-pi Wasmtime lifecycle reload evidence
+        env:
+          TONO_EVIDENCE_KERNEL_BACKEND: wasmtime
+        run: node scripts/bootstrap/host-adapter-reload-run.mjs lifecycle
 
   rust-audit:
     name: Rust dependency audit

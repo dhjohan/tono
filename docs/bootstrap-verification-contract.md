@@ -157,6 +157,18 @@ Windows Wasmtime `PI-HOST-ADAPTER-RELOAD-ORDER-c0013d21`, Ubuntu CI QuickJS
 `PI-HOST-ADAPTER-RELOAD-ORDER-991a4d2b`. This fixture-scoped smoke case is not general guest
 cleanup evidence and does not complete `PI-LIFECYCLE-RELOAD` or `MI-CRASH-001`.
 
+`PI-HOST-ADAPTER-LIFECYCLE-RELOAD` passes via
+`node scripts/bootstrap/host-adapter-reload-run.mjs lifecycle` on the same retained targets
+and backends. It performs two consecutive public reloads and requires complete epoched
+ready/dispose lifecycles for all three epochs, a fresh successful tool turn after each reload,
+and graceful host exit. Passing cases are Windows QuickJS
+`PI-HOST-ADAPTER-LIFECYCLE-RELOAD-8fc8d153`, Windows Wasmtime
+`PI-HOST-ADAPTER-LIFECYCLE-RELOAD-17aa3f14`, Ubuntu CI QuickJS
+`PI-HOST-ADAPTER-LIFECYCLE-RELOAD-01d688d5`, and Ubuntu CI Wasmtime
+`PI-HOST-ADAPTER-LIFECYCLE-RELOAD-626a5a8f`. Adapter tests additionally prove that a captured
+execute closure from a disposed epoch is denied. This distinct Phase F case does not rename or
+satisfy the bootstrap-layer `PI-LIFECYCLE-RELOAD` harness case.
+
 The following runtime cases remain `not-run`; they require real denial, hook, UI, crash, and
 network traffic through the protected pi launch:
 

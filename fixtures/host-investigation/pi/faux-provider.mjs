@@ -69,9 +69,15 @@ function respond(context) {
           message !== null &&
           /** @type {{ role?: unknown }} */ (message).role === 'user',
       );
-    const marker = messageText(lastUser).includes('again')
-      ? 'post-reload membrane tool completed'
-      : 'membrane tool completed';
+    const againCount = messageText(lastUser)
+      .split(/\s+/)
+      .filter((word) => word === 'again').length;
+    const marker =
+      againCount === 1
+        ? 'post-reload membrane tool completed'
+        : againCount > 1
+          ? `post-reload ${againCount} membrane tool completed`
+          : 'membrane tool completed';
     return fauxAssistantMessage(fauxText(marker), { stopReason: 'stop' });
   }
   return fauxAssistantMessage(fauxToolCall('kernel_echo', { value: 'hello' }), {

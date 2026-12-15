@@ -398,6 +398,140 @@ test('malformed host evidence closes an owned trace writer before rejecting', as
   }
 });
 
+test('a stale execute closure is denied after disposal while later epochs still work', async () => {
+  const runRoot = mkdtempSync(join(tmpdir(), 'tono-adapter-stale-execute-'));
+  try {
+    const evidenceFile = join(runRoot, 'host-evidence.jsonl');
+    const runId = `v1:${randomUUID()}`;
+    const makeConfig = () =>
+      loadAdapterConfig({
+        env: adapterEnvironment({
+          TONO_RUN_ID: runId,
+          TONO_HOST_EVIDENCE_FILE: evidenceFile,
+        }),
+        adapterBytes: EXTENSION_BYTES,
+        backendFactory: () => createQuickJSBackend({ persistent: true }),
+      });
+    const execute = async (
+      /** @type {{ execute: (id: string, params: unknown) => Promise<Record<string, unknown>> }} */ tool,
+    ) => tool.execute('stale-call', { value: 'hello' });
+
+    const firstPi = createFakePi();
+    await activatePiAdapter({
+      pi: firstPi,
+      config: makeConfig(),
+      trace: /** @type {never} */ (createFakeTrace()),
+    });
+    await firstPi.invoke('session_start');
+    const firstTool =
+      /** @type {{ execute: (id: string, params: unknown) => Promise<Record<string, unknown>> }} */ (
+        firstPi.getTools()[0]
+      );
+    const firstResult = await firstTool.execute('first-call', { value: 'hello' });
+    assert.deepEqual(firstResult.content, [
+      { type: 'text', text: '{"name":"kernel_echo","value":"hello"}' },
+    ]);
+    await firstPi.invoke('session_shutdown');
+
+    const secondPi = createFakePi();
+    await activatePiAdapter({
+      pi: secondPi,
+      config: makeConfig(),
+      trace: /** @type {never} */ (createFakeTrace()),
+    });
+    await secondPi.invoke('session_start');
+    const staleResult = await execute(firstTool);
+    assert.equal(staleResult.isError, true);
+    assert.match(
+      String(/** @type {Array<{ text?: unknown }>} */ (staleResult.content)[0].text),
+      /^membrane tool call denied:/,
+    );
+    const secondTool =
+      /** @type {{ execute: (id: string, params: unknown) => Promise<Record<string, unknown>> }} */ (
+        secondPi.getTools()[0]
+      );
+    const secondResult = await secondTool.execute('second-call', { value: 'hello' });
+    assert.deepEqual(secondResult.content, [
+      { type: 'text', text: '{"name":"kernel_echo","value":"hello"}' },
+    ]);
+    await secondPi.invoke('session_shutdown');
+
+    const thirdPi = createFakePi();
+    await activatePiAdapter({
+      pi: thirdPi,
+      config: makeConfig(),
+      trace: /** @type {never} */ (createFakeTrace()),
+    });
+    await thirdPi.invoke('session_start');
+    await thirdPi.invoke('session_shutdown');
+
+    const { records, nextEpoch } = readHostEvidenceFile(evidenceFile);
+    assert.equal(nextEpoch, 4);
+    assert.deepEqual(
+      records.map((record) => `${String(record.event)}:${String(record.instanceEpoch)}`),
+      [
+        'host_ready:1',
+        'host_dispose:1',
+        'host_ready:2',
+        'host_dispose:2',
+        'host_ready:3',
+        'host_dispose:3',
+      ],
+    );
+    for (const record of records.filter((entry) => entry.event === 'host_dispose')) {
+      assert.equal(record.exitObserved, true);
+      assert.equal(record.retainedResources, 0);
+      assert.deepEqual(record.finalRegistrations, []);
+      assert.equal(record.trapClass, null);
+    }
+  } finally {
+    rmSync(runRoot, { recursive: true, force: true });
+  }
+});
+
+test('malformed evidence before a later activation emits no new readiness record', async () => {
+  const runRoot = mkdtempSync(join(tmpdir(), 'tono-adapter-later-malformed-evidence-'));
+  try {
+    const evidenceFile = join(runRoot, 'host-evidence.jsonl');
+    const runId = `v1:${randomUUID()}`;
+    const makeConfig = () =>
+      loadAdapterConfig({
+        env: adapterEnvironment({
+          TONO_RUN_ID: runId,
+          TONO_HOST_EVIDENCE_FILE: evidenceFile,
+        }),
+        adapterBytes: EXTENSION_BYTES,
+        backendFactory: () => createQuickJSBackend({ persistent: true }),
+      });
+    const firstPi = createFakePi();
+    await activatePiAdapter({
+      pi: firstPi,
+      config: makeConfig(),
+      trace: /** @type {never} */ (createFakeTrace()),
+    });
+    await firstPi.invoke('session_start');
+    await firstPi.invoke('session_shutdown');
+
+    writeFileSync(evidenceFile, '{"schema":', 'utf8');
+    const secondPi = createFakePi();
+    const secondTrace = createFakeTrace();
+    await assert.rejects(
+      async () =>
+        activatePiAdapter({
+          pi: secondPi,
+          config: makeConfig(),
+          trace: /** @type {never} */ (secondTrace),
+        }),
+      /not valid JSON/,
+    );
+    assert.equal(secondPi.getHandler('session_start'), undefined);
+    assert.deepEqual(secondTrace.events, ['adapter_import']);
+    assert.equal(readFileSync(evidenceFile, 'utf8'), '{"schema":');
+  } finally {
+    rmSync(runRoot, { recursive: true, force: true });
+  }
+});
+
 test('host evidence write failures reject activation and still dispose the supervisor', async () => {
   const runRoot = mkdtempSync(join(tmpdir(), 'tono-adapter-write-evidence-'));
   try {

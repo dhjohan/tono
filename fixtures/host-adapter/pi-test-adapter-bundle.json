@@ -12,7 +12,7 @@
     },
     {
       "path": "fixtures/host-investigation/pi/faux-provider.mjs",
-      "sha256": "39a96db4caac808c3bb6e5e6f45f2f2f5a2609ca3e78ba83f3246e266cd70ae0"
+      "sha256": "192918d04ee08e5ec56cea90982a4bc3e3fadcfac089e2d0eb014fc3fc2421b3"
     },
     {
       "path": "src/bootstrap/adapter-bundle.mjs",

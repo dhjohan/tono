@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  evaluateLifecycleEvidence,
   evaluateReloadEvidence,
   findLastToolResultText,
   findToolResultText,
@@ -27,6 +28,23 @@ const TOOL_RESULT = '{"name":"kernel_echo","value":"hello"}';
  * @property {string} expectedRunId
  * @property {number} messageCountAfterReload
  * @property {number} messageCountAfterPostPrompt
+ * @property {number | null} hostExitCode
+ * @property {string | null} hostSignalCode
+ */
+
+/**
+ * @typedef {Object} LifecycleInput
+ * @property {import('../../src/bootstrap/trace.mjs').TraceRecord[]} records
+ * @property {string | null} errorMessage
+ * @property {Array<string | null>} toolTexts
+ * @property {string[]} postReloadAssistantTexts
+ * @property {boolean} reloadCommandObserved
+ * @property {boolean} modelReselected
+ * @property {Array<Record<string, unknown>> | null} hostEvidence
+ * @property {string | null} hostEvidenceError
+ * @property {string} expectedRunId
+ * @property {number[]} messageCountsAfterReload
+ * @property {number[]} messageCountsAfterTurn
  * @property {number | null} hostExitCode
  * @property {string | null} hostSignalCode
  */
@@ -63,16 +81,25 @@ function hostSpawnRecord() {
   };
 }
 
+/**
+ * @param {number} reloadCount
+ */
+function passingTraceForReloads(reloadCount) {
+  const records = [hostSpawnRecord()];
+  let sequence = 1;
+  for (let epoch = 1; epoch <= reloadCount + 1; epoch += 1) {
+    records.push(traceRecord('adapter_import', sequence));
+    sequence += 1;
+    records.push(traceRecord('membrane_ready', sequence));
+    sequence += 1;
+    records.push(traceRecord('adapter_dispose', sequence));
+    sequence += 1;
+  }
+  return records;
+}
+
 function passingTrace() {
-  return [
-    hostSpawnRecord(),
-    traceRecord('adapter_import', 1),
-    traceRecord('membrane_ready', 2),
-    traceRecord('adapter_dispose', 3),
-    traceRecord('adapter_import', 4),
-    traceRecord('membrane_ready', 5),
-    traceRecord('adapter_dispose', 6),
-  ];
+  return passingTraceForReloads(1);
 }
 
 /**
@@ -120,8 +147,18 @@ function disposeRecord(epoch, overrides = {}) {
   };
 }
 
+/**
+ * @param {number} reloadCount
+ */
+function passingEvidenceForReloads(reloadCount) {
+  return Array.from({ length: reloadCount + 1 }, (_value, index) => {
+    const epoch = index + 1;
+    return [readyRecord(epoch), disposeRecord(epoch)];
+  }).flat();
+}
+
 function passingEvidence() {
-  return [readyRecord(1), disposeRecord(1), readyRecord(2), disposeRecord(2)];
+  return passingEvidenceForReloads(1);
 }
 
 /**
@@ -141,6 +178,30 @@ function passingInput() {
     expectedRunId: RUN_ID,
     messageCountAfterReload: 4,
     messageCountAfterPostPrompt: 8,
+    hostExitCode: 0,
+    hostSignalCode: null,
+  };
+}
+
+/**
+ * @returns {LifecycleInput}
+ */
+function passingLifecycleInput() {
+  return {
+    records: passingTraceForReloads(2),
+    errorMessage: null,
+    toolTexts: [TOOL_RESULT, TOOL_RESULT, TOOL_RESULT],
+    postReloadAssistantTexts: [
+      'post-reload membrane tool completed',
+      'post-reload 2 membrane tool completed',
+    ],
+    reloadCommandObserved: true,
+    modelReselected: true,
+    hostEvidence: passingEvidenceForReloads(2),
+    hostEvidenceError: null,
+    expectedRunId: RUN_ID,
+    messageCountsAfterReload: [5, 9],
+    messageCountsAfterTurn: [9, 13],
     hostExitCode: 0,
     hostSignalCode: null,
   };
@@ -357,6 +418,69 @@ test('reload evidence rejects independent retention, lifecycle, and transcript f
     const input = passingInput();
     broken.mutate(input);
     const evaluation = evaluateReloadEvidence(input);
+    assert.equal(evaluation.status, 'fail', broken.name);
+    assert.ok(
+      evaluation.failures.some((failure) => failure.includes(broken.expected)),
+      `${broken.name}: ${evaluation.failures.join('; ')}`,
+    );
+  }
+});
+
+test('lifecycle evidence passes only with two complete reloads and fresh turns', () => {
+  assert.deepEqual(evaluateLifecycleEvidence(passingLifecycleInput()), {
+    status: 'pass',
+    failures: [],
+    counts: { imports: 3, disposes: 3, ready: 3 },
+  });
+  assert.equal(isReloadLifecycleReady(passingTraceForReloads(2), 2), true);
+  assert.equal(isReloadLifecycleReady(passingTraceForReloads(1), 2), false);
+});
+
+test('lifecycle evidence rejects third-epoch and second-turn failures', () => {
+  /** @type {Array<{ name: string, expected: string, mutate: (input: LifecycleInput) => void }>} */
+  const cases = [
+    {
+      name: 'missing third disposal',
+      expected: 'exactly 3 adapter_dispose',
+      mutate: (input) => {
+        input.records.pop();
+      },
+    },
+    {
+      name: 'stale tool at third epoch',
+      expected: 'stale tool registrations',
+      mutate: (input) => {
+        const evidence = /** @type {Array<Record<string, unknown>>} */ (input.hostEvidence);
+        evidence[4].existingToolNames = ['read', 'kernel_echo'];
+      },
+    },
+    {
+      name: 'second assistant turn reused first marker',
+      expected: 'post-reload 2 final assistant text',
+      mutate: (input) => {
+        input.postReloadAssistantTexts[1] = 'post-reload membrane tool completed';
+      },
+    },
+    {
+      name: 'second message count did not grow',
+      expected: 'message count',
+      mutate: (input) => {
+        input.messageCountsAfterTurn[1] = input.messageCountsAfterReload[1];
+      },
+    },
+    {
+      name: 'third epoch retained a resource',
+      expected: 'host_dispose (epoch 3) retained',
+      mutate: (input) => {
+        const evidence = /** @type {Array<Record<string, unknown>>} */ (input.hostEvidence);
+        evidence[5].retainedResources = 1;
+      },
+    },
+  ];
+  for (const broken of cases) {
+    const input = passingLifecycleInput();
+    broken.mutate(input);
+    const evaluation = evaluateLifecycleEvidence(input);
     assert.equal(evaluation.status, 'fail', broken.name);
     assert.ok(
       evaluation.failures.some((failure) => failure.includes(broken.expected)),

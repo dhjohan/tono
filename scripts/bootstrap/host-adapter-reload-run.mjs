@@ -1,14 +1,15 @@
 /**
  * Phase F real protected-reload smoke evidence.
  *
- * Loads the Membrane adapter and public faux provider into one protected pi launch. It
- * runs one model-issued tool call, triggers a real `ctx.reload()` through the public
- * extension command surface, then runs a second model-issued tool call. The case requires
- * reload ordering, a fresh post-reload transcript turn, epoched host evidence, observed
- * backend exit, zero retained supervisor resources, and no stale guest tool name visible
- * to the new adapter epoch.
+ * Loads the Membrane adapter and public faux provider into one protected pi launch. The
+ * `reload` mode runs one model-issued tool call, triggers a real `ctx.reload()` through
+ * the public extension command surface, then runs a second model-issued tool call. The
+ * `lifecycle` mode performs two consecutive reloads and a fresh tool turn after each. Both
+ * modes require reload ordering, a fresh post-reload transcript turn, epoched host
+ * evidence, observed backend exit, zero retained supervisor resources, and no stale guest
+ * tool name visible to a later adapter epoch.
  *
- * This is fixture-scoped smoke evidence, not `PI-LIFECYCLE-RELOAD` or `MI-CRASH-001`.
+ * This is fixture-scoped lifecycle evidence for guest/tool state, not `MI-CRASH-001`.
  */
 
 import { randomUUID } from 'node:crypto';
@@ -29,6 +30,7 @@ import {
 } from '../../fixtures/host-adapter/faux-ids.mjs';
 import { policyPackBackendOptions, selectHostEvidenceBackend } from './host-adapter-backend.mjs';
 import {
+  evaluateLifecycleEvidence,
   evaluateReloadEvidence,
   findLastToolResultText,
   isReloadLifecycleReady,
@@ -53,6 +55,7 @@ const adapterBundleDigestPath = join(
   'pi-test-adapter-bundle.sha256',
 );
 const RELOAD_CASE_ID = 'PI-HOST-ADAPTER-RELOAD-ORDER';
+const LIFECYCLE_CASE_ID = 'PI-HOST-ADAPTER-LIFECYCLE-RELOAD';
 const RELOAD_WAIT_MS = 60_000;
 
 /**
@@ -230,8 +233,9 @@ function readTraceRecords(traceFile) {
 /**
  * @param {string} traceFile
  * @param {RpcChild} child
+ * @param {number} [completedReloads]
  */
-async function waitForReloadReadiness(traceFile, child) {
+async function waitForReloadReadiness(traceFile, child, completedReloads = 1) {
   const deadline = Date.now() + RELOAD_WAIT_MS;
   for (;;) {
     if (child.exitCode !== null || child.signalCode !== null) {
@@ -247,7 +251,7 @@ async function waitForReloadReadiness(traceFile, child) {
       // A concurrent trace append can be observed mid-line. Only the final post-exit
       // parse is authoritative; an active poll treats that transient state as not ready.
     }
-    if (isReloadLifecycleReady(records)) {
+    if (isReloadLifecycleReady(records, completedReloads)) {
       return;
     }
     if (Date.now() >= deadline) {
@@ -300,10 +304,15 @@ function evidenceSummary(evidence) {
 
 async function main() {
   const mode = process.argv[2];
-  if (mode !== 'reload') {
-    process.stderr.write('Usage: node scripts/bootstrap/host-adapter-reload-run.mjs reload\n');
+  if (mode !== 'reload' && mode !== 'lifecycle') {
+    process.stderr.write(
+      'Usage: node scripts/bootstrap/host-adapter-reload-run.mjs reload|lifecycle\n',
+    );
     return 2;
   }
+  const isLifecycle = mode === 'lifecycle';
+  const reloadCount = isLifecycle ? 2 : 1;
+  const caseIdBase = isLifecycle ? LIFECYCLE_CASE_ID : RELOAD_CASE_ID;
   const [major, minor] = process.versions.node.split('.').map(Number);
   if (major < 22 || (major === 22 && minor < 19)) {
     process.stderr.write(
@@ -317,7 +326,7 @@ async function main() {
   const adapterBundleDigest = readFileSync(adapterBundleDigestPath, 'utf8').trim();
   const backend = selectHostEvidenceBackend();
   const runId = createRunId();
-  const safe = `${RELOAD_CASE_ID.toLowerCase()}-${runId.replaceAll(':', '-')}`;
+  const safe = `${caseIdBase.toLowerCase()}-${runId.replaceAll(':', '-')}`;
   const runRoot = mkdtempSync(join(tmpdir(), 'tono-host-reload-'));
   const traceFile = join(rawReportDir, `${safe}.jsonl`);
   const evidenceFile = join(rawReportDir, `${safe}.evidence.jsonl`);
@@ -346,6 +355,16 @@ async function main() {
   let hostExitCode = null;
   /** @type {string | null} */
   let hostSignalCode = null;
+  /** @type {Array<string | null>} */
+  const turnToolTexts = [];
+  /** @type {string[]} */
+  const postReloadAssistantTexts = [];
+  /** @type {number[]} */
+  const messageCountsAfterReload = [];
+  /** @type {number[]} */
+  const messageCountsAfterTurn = [];
+  let reloadCommandsObserved = 0;
+  let modelReselections = 0;
   /** @type {RpcChild | null} */
   let child = null;
   /** @type {RpcClient | null} */
@@ -387,6 +406,7 @@ async function main() {
     messageCountBeforeReload = readMessageCount(preState, 'pre-reload get_state');
     const preMessages = requireSuccess(await rpc.send({ type: 'get_messages' }), 'get_messages');
     preReloadToolText = findLastToolResultText(preMessages.data);
+    turnToolTexts.push(preReloadToolText);
 
     const commands = requireSuccess(await rpc.send({ type: 'get_commands' }), 'get_commands');
     const commandData = /** @type {Record<string, unknown>} */ (commands.data);
@@ -400,6 +420,7 @@ async function main() {
     if (!reloadCommandObserved) {
       throw new Error(`pi did not expose the ${RELOAD_COMMAND_NAME} extension command`);
     }
+    reloadCommandsObserved += 1;
     requireSuccess(
       await rpc.send({ type: 'prompt', message: `/${RELOAD_COMMAND_NAME}` }),
       'reload prompt',
@@ -412,11 +433,13 @@ async function main() {
     );
     const reloadedData = /** @type {Record<string, unknown>} */ (reloadedState.data);
     messageCountAfterReload = readMessageCount(reloadedData, 'get_state after reload readiness');
+    messageCountsAfterReload.push(messageCountAfterReload);
     requireSuccess(
       await rpc.send({ type: 'set_model', provider: PROVIDER_ID, modelId: MODEL_ID }),
       'set_model after reload',
     );
     modelReselected = true;
+    modelReselections += 1;
 
     const postPrompt = requireSuccess(
       await rpc.send({ type: 'prompt', message: 'call the approved echo tool again' }),
@@ -438,6 +461,81 @@ async function main() {
     );
     const lastData = /** @type {Record<string, unknown>} */ (last.data);
     postReloadAssistantText = typeof lastData.text === 'string' ? lastData.text : '';
+    turnToolTexts.push(postReloadToolText);
+    postReloadAssistantTexts.push(postReloadAssistantText);
+    messageCountsAfterTurn.push(messageCountAfterPostPrompt);
+
+    if (isLifecycle) {
+      const secondCommands = requireSuccess(
+        await rpc.send({ type: 'get_commands' }),
+        'get_commands before second reload',
+      );
+      const secondCommandData = /** @type {Record<string, unknown>} */ (secondCommands.data);
+      const secondCommandList = Array.isArray(secondCommandData.commands)
+        ? secondCommandData.commands
+        : [];
+      const secondReloadCommandObserved = secondCommandList.some(
+        (command) =>
+          typeof command === 'object' &&
+          command !== null &&
+          /** @type {{ name?: unknown }} */ (command).name === RELOAD_COMMAND_NAME,
+      );
+      reloadCommandObserved = reloadCommandObserved && secondReloadCommandObserved;
+      if (!secondReloadCommandObserved) {
+        throw new Error(`pi did not expose the ${RELOAD_COMMAND_NAME} extension command`);
+      }
+      reloadCommandsObserved += 1;
+      requireSuccess(
+        await rpc.send({ type: 'prompt', message: `/${RELOAD_COMMAND_NAME}` }),
+        'second reload prompt',
+      );
+      await waitForReloadReadiness(traceFile, child, 2);
+
+      const secondReloadState = requireSuccess(
+        await rpc.send({ type: 'get_state' }),
+        'get_state after second reload readiness',
+      );
+      const secondReloadData = /** @type {Record<string, unknown>} */ (secondReloadState.data);
+      messageCountAfterReload = readMessageCount(
+        secondReloadData,
+        'get_state after second reload readiness',
+      );
+      messageCountsAfterReload.push(messageCountAfterReload);
+      requireSuccess(
+        await rpc.send({ type: 'set_model', provider: PROVIDER_ID, modelId: MODEL_ID }),
+        'set_model after second reload',
+      );
+      modelReselections += 1;
+
+      const secondPostPrompt = requireSuccess(
+        await rpc.send({ type: 'prompt', message: 'call the approved echo tool again again' }),
+        'second post-reload prompt',
+      );
+      const secondPostPromptData = /** @type {Record<string, unknown>} */ (secondPostPrompt.data);
+      postPromptDisposition =
+        typeof secondPostPromptData.disposition === 'string'
+          ? secondPostPromptData.disposition
+          : null;
+      const secondPostState = await waitForPostReloadTurn(rpc, child, messageCountAfterReload);
+      messageCountAfterPostPrompt = readMessageCount(
+        secondPostState,
+        'second post-reload final get_state',
+      );
+      messageCountsAfterTurn.push(messageCountAfterPostPrompt);
+      const secondPostMessages = requireSuccess(
+        await rpc.send({ type: 'get_messages' }),
+        'get_messages after second reload',
+      );
+      postReloadToolText = findLastToolResultText(secondPostMessages.data);
+      turnToolTexts.push(postReloadToolText);
+      const secondLast = requireSuccess(
+        await rpc.send({ type: 'get_last_assistant_text' }),
+        'get_last_assistant_text after second reload',
+      );
+      const secondLastData = /** @type {Record<string, unknown>} */ (secondLast.data);
+      postReloadAssistantText = typeof secondLastData.text === 'string' ? secondLastData.text : '';
+      postReloadAssistantTexts.push(postReloadAssistantText);
+    }
   } catch (error) {
     errorMessage = error instanceof Error ? error.message : String(error);
   } finally {
@@ -479,26 +577,42 @@ async function main() {
       error instanceof TypeError ? error.message : 'host evidence file could not be read';
   }
 
-  const evaluation = evaluateReloadEvidence({
-    records,
-    errorMessage,
-    preReloadToolText,
-    postReloadToolText,
-    postReloadAssistantText,
-    reloadCommandObserved,
-    modelReselected,
-    hostEvidence,
-    hostEvidenceError,
-    expectedRunId: runId,
-    messageCountAfterReload,
-    messageCountAfterPostPrompt,
-    hostExitCode,
-    hostSignalCode,
-  });
+  const evaluation = isLifecycle
+    ? evaluateLifecycleEvidence({
+        records,
+        errorMessage,
+        toolTexts: turnToolTexts,
+        postReloadAssistantTexts,
+        reloadCommandObserved: reloadCommandObserved && reloadCommandsObserved === reloadCount,
+        modelReselected: modelReselections === reloadCount,
+        hostEvidence,
+        hostEvidenceError,
+        expectedRunId: runId,
+        messageCountsAfterReload,
+        messageCountsAfterTurn,
+        hostExitCode,
+        hostSignalCode,
+      })
+    : evaluateReloadEvidence({
+        records,
+        errorMessage,
+        preReloadToolText,
+        postReloadToolText,
+        postReloadAssistantText,
+        reloadCommandObserved,
+        modelReselected,
+        hostEvidence,
+        hostEvidenceError,
+        expectedRunId: runId,
+        messageCountAfterReload,
+        messageCountAfterPostPrompt,
+        hostExitCode,
+        hostSignalCode,
+      });
   const report = {
     schemaVersion: 1,
     component: 'host-adapter-reload',
-    caseId: `${RELOAD_CASE_ID}-${randomUUID().slice(0, 8)}`,
+    caseId: `${caseIdBase}-${randomUUID().slice(0, 8)}`,
     status: evaluation.status,
     host: 'pi',
     hostVersion,
@@ -511,6 +625,9 @@ async function main() {
     policyDigest,
     adapterDigest,
     adapterBundleDigest,
+    reloadCount,
+    reloadCommandsObserved,
+    modelReselections,
     counts: evaluation.counts,
     reloadCommandObserved,
     modelReselected,
@@ -519,6 +636,10 @@ async function main() {
     messageCountAfterReload,
     messageCountAfterPostPrompt,
     postPromptDisposition,
+    turnToolTexts,
+    postReloadAssistantTexts,
+    messageCountsAfterReload,
+    messageCountsAfterTurn,
     preReloadToolText,
     postReloadToolText,
     postReloadAssistantText,
