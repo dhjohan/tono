@@ -622,6 +622,67 @@ test('shutdown during backend startup prevents readiness and tool registration',
   assert.equal(backend.getDisposeCalls(), 1);
 });
 
+test('shutdown during the guest run prevents readiness, registration, and leaks', async () => {
+  const pi = createFakePi();
+  const trace = createFakeTrace();
+  const backend = createFakeBackend({
+    requests: [
+      JSON.stringify({
+        frame: 'membrane.kernel.v1',
+        method: 'capability.request',
+        params: {
+          capability: 'tools',
+          target: 'kernel_echo',
+          pluginId: 'host-adapter-fixture',
+          instanceEpoch: 1,
+        },
+      }),
+      JSON.stringify({
+        frame: 'membrane.kernel.v1',
+        method: 'tool.register',
+        params: {
+          registrations: [
+            {
+              name: 'kernel_echo',
+              description: 'fixture echo tool',
+              parameters: { type: 'object' },
+              pluginId: 'host-adapter-fixture',
+              instanceEpoch: 1,
+            },
+          ],
+        },
+      }),
+    ],
+  });
+  // Gate the backend's run phase so shutdown lands while the guest boot is in flight.
+  /** @type {{ release?: () => void }} */
+  const gate = {};
+  const originalRun = backend.run;
+  backend.run = () =>
+    new Promise((resolve) => {
+      gate.release = () => {
+        resolve(originalRun.call(backend));
+      };
+    });
+  const config = loadAdapterConfig({
+    env: adapterEnvironment(),
+    adapterBytes: EXTENSION_BYTES,
+    backendFactory: () => backend,
+  });
+  const handle = await activatePiAdapter({ pi, config, trace: /** @type {never} */ (trace) });
+
+  const starting = /** @type {Promise<void>} */ (pi.invoke('session_start'));
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  await pi.invoke('session_shutdown');
+  gate.release?.();
+  await assert.rejects(starting, /disposal/);
+
+  assert.deepEqual(pi.getTools(), []);
+  assert.deepEqual(trace.events, ['adapter_import', 'adapter_dispose']);
+  assert.equal(handle.snapshot()?.state, 'disposed');
+  assert.equal(backend.getDisposeCalls(), 1);
+});
+
 test('a partial pi registration failure records only successful registrations and denies the retained closure', async () => {
   const runRoot = mkdtempSync(join(tmpdir(), 'tono-adapter-partial-registration-'));
   try {

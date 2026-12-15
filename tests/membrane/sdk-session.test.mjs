@@ -791,6 +791,108 @@ test('MI-SDK-007: abort is epoch-scoped and only cancels this session own pendin
   assert.equal(session.getState().pendingRequestCount, 0);
 });
 
+test('a failed abort delivery leaves the pending request cancellable, not poisoned', async () => {
+  /** @type {(value: unknown) => void} */
+  let release = () => {};
+  /** @type {Promise<unknown>} */
+  const hanging = new Promise((resolve) => {
+    release = resolve;
+  });
+  let abortAttempts = 0;
+  const transport = createTransport((frame) => {
+    if (frame.type === 'event') {
+      abortAttempts += 1;
+      // Deliver the abort event only on the second attempt; the first dies at the
+      // transport boundary before any acknowledgement is produced.
+      if (abortAttempts === 1) {
+        throw new Error('abort delivery failed');
+      }
+      return responseFrame(frame, { acknowledged: true });
+    }
+    return hanging;
+  });
+  const session = createSession(transport);
+  const inflight = session.fetch({
+    url: 'https://api.example.com/x',
+    method: 'GET',
+    timeoutMs: 5000,
+  });
+  const requestId = String(transport.frames[0].id);
+  assert.equal(session.getState().pendingRequestCount, 1);
+
+  await assert.rejects(
+    session.abort({ requestId, reason: 'user cancelled', instanceEpoch: INSTANCE_EPOCH }),
+    /abort delivery failed/,
+  );
+  // A failed abort must not poison the pending request.
+  assert.equal(session.getState().pendingRequestCount, 1);
+
+  // The retry succeeds and the late original response is then discarded.
+  await session.abort({ requestId, reason: 'user cancelled', instanceEpoch: INSTANCE_EPOCH });
+  assert.equal(abortAttempts, 2);
+
+  const rejection = assert.rejects(inflight, (error) => {
+    assertWireErrorShape(error, 'E_TRAP_DESTROYED');
+    return true;
+  });
+  release(
+    responseFrame(transport.frames[0], {
+      status: 200,
+      headers: {},
+      body: 'ok',
+      decisionId: DECISION_ID,
+    }),
+  );
+  await rejection;
+  assert.equal(session.getState().pendingRequestCount, 0);
+});
+
+test('an unacknowledged abort never cancels the in-flight request', async () => {
+  /** @type {(value: unknown) => void} */
+  let release = () => {};
+  /** @type {Promise<unknown>} */
+  const hanging = new Promise((resolve) => {
+    release = resolve;
+  });
+  const transport = createTransport((frame) =>
+    frame.type === 'event'
+      ? {
+          frame: RPC_FRAME_VERSION,
+          type: 'response',
+          id: 'r-ffffffffffffffff',
+          result: { acknowledged: true },
+        }
+      : hanging,
+  );
+  const session = createSession(transport);
+  const inflight = session.fetch({
+    url: 'https://api.example.com/x',
+    method: 'GET',
+    timeoutMs: 5000,
+  });
+  const requestId = String(transport.frames[0].id);
+
+  // The abort acknowledgement carries a mismatched id, so the abort is rejected
+  // and the pending request must stay untouched.
+  const abortError = await captureThrowAsync(() =>
+    session.abort({ requestId, reason: 'user cancelled', instanceEpoch: INSTANCE_EPOCH }),
+  );
+  assertSchemaFailShape(abortError, 'sdk');
+  assert.equal(session.getState().pendingRequestCount, 1);
+
+  release(
+    responseFrame(transport.frames[0], {
+      status: 200,
+      headers: {},
+      body: 'ok',
+      decisionId: DECISION_ID,
+    }),
+  );
+  const response = await inflight;
+  assert.equal(response.status, 200);
+  assert.equal(session.getState().pendingRequestCount, 0);
+});
+
 test('MI-SDK-008: invalid ui frames fail closed and quota violations drop the frame', async () => {
   const transport = createTransport(successResponse);
   const session = createSession(transport, { uiLimits: { maxFrameBytes: 1024, maxHz: 4 } });

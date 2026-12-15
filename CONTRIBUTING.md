@@ -25,6 +25,8 @@ pre-commit install
 pre-commit run --all-files
 ```
 
+`.gitleaks.toml` allows exactly one tracked dummy placeholder: the `MEMBRANE_TEST_CREDENTIAL=replace-with-local-dummy-value` line in `.env.example`. Never widen that allowlist to cover a real credential or another path; `tests/architecture/secret-scan-config.test.mjs` fails if the exception grows. If a new placeholder is genuinely needed, add it with the same dummy-value pattern and update the guard test in the same change.
+
 Every PR must report checks actually run and their observed results. An unrun or skipped case is not a pass. Fix root causes rather than suppressing rules, deleting assertions, or weakening fixtures.
 
 ## Dependencies and actions

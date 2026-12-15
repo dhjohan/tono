@@ -829,10 +829,6 @@ export function createGuestSession(options) {
       .filter(([, state]) => !state.cancelled)
       .map(([requestId]) => ({ requestId, instanceEpoch }));
     assertAbortAllowed(event, pending);
-    const pendingState = pendingRequests.get(event.requestId);
-    if (pendingState !== undefined) {
-      pendingState.cancelled = true;
-    }
     const id = newRequestId();
     const frame = buildOutgoingFrame({
       frame: RPC_FRAME_VERSION,
@@ -841,7 +837,15 @@ export function createGuestSession(options) {
       event: { type: ABORT_EVENT_TYPE, data: event },
     });
     const raw = await transport.send(frame);
+    // The cancellation takes effect only after the host has accepted the abort
+    // event and returned a valid acknowledgement. If the send or the response
+    // validation fails, the target request stays untouched and the abort may be
+    // retried instead of poisoning the pending request.
     readIncomingFrame(raw, id, ABORT_EVENT_TYPE);
+    const pendingState = pendingRequests.get(event.requestId);
+    if (pendingState !== undefined) {
+      pendingState.cancelled = true;
+    }
     // The cancelled entry remains until the original sendRequest settles; only
     // then may its caller observe the terminal outcome and pending count drop.
   }

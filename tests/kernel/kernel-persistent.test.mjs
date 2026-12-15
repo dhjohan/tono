@@ -85,6 +85,77 @@ test('persistent supervisor keeps the booted guest live and invokes a registered
   });
 });
 
+test('a fuel-exhausted persistent invocation traps the live instance as fuel', async () => {
+  const backend = createFakeBackend({
+    requests: [GRANT_TOOLS_REQUEST, TOOL_REGISTER_REQUEST],
+    onInvoke: () => ({ ok: false, code: 'E_TRAP_DESTROYED', trapClass: 'fuel' }),
+  });
+  const supervisor = createPersistentSupervisor(backend);
+  await supervisor.start();
+  await supervisor.run();
+
+  const result = await supervisor.invoke('tool.call', {
+    name: 'kernel_echo',
+    arguments: {},
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.code, 'E_TRAP_DESTROYED');
+  assert.match(String(result.decisionId), /^dec-[0-9a-f]{16}$/);
+  assert.equal(supervisor.snapshot().state, 'disposed');
+  assert.equal(backend.isDisposed(), true);
+  const trap = supervisor.snapshot().traces.find((entry) => entry.event === 'guest_trap');
+  assert.equal(trap?.trapClass, 'fuel');
+});
+
+test('an invocation failing without a trap class falls back to the backend class', async () => {
+  const backend = createFakeBackend({
+    requests: [GRANT_TOOLS_REQUEST, TOOL_REGISTER_REQUEST],
+    onInvoke: () => ({ ok: false, code: 'E_TRAP_DESTROYED' }),
+  });
+  const supervisor = createPersistentSupervisor(backend);
+  await supervisor.start();
+  await supervisor.run();
+
+  const result = await supervisor.invoke('tool.call', {
+    name: 'kernel_echo',
+    arguments: {},
+  });
+  assert.equal(result.code, 'E_TRAP_DESTROYED');
+  assert.equal(supervisor.snapshot().state, 'disposed');
+  const trap = supervisor.snapshot().traces.find((entry) => entry.event === 'guest_trap');
+  assert.equal(trap?.trapClass, 'backend');
+});
+
+test('disposal initiated during the guest boot keeps the instance disposed and never returns live', async () => {
+  const backend = createFakeBackend({
+    requests: [GRANT_TOOLS_REQUEST, TOOL_REGISTER_REQUEST],
+  });
+  /** @type {{ release?: () => void }} */
+  const gate = {};
+  backend.run = () =>
+    new Promise((resolve) => {
+      gate.release = () => resolve({ outcome: 'complete' });
+    });
+  const supervisor = createPersistentSupervisor(backend);
+  await supervisor.start();
+
+  const running = supervisor.run();
+  const disposing = supervisor.dispose();
+  assert.equal(typeof gate.release, 'function');
+  gate.release?.();
+  const [runResult, disposeResult] = await Promise.all([running, disposing]);
+
+  assert.equal(supervisor.snapshot().state, 'disposed');
+  assert.equal(runResult.live, false);
+  assert.equal(runResult.disposed, true);
+  assert.equal(disposeResult.disposed, true);
+  // A disposal-initiated teardown must not record a guest trap or a breaker failure.
+  assert.equal(
+    supervisor.snapshot().traces.some((entry) => entry.event === 'guest_trap'),
+    false,
+  );
+});
+
 test('persistent invocation denies an unregistered tool before any guest effect', async () => {
   let invokeCalls = 0;
   const backend = createFakeBackend({

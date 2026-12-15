@@ -37,12 +37,16 @@ export const QUICKJS_RUNTIME_DIGEST =
 /** The exact adapter/runtime version label for evidence. */
 export const QUICKJS_BACKEND_VERSION = 'quickjs-emscripten-core@0.32.0';
 
+/** Trap classes the worker may report on a terminal invocation failure. */
+const TRAP_CLASSES = new Set(['fuel', 'memory', 'guest', 'deadline', 'protocol', 'backend']);
+
 /**
  * @typedef {import('../supervisor.mjs').KernelBackend} KernelBackend
  * @typedef {import('../supervisor.mjs').KernelBackendConfig} KernelBackendConfig
  * @typedef {import('../supervisor.mjs').KernelBackendReady} KernelBackendReady
  * @typedef {import('../supervisor.mjs').KernelBackendRunResult} KernelBackendRunResult
- * @typedef {{ ok: true, result: string } | { ok: false, code: string }} GuestInvocationResult
+ * @typedef {'fuel' | 'memory' | 'guest' | 'deadline' | 'protocol' | 'backend'} KernelTrapClass
+ * @typedef {{ ok: true, result: string } | { ok: false, code: string, trapClass: KernelTrapClass }} GuestInvocationResult
  * @typedef {Object} PersistentQuickJSBackendOptions
  * @property {boolean} [persistent] keep the guest/runtime alive after boot
  */
@@ -125,10 +129,11 @@ export function createQuickJSBackend(options = {}) {
 
   /**
    * @param {string} code
+   * @param {KernelTrapClass} [trapClass]
    */
-  function failPendingInvocations(code) {
+  function failPendingInvocations(code, trapClass = 'backend') {
     for (const pending of pendingInvocations.values()) {
-      pending.resolve({ ok: false, code });
+      pending.resolve({ ok: false, code, trapClass });
     }
     pendingInvocations.clear();
   }
@@ -238,6 +243,10 @@ export function createQuickJSBackend(options = {}) {
           pending.resolve({
             ok: false,
             code: typeof record.code === 'string' ? record.code : 'E_TRAP_DESTROYED',
+            trapClass:
+              typeof record.trapClass === 'string' && TRAP_CLASSES.has(record.trapClass)
+                ? /** @type {KernelTrapClass} */ (record.trapClass)
+                : 'backend',
           });
           break;
         }
@@ -403,7 +412,7 @@ export function createQuickJSBackend(options = {}) {
    */
   async function invoke(method, paramsJson) {
     if (!persistent) {
-      return { ok: false, code: 'E_SCHEMA_INVALID' };
+      return { ok: false, code: 'E_SCHEMA_INVALID', trapClass: 'backend' };
     }
     if (
       config === null ||
@@ -414,7 +423,7 @@ export function createQuickJSBackend(options = {}) {
       typeof method !== 'string' ||
       typeof paramsJson !== 'string'
     ) {
-      return { ok: false, code: 'E_TRAP_DESTROYED' };
+      return { ok: false, code: 'E_TRAP_DESTROYED', trapClass: 'backend' };
     }
     const id = nextInvocationId;
     nextInvocationId += 1;
@@ -424,7 +433,7 @@ export function createQuickJSBackend(options = {}) {
         worker?.postMessage({ type: 'invoke', id, method, params: paramsJson });
       } catch {
         pendingInvocations.delete(id);
-        resolve({ ok: false, code: 'E_TRAP_DESTROYED' });
+        resolve({ ok: false, code: 'E_TRAP_DESTROYED', trapClass: 'backend' });
       }
     });
   }
