@@ -156,7 +156,12 @@ idle -> starting -> ready -> running -> live -> disposed
 - Persistent mode requires a backend `invoke` method. Both the QuickJS worker and the pinned
   Wasmtime daemon implement it; each harness proves boot, one host-to-guest call, and
   disposal with zero retained resources. The daemon resets fuel and the epoch deadline per
-  invocation, and a trapped or timed-out call is terminal.
+  invocation, and a trapped or timed-out call is terminal. When the failure is fuel
+  exhaustion, epoch interruption, or memory exhaustion, the backend reports the trap class
+  (`fuel`, `deadline`, or `memory`) on the internal `invocation_error` frame so the
+  supervisor can journal it accurately; any other invocation failure remains `backend`. The
+  `trapClass` field is backend-to-supervisor diagnostics only; it never crosses the guest
+  wire and the host still observes the terminal `E_TRAP_DESTROYED` outcome.
 - Disposal in `live` is a normal `complete` outcome, but it still sweeps the epoch and must
   report zero retained resources. This extension adds no new `membrane.v1` method or error
   code, and it does not by itself provide host-adapter or pi evidence.
@@ -264,6 +269,14 @@ host -> daemon   {"type":"result","id":1,"payload":"<host JSON string>"}
 daemon -> host   {"type":"complete"}
 daemon -> host   {"type":"trap","trapClass":"fuel|memory|guest|deadline|protocol|backend"}
 ```
+
+Persistent sessions add two frames to the same direction of flow. `host -> daemon
+{"type":"invoke","id":N,"method":"...","params":"..."}` requests one guest handler call and
+`daemon -> host {"type":"invocation","id":N,"result":"..."}` answers it. A failed call answers
+`{"type":"invocation_error","id":N,"code":"E_TRAP_DESTROYED"}` with an optional
+`"trapClass"` keyword (`fuel`, `memory`, `deadline`, or `backend`) so the supervisor can
+record an accurate trap class; only the fixed keyword crosses the boundary, never a raw
+engine message. The daemon then exits; the instance is terminal.
 
 The daemon writes no guest source or raw payload to stderr, and the wrapper never forwards
 stderr content into evidence. A malformed control frame, protocol-version mismatch,

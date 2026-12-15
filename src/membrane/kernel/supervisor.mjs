@@ -76,7 +76,7 @@ import {
  * @property {string} runtimeDigest
  * @property {(config: KernelBackendConfig) => Promise<KernelBackendReady>} start
  * @property {() => Promise<KernelBackendRunResult>} run
- * @property {(method: string, paramsJson: string) => Promise<{ ok: true, result: string } | { ok: false, code: string }>} [invoke]
+ * @property {(method: string, paramsJson: string) => Promise<{ ok: true, result: string } | { ok: false, code: string, trapClass?: string }>} [invoke]
  * @property {(reason: string) => Promise<{ exitObserved: boolean }>} dispose
  * @typedef {Object} KernelRunResult
  * @property {string} backend
@@ -752,17 +752,24 @@ export function createKernelSupervisor(options) {
         typeof reported === 'string' && TRAP_CLASS_SET.has(reported) ? reported : 'backend';
     }
 
+    // Disposal initiated while `run` was in flight owns the terminal state. The backend
+    // outcome observed here is an artifact of that disposal, so it must not flip a
+    // disposed instance to trapped or raise a spurious live/quarantine transition; the
+    // reported trapClass (if any) is kept in the returned result for transparency.
+    const disposalInitiated = disposalPromise !== null;
     if (trapClass !== null) {
-      state = 'trapped';
-      emit('guest_trap', {
-        trapClass,
-        code: trapClass === 'protocol' ? 'E_SCHEMA_INVALID' : 'E_TRAP_DESTROYED',
-        stage: trapClass === 'protocol' ? 'kernel' : 'policy',
-      });
-      circuitFailureForTrap(trapClass);
+      if (!disposalInitiated) {
+        state = 'trapped';
+        emit('guest_trap', {
+          trapClass,
+          code: trapClass === 'protocol' ? 'E_SCHEMA_INVALID' : 'E_TRAP_DESTROYED',
+          stage: trapClass === 'protocol' ? 'kernel' : 'policy',
+        });
+        circuitFailureForTrap(trapClass);
+      }
     }
 
-    if (trapClass === null && keepAliveOnComplete) {
+    if (trapClass === null && keepAliveOnComplete && !disposalInitiated) {
       state = 'live';
       const current = arena.snapshot();
       const registrations = current
@@ -943,7 +950,11 @@ export function createKernelSupervisor(options) {
       if (!outcome.ok) {
         const code = typeof outcome.code === 'string' ? outcome.code : 'E_TRAP_DESTROYED';
         if (code === 'E_TRAP_DESTROYED') {
-          await trapAndDispose('backend');
+          const trapClass =
+            typeof outcome.trapClass === 'string' && TRAP_CLASS_SET.has(outcome.trapClass)
+              ? outcome.trapClass
+              : 'backend';
+          await trapAndDispose(trapClass);
         }
         return Object.freeze({ ok: false, code, decisionId: decision.decisionId });
       }

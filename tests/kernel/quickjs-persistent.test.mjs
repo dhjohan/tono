@@ -98,6 +98,47 @@ test('supervisor drives a persistent QuickJS guest and sweeps it on disposal', a
   assert.deepEqual(disposal.finalRegistrations, []);
 });
 
+test('a fuel-exhausting persistent invocation traps as fuel and disposes cleanly', async () => {
+  const source = new TextEncoder().encode(`
+    membraneRequest('{"frame":"membrane.kernel.v1","method":"capability.request","params":{"capability":"tools","target":"kernel_echo","pluginId":"kernel-fixture","instanceEpoch":1}}');
+    membraneRequest('{"frame":"membrane.kernel.v1","method":"tool.register","params":{"registrations":[{"name":"kernel_echo","description":"fixture echo tool","parameters":{"type":"object"},"pluginId":"kernel-fixture","instanceEpoch":1}]}}');
+    globalThis.membraneHandle = function (method, params) {
+      while (true) {
+        // Infinite loop; the fuel budget must interrupt it.
+      }
+    };
+  `);
+  const supervisor = createKernelSupervisor({
+    identity: KERNEL_IDENTITY,
+    tier: 1,
+    manifestCapabilities: KERNEL_CAPABILITIES,
+    limits: { ...KERNEL_LIMITS, fuelPerCall: 20_000, callTimeoutMs: 5_000 },
+    artifactBytes: source,
+    artifactDigest: createHash('sha256').update(source).digest('hex'),
+    backend: createQuickJSBackend({ persistent: true }),
+    instanceId: 'persistent-fuel-fixture',
+    failureThreshold: 3,
+    keepAliveOnComplete: true,
+  });
+
+  await supervisor.start();
+  await supervisor.run();
+  const result = await supervisor.invoke('tool.call', {
+    name: 'kernel_echo',
+    arguments: {},
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.code, 'E_TRAP_DESTROYED');
+  assert.equal(supervisor.snapshot().state, 'disposed');
+  const trap = supervisor.snapshot().traces.find((entry) => entry.event === 'guest_trap');
+  assert.equal(trap?.trapClass, 'fuel');
+  const afterTrap = await supervisor.invoke('tool.call', {
+    name: 'kernel_echo',
+    arguments: {},
+  });
+  assert.equal(afterTrap.code, 'E_TRAP_DESTROYED');
+});
+
 test('a non-string persistent QuickJS response traps the live instance', async () => {
   const source = new TextEncoder().encode(`
     membraneRequest('{"frame":"membrane.kernel.v1","method":"capability.request","params":{"capability":"tools","target":"kernel_echo","pluginId":"kernel-fixture","instanceEpoch":1}}');
@@ -157,5 +198,6 @@ test('persistent QuickJS invocation fails closed after disposal', async () => {
   assert.deepEqual(await backend.invoke('tool.echo', '{}'), {
     ok: false,
     code: 'E_TRAP_DESTROYED',
+    trapClass: 'backend',
   });
 });

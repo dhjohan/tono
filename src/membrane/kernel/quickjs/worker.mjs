@@ -184,11 +184,20 @@ async function boot() {
   }
 
   /**
+   * @typedef {{ ok: true, result: string } | { ok: false, code: string, trapClass: string }} InvocationOutcome
+   */
+
+  /**
    * @param {PersistentInvocation} message
    */
   function invokeGuest(message) {
     if (context === null || runtime === null || !completed) {
-      port.postMessage({ type: 'invocation_error', id: message.id, code: 'E_TRAP_DESTROYED' });
+      port.postMessage({
+        type: 'invocation_error',
+        id: message.id,
+        code: 'E_TRAP_DESTROYED',
+        trapClass: 'backend',
+      });
       return;
     }
     if (
@@ -206,59 +215,81 @@ async function boot() {
     }
     const activeContext = context;
     const handler = activeContext.getProp(activeContext.global, 'membraneHandle');
+    resetFuelBudget();
+    /** @type {InvocationOutcome} */
+    let outcome;
     try {
       if (activeContext.typeof(handler) !== 'function') {
-        port.postMessage({ type: 'invocation_error', id: message.id, code: 'E_TRAP_DESTROYED' });
-        completed = false;
-        disposeVm();
-        port.close();
-        return;
+        outcome = { ok: false, code: 'E_TRAP_DESTROYED', trapClass: 'backend' };
+      } else {
+        const methodHandle = activeContext.newString(message.method);
+        const paramsHandle = activeContext.newString(message.params);
+        let response;
+        try {
+          response = activeContext.callFunction(
+            handler,
+            activeContext.undefined,
+            methodHandle,
+            paramsHandle,
+          );
+        } finally {
+          methodHandle.dispose();
+          paramsHandle.dispose();
+        }
+        // The interrupt budget only ever trips inside this call, so it classifies
+        // exactly the invocation that consumed it.
+        const exhausted = interrupted;
+        if (response.error !== undefined) {
+          response.error.dispose();
+          outcome = {
+            ok: false,
+            code: 'E_TRAP_DESTROYED',
+            trapClass: exhausted ? 'fuel' : 'backend',
+          };
+        } else {
+          const value = response.value;
+          if (activeContext.typeof(value) !== 'string') {
+            value.dispose();
+            outcome = {
+              ok: false,
+              code: 'E_TRAP_DESTROYED',
+              trapClass: exhausted ? 'fuel' : 'backend',
+            };
+          } else {
+            const result = activeContext.getString(value);
+            value.dispose();
+            if (Buffer.byteLength(result, 'utf8') > MAX_KERNEL_PAYLOAD_BYTES) {
+              outcome = { ok: false, code: 'E_TRAP_DESTROYED', trapClass: 'backend' };
+            } else {
+              outcome = { ok: true, result };
+            }
+          }
+        }
       }
-      const methodHandle = activeContext.newString(message.method);
-      const paramsHandle = activeContext.newString(message.params);
-      resetFuelBudget();
-      const response = activeContext.callFunction(
-        handler,
-        activeContext.undefined,
-        methodHandle,
-        paramsHandle,
-      );
-      methodHandle.dispose();
-      paramsHandle.dispose();
-      if (response.error !== undefined) {
-        response.error.dispose();
-        port.postMessage({ type: 'invocation_error', id: message.id, code: 'E_TRAP_DESTROYED' });
-        completed = false;
-        disposeVm();
-        port.close();
-        return;
-      }
-      if (activeContext.typeof(response.value) !== 'string') {
-        response.value.dispose();
-        port.postMessage({ type: 'invocation_error', id: message.id, code: 'E_TRAP_DESTROYED' });
-        completed = false;
-        disposeVm();
-        port.close();
-        return;
-      }
-      const result = activeContext.getString(response.value);
-      response.value.dispose();
-      if (Buffer.byteLength(result, 'utf8') > MAX_KERNEL_PAYLOAD_BYTES) {
-        port.postMessage({ type: 'invocation_error', id: message.id, code: 'E_TRAP_DESTROYED' });
-        completed = false;
-        disposeVm();
-        port.close();
-        return;
-      }
-      port.postMessage({ type: 'invocation', id: message.id, result });
     } catch {
-      port.postMessage({ type: 'invocation_error', id: message.id, code: 'E_TRAP_DESTROYED' });
-      completed = false;
-      disposeVm();
-      port.close();
+      outcome = {
+        ok: false,
+        code: 'E_TRAP_DESTROYED',
+        trapClass: interrupted ? 'fuel' : 'backend',
+      };
     } finally {
+      // Every handle taken from the context must be released before the runtime is
+      // disposed; JS_FreeRuntime asserts that no object value remains anchored.
       handler.dispose();
     }
+    if (outcome.ok) {
+      port.postMessage({ type: 'invocation', id: message.id, result: outcome.result });
+      return;
+    }
+    port.postMessage({
+      type: 'invocation_error',
+      id: message.id,
+      code: outcome.code,
+      trapClass: outcome.trapClass,
+    });
+    completed = false;
+    disposeVm();
+    port.close();
   }
 
   /** @type {QuickJSWASMModule} */

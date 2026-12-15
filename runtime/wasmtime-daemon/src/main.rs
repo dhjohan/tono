@@ -443,22 +443,24 @@ fn write_store_bytes(
 
 /**
  * Evaluate one internal call expression in the live guest context. The result is an
- * owned QuickJS value pointer that the caller must free; `Err` means the guest trapped
- * or threw and the instance is terminal.
+ * owned QuickJS value pointer that the caller must free; `Err` carries the raw failure
+ * description so the caller can classify the trap (fuel, deadline, memory, backend).
+ * The instance is terminal either way. The diagnostic string is never sent to the
+ * guest; callers only forward a fixed trap-class keyword to the host.
  */
 fn eval_store_script(
     store: &mut Store<HostState>,
     instance: &wasmtime::Instance,
     script: &str,
     filename: &str,
-) -> Result<i32, &'static str> {
-    let source_ptr =
-        write_store_bytes(store, instance, script.as_bytes()).ok_or("source allocation failed")?;
+) -> Result<i32, String> {
+    let source_ptr = write_store_bytes(store, instance, script.as_bytes())
+        .ok_or_else(|| "source allocation failed".to_string())?;
     let filename_ptr = write_store_bytes(store, instance, filename.as_bytes())
-        .ok_or("filename allocation failed")?;
+        .ok_or_else(|| "filename allocation failed".to_string())?;
     let eval = instance
         .get_typed_func::<(i32, i32, i32, i32), i32>(&mut *store, "qjs_eval")
-        .map_err(|_| "qjs_eval export missing")?;
+        .map_err(|_| "qjs_eval export missing".to_string())?;
     let result = eval.call(
         &mut *store,
         (source_ptr, script.len() as i32, filename_ptr, 0),
@@ -467,18 +469,18 @@ fn eval_store_script(
         let _ = wasm_free.call(&mut *store, source_ptr);
         let _ = wasm_free.call(&mut *store, filename_ptr);
     }
-    let result_ptr = result.map_err(|_| "guest execution trapped")?;
+    let result_ptr = result.map_err(|error| format!("guest execution trapped: {error:?}"))?;
     if result_ptr <= 0 {
-        return Err("guest returned no value");
+        return Err("guest returned no value".to_string());
     }
     let is_exception = instance
         .get_typed_func::<i32, i32>(&mut *store, "qjs_is_exception")
-        .map_err(|_| "qjs_is_exception export missing")?
+        .map_err(|_| "qjs_is_exception export missing".to_string())?
         .call(&mut *store, result_ptr)
-        .map_err(|_| "exception classification failed")?;
+        .map_err(|_| "exception classification failed".to_string())?;
     if is_exception != 0 {
         let _ = qjs_free_export(store, instance, result_ptr);
-        return Err("guest exception");
+        return Err("guest exception".to_string());
     }
     Ok(result_ptr)
 }
@@ -490,7 +492,7 @@ fn invoke_guest_handler(
     args: &DaemonArgs,
     method: &str,
     params: &str,
-) -> Result<String, &'static str> {
+) -> Result<String, String> {
     let result_ptr = if args.baseline {
         store
             .set_fuel(1_000_000_000_000)
@@ -525,7 +527,7 @@ fn invoke_guest_handler(
     };
     let result_ptr = result_ptr?;
     let text = read_guest_string_from_store(store, instance, result_ptr)
-        .ok_or("guest handler did not return a string");
+        .ok_or_else(|| "guest handler did not return a string".to_string());
     let _ = qjs_free_export(store, instance, result_ptr);
     text
 }
@@ -567,11 +569,15 @@ fn persistent_loop(
                     Ok(result) => {
                         write_message(json!({"type": "invocation", "id": id, "result": result}));
                     }
-                    Err(_) => {
+                    Err(message) => {
+                        // Only a fixed trap-class keyword crosses to the host, never the
+                        // raw diagnostic, so guest data cannot leak into host logs.
+                        let trap_class = classify_trap_error(&message);
                         write_message(json!({
                             "type": "invocation_error",
                             "id": id,
-                            "code": "E_TRAP_DESTROYED"
+                            "code": "E_TRAP_DESTROYED",
+                            "trapClass": trap_class
                         }));
                         return Ok(());
                     }

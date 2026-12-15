@@ -40,11 +40,16 @@ export const MAX_WASMTIME_PROTOCOL_LINE_BYTES = 256 * 1024;
  * @typedef {import('../supervisor.mjs').KernelBackendConfig} KernelBackendConfig
  * @typedef {import('../supervisor.mjs').KernelBackendReady} KernelBackendReady
  * @typedef {import('../supervisor.mjs').KernelBackendRunResult} KernelBackendRunResult
+ * @typedef {'fuel' | 'memory' | 'guest' | 'deadline' | 'protocol' | 'backend'} KernelTrapClass
+ * @typedef {{ ok: true, result: string } | { ok: false, code: string, trapClass: KernelTrapClass }} GuestInvocationResult
  * @typedef {Object} WasmtimeBackendOptions
  * @property {string} daemonPath wrapper-owned executable path
  * @property {boolean} [baseline] direct negative-baseline mode; never used by protected evidence
  * @property {boolean} [persistent] keep the guest alive for host-to-guest calls
  */
+
+/** Trap classes the daemon may report on a terminal invocation failure. */
+const TRAP_CLASSES = new Set(['fuel', 'memory', 'guest', 'deadline', 'protocol', 'backend']);
 
 /**
  * @returns {string}
@@ -139,15 +144,16 @@ export function createWasmtimeBackend(options) {
   let rpcQueue = Promise.resolve();
   let stderrBytes = 0;
   let nextInvocationId = 1;
-  /** @type {Map<number, { resolve: (value: { ok: true, result: string } | { ok: false, code: string }) => void }>} */
+  /** @type {Map<number, { resolve: (value: GuestInvocationResult) => void }>} */
   const pendingInvocations = new Map();
 
   /**
    * @param {string} code
+   * @param {KernelTrapClass} [trapClass]
    */
-  function failPendingInvocations(code) {
+  function failPendingInvocations(code, trapClass = 'backend') {
     for (const pending of pendingInvocations.values()) {
-      pending.resolve({ ok: false, code });
+      pending.resolve({ ok: false, code, trapClass });
     }
     pendingInvocations.clear();
   }
@@ -334,6 +340,10 @@ export function createWasmtimeBackend(options) {
         pending.resolve({
           ok: false,
           code: typeof message.code === 'string' ? message.code : 'E_TRAP_DESTROYED',
+          trapClass:
+            typeof message.trapClass === 'string' && TRAP_CLASSES.has(message.trapClass)
+              ? /** @type {KernelTrapClass} */ (message.trapClass)
+              : 'backend',
         });
         return;
       }
@@ -505,7 +515,7 @@ export function createWasmtimeBackend(options) {
    *
    * @param {string} method
    * @param {string} paramsJson
-   * @returns {Promise<{ ok: true, result: string } | { ok: false, code: string }>}
+   * @returns {Promise<GuestInvocationResult>}
    */
   async function invoke(method, paramsJson) {
     if (
@@ -518,7 +528,7 @@ export function createWasmtimeBackend(options) {
       method.length > 128 ||
       typeof paramsJson !== 'string'
     ) {
-      return { ok: false, code: 'E_TRAP_DESTROYED' };
+      return { ok: false, code: 'E_TRAP_DESTROYED', trapClass: 'backend' };
     }
     const id = nextInvocationId;
     nextInvocationId += 1;
@@ -530,7 +540,7 @@ export function createWasmtimeBackend(options) {
         );
       } catch {
         pendingInvocations.delete(id);
-        resolve({ ok: false, code: 'E_TRAP_DESTROYED' });
+        resolve({ ok: false, code: 'E_TRAP_DESTROYED', trapClass: 'backend' });
       }
     });
   }

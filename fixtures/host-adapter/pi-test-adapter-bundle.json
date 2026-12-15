@@ -80,7 +80,7 @@
     },
     {
       "path": "src/membrane/kernel/quickjs/backend.mjs",
-      "sha256": "814b9f8f19c90caf5580ced68675b8688a204fab62489e90076eb236d68bfdc5"
+      "sha256": "36e6c44d7f0ff8ac4fb7339a23f916a87eb3e9d997f3b67e1f53b5082dfdfc78"
     },
     {
       "path": "src/membrane/kernel/quickjs/bridge.mjs",
@@ -88,15 +88,15 @@
     },
     {
       "path": "src/membrane/kernel/quickjs/worker.mjs",
-      "sha256": "add829850e20e13bf2ead85a526671d77344bfc27839b26c7ef56040aed3f16d"
+      "sha256": "2ae02589cfce81fb01c8b3704c19bdb21636ac498eea7fd13ab92dc55c4b3535"
     },
     {
       "path": "src/membrane/kernel/supervisor.mjs",
-      "sha256": "c126e7bc68469fc2f70994fc6e4ab5bd72ce88c2860997cb0f97f3ce482d70c2"
+      "sha256": "9c56613cde8bb2ff01aaec9dc347a43ba32b7ff76baf1f5587bf0116e05019ee"
     },
     {
       "path": "src/membrane/kernel/wasmtime/backend.mjs",
-      "sha256": "ca5c2eefbb6c780bc06f189b206b4364823654695bf1bf0303f780927089fde5"
+      "sha256": "9a6eb8d7a3e6e5993d6052b03912986eba6566b8fac1da1cfe3308be14bdf40a"
     },
     {
       "path": "src/membrane/manifest/canonical-json.mjs",
