@@ -1,0 +1,24 @@
+{
+  "schema": "membrane.v1",
+  "pluginId": "host-adapter-tool-collision-fixture",
+  "version": "0.1.0",
+  "tier": 1,
+  "entry": "guest.mjs",
+  "entrySha256": "eb02511b42b7a1edb90689b4b41ea7b9e7d72c6fb8d1c60aa95225896c127f4a",
+  "hostContracts": {
+    "piExtensionApi": "^1.1.0"
+  },
+  "capabilities": {
+    "tools": {
+      "register": ["kernel_echo"],
+      "allowOverrideBuiltins": false
+    },
+    "limits": {
+      "memoryBytes": 8388608,
+      "initTimeoutMs": 10000,
+      "callTimeoutMs": 10000,
+      "fuelPerCall": 50000000,
+      "maxInflightHostCalls": 4
+    }
+  }
+}

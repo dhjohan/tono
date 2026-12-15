@@ -7,9 +7,11 @@
  * tool arguments, tool results, environment values, absolute host paths, or secrets.
  *
  * A record is either `host_ready` (after readiness is confirmed, before any host effect
- * beyond tool registration) or `host_dispose` (after the kernel supervisor reports its
- * disposal result). Records are self-validating: parsing rejects malformed lines so a
- * truncated or tampered file fails closed instead of passing a weaker check.
+ * beyond tool registration), `host_tool_denied` (before any adapter tool registration,
+ * when guest registration attempts were denied), or `host_dispose` (after the kernel
+ * supervisor reports its disposal result). Records are self-validating: parsing rejects
+ * malformed lines so a truncated or tampered file fails closed instead of passing a
+ * weaker check.
  */
 
 import { appendFileSync, existsSync, readFileSync } from 'node:fs';
@@ -18,11 +20,17 @@ import { Buffer } from 'node:buffer';
 import { parseStrictJson } from '../json/strict-json.mjs';
 
 export const HOST_EVIDENCE_SCHEMA = 'membrane.host.evidence.v1';
-export const HOST_EVIDENCE_EVENTS = Object.freeze(['host_ready', 'host_dispose']);
+export const HOST_EVIDENCE_EVENTS = Object.freeze([
+  'host_ready',
+  'host_tool_denied',
+  'host_dispose',
+]);
 
 const RUN_ID_PATTERN = /^v1:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const NAME_PATTERN = /^[A-Za-z0-9_.-]{1,128}$/;
 const DECISION_ID_PATTERN = /^dec-[0-9a-f]{16}$/;
+const REGISTRATION_SCOPE_PATTERN = /^tools\.register( [a-z][a-z0-9_]{0,63})?$/;
+const REGISTRATION_DENIAL_CODES = new Set(['E_RESERVED_TOOL', 'E_CAP_DENIED', 'E_TOOL_OWNERSHIP']);
 const TRAP_CLASS_PATTERN = /^[a-z][a-z0-9_-]{0,63}$/;
 const MAX_NAMES = 1024;
 const MAX_RECORD_BYTES = 16384;
@@ -36,6 +44,13 @@ const COMMON_KEYS = Object.freeze([
   'wallTimestamp',
 ]);
 const READY_KEYS = new Set([...COMMON_KEYS, 'existingToolNames', 'registeredToolNames']);
+const TOOL_DENIED_KEYS = new Set([
+  ...COMMON_KEYS,
+  'existingToolNames',
+  'kernelToolNames',
+  'piToolNames',
+  'denials',
+]);
 const DISPOSE_KEYS = new Set([
   ...COMMON_KEYS,
   'registeredToolNames',
@@ -113,6 +128,47 @@ function readIdList(value, field, pattern) {
     }
     return entry;
   });
+}
+
+/**
+ * @param {unknown} value
+ * @returns {ReadonlyArray<Readonly<Record<string, unknown>>>}
+ */
+function readDenials(value) {
+  if (!Array.isArray(value) || value.length > MAX_NAMES) {
+    throw new TypeError(`denials must be an array of at most ${MAX_NAMES} entries`);
+  }
+  /** @type {Set<string>} */
+  const seen = new Set();
+  const denials = value.map((entry, index) => {
+    const field = `denials[${String(index)}]`;
+    if (!isPlainRecord(entry)) {
+      throw new TypeError(`${field} must be a plain object`);
+    }
+    for (const key of Object.keys(entry)) {
+      if (key !== 'decisionId' && key !== 'scope' && key !== 'code') {
+        throw new TypeError(`${field} field ${key} is not permitted`);
+      }
+    }
+    const decisionId = entry.decisionId;
+    if (typeof decisionId !== 'string' || !DECISION_ID_PATTERN.test(decisionId)) {
+      throw new TypeError(`${field}.decisionId has an invalid id`);
+    }
+    if (seen.has(decisionId)) {
+      throw new TypeError(`${field}.decisionId is duplicated`);
+    }
+    seen.add(decisionId);
+    const scope = entry.scope;
+    if (typeof scope !== 'string' || !REGISTRATION_SCOPE_PATTERN.test(scope)) {
+      throw new TypeError(`${field}.scope must be a tools.register scope`);
+    }
+    const code = entry.code;
+    if (typeof code !== 'string' || !REGISTRATION_DENIAL_CODES.has(code)) {
+      throw new TypeError(`${field}.code must be a frozen registration denial code`);
+    }
+    return Object.freeze({ decisionId, scope, code });
+  });
+  return Object.freeze(denials);
 }
 
 /**
@@ -231,6 +287,22 @@ export function validateHostEvidenceRecord(value) {
       registeredToolNames: Object.freeze(
         readNameList(value.registeredToolNames, 'registeredToolNames'),
       ),
+      pid: common.pid,
+      wallTimestamp: common.wallTimestamp,
+    });
+  }
+  if (common.event === 'host_tool_denied') {
+    assertClosedKeys(value, TOOL_DENIED_KEYS);
+    return Object.freeze({
+      schema: HOST_EVIDENCE_SCHEMA,
+      event: 'host_tool_denied',
+      runId: common.runId,
+      pluginId: common.pluginId,
+      instanceEpoch: common.instanceEpoch,
+      existingToolNames: Object.freeze(readNameList(value.existingToolNames, 'existingToolNames')),
+      kernelToolNames: Object.freeze(readNameList(value.kernelToolNames, 'kernelToolNames')),
+      piToolNames: Object.freeze(readNameList(value.piToolNames, 'piToolNames')),
+      denials: readDenials(value.denials),
       pid: common.pid,
       wallTimestamp: common.wallTimestamp,
     });

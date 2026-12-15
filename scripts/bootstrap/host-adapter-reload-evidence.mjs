@@ -106,14 +106,14 @@ function collectToolResultMessages(value) {
 /**
  * @param {import('../../src/bootstrap/trace.mjs').TraceRecord[]} records
  */
-function adapterRecords(records) {
+export function adapterRecords(records) {
   return records.filter((entry) => entry.identity === HOST_ADAPTER_IDENTITY);
 }
 
 /**
  * @param {import('../../src/bootstrap/trace.mjs').TraceRecord[]} adapter
  */
-function lifecycleCounts(adapter) {
+export function lifecycleCounts(adapter) {
   return {
     imports: adapter.filter((entry) => entry.eventType === 'adapter_import').length,
     disposes: adapter.filter((entry) => entry.eventType === 'adapter_dispose').length,
@@ -138,7 +138,7 @@ function hasDisposeBeforeReady(adapter) {
  * @param {string[]} failures
  * @param {string | null} expectedRunId
  */
-function launchProvenanceChecks(records, failures, expectedRunId) {
+export function launchProvenanceChecks(records, failures, expectedRunId) {
   const hostSpawns = records.filter((entry) => entry.eventType === 'host_spawn');
   if (hostSpawns.length !== 1 || hostSpawns[0]?.identity !== HOST_SPAWN_IDENTITY) {
     failures.push(`expected exactly 1 membrane-pi host_spawn record, found ${hostSpawns.length}`);

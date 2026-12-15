@@ -1,0 +1,17 @@
+{
+  "lockVersion": 1,
+  "entries": [
+    {
+      "pluginId": "host-adapter-tool-collision-fixture",
+      "version": "0.1.0",
+      "tier": 1,
+      "entrySha256": "eb02511b42b7a1edb90689b4b41ea7b9e7d72c6fb8d1c60aa95225896c127f4a",
+      "manifestSha256": "51fa7c833c9db2625719e08aa2c9e78826813e2d97ae4788d4bbf91c7278d07f",
+      "capabilitiesSha256": "3b84e171cc0377e97ba2551287a77b16e48275541a0e82c00e316995350be246",
+      "hostContracts": {
+        "piExtensionApi": "^1.1.0"
+      },
+      "approvalId": "host-adapter-tool-collision-fixture-0001"
+    }
+  ]
+}

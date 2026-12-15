@@ -1,0 +1,24 @@
+{
+  "schema": "membrane.v1",
+  "pluginId": "host-adapter-tool-denial-fixture",
+  "version": "0.1.0",
+  "tier": 1,
+  "entry": "guest.mjs",
+  "entrySha256": "1a09f23a839810ea683193041ab97fcc0ab103c072340a43f3824bf532ba96c7",
+  "hostContracts": {
+    "piExtensionApi": "^1.1.0"
+  },
+  "capabilities": {
+    "tools": {
+      "register": ["kernel_atomic", "kernel_echo"],
+      "allowOverrideBuiltins": false
+    },
+    "limits": {
+      "memoryBytes": 8388608,
+      "initTimeoutMs": 10000,
+      "callTimeoutMs": 10000,
+      "fuelPerCall": 50000000,
+      "maxInflightHostCalls": 4
+    }
+  }
+}

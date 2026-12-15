@@ -58,6 +58,10 @@ test('Phase F records all host invariants and runtime case boundaries', () => {
   assert.match(spec, /PI-HOST-ADAPTER-LIFECYCLE-RELOAD/);
   assert.match(contract, /PI-HOST-ADAPTER-CRASH/);
   assert.match(spec, /PI-HOST-ADAPTER-CRASH/);
+  assert.match(contract, /PI-HOST-ADAPTER-TOOL-DENIALS/);
+  assert.match(spec, /PI-HOST-ADAPTER-TOOL-DENIALS/);
+  assert.match(contract, /PI-HOST-ADAPTER-TOOL-COLLISION/);
+  assert.match(spec, /PI-HOST-ADAPTER-TOOL-COLLISION/);
   assert.match(spec, /TONO_HOST_EVIDENCE_FILE/);
 });
 

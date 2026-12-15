@@ -29,6 +29,29 @@ function readyRecord(overrides = {}) {
   };
 }
 
+function toolDeniedRecord(overrides = {}) {
+  return {
+    schema: 'membrane.host.evidence.v1',
+    event: 'host_tool_denied',
+    runId: RUN_ID,
+    pluginId: 'host-adapter-fixture',
+    instanceEpoch: 1,
+    existingToolNames: ['read'],
+    kernelToolNames: ['kernel_echo'],
+    piToolNames: [],
+    denials: [
+      {
+        decisionId: 'dec-0123456789abcdef',
+        scope: 'tools.register admin',
+        code: 'E_RESERVED_TOOL',
+      },
+    ],
+    pid: 123,
+    wallTimestamp: TIMESTAMP,
+    ...overrides,
+  };
+}
+
 function disposeRecord(overrides = {}) {
   return {
     schema: 'membrane.host.evidence.v1',
@@ -88,6 +111,63 @@ test('host evidence validates closed ready and dispose records', () => {
     disposeRecord({ trapClass: 'Fatal Trap' }),
     disposeRecord({ capabilityDecisionIds: ['decision-1'] }),
     disposeRecord({ environment: { SECRET: 'value' } }),
+  ]) {
+    assert.throws(() => validateHostEvidenceRecord(broken), TypeError);
+  }
+});
+
+test('host evidence validates closed tool-denied records and rejects malformed denials', () => {
+  const denied = validateHostEvidenceRecord(toolDeniedRecord());
+  assert.equal(denied.event, 'host_tool_denied');
+  assert.ok(Object.isFrozen(denied.denials));
+
+  for (const broken of [
+    toolDeniedRecord({ piToolNames: 'kernel_echo' }),
+    toolDeniedRecord({ kernelToolNames: ['bad name'] }),
+    toolDeniedRecord({ denials: 'admin' }),
+    toolDeniedRecord({
+      denials: [
+        { decisionId: 'decision-1', scope: 'tools.register admin', code: 'E_RESERVED_TOOL' },
+      ],
+    }),
+    toolDeniedRecord({
+      denials: [
+        { decisionId: 'dec-0123456789abcdef', scope: 'tools kernel_echo', code: 'E_CAP_DENIED' },
+      ],
+    }),
+    toolDeniedRecord({
+      denials: [
+        {
+          decisionId: 'dec-0123456789abcdef',
+          scope: 'tools.register admin',
+          code: 'E_SCHEMA_INVALID',
+        },
+      ],
+    }),
+    toolDeniedRecord({
+      denials: [
+        {
+          decisionId: 'dec-0123456789abcdef',
+          scope: 'tools.register admin',
+          code: 'E_RESERVED_TOOL',
+        },
+        {
+          decisionId: 'dec-0123456789abcdef',
+          scope: 'tools.register host',
+          code: 'E_RESERVED_TOOL',
+        },
+      ],
+    }),
+    toolDeniedRecord({
+      denials: [
+        {
+          decisionId: 'dec-0123456789abcdef',
+          scope: 'tools.register admin',
+          code: 'E_RESERVED_TOOL',
+          parameters: { type: 'object' },
+        },
+      ],
+    }),
   ]) {
     assert.throws(() => validateHostEvidenceRecord(broken), TypeError);
   }
