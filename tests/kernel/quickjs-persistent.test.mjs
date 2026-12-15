@@ -98,6 +98,42 @@ test('supervisor drives a persistent QuickJS guest and sweeps it on disposal', a
   assert.deepEqual(disposal.finalRegistrations, []);
 });
 
+test('a non-string persistent QuickJS response traps the live instance', async () => {
+  const source = new TextEncoder().encode(`
+    membraneRequest('{"frame":"membrane.kernel.v1","method":"capability.request","params":{"capability":"tools","target":"kernel_echo","pluginId":"kernel-fixture","instanceEpoch":1}}');
+    membraneRequest('{"frame":"membrane.kernel.v1","method":"tool.register","params":{"registrations":[{"name":"kernel_echo","description":"fixture echo tool","parameters":{"type":"object"},"pluginId":"kernel-fixture","instanceEpoch":1}]}}');
+    globalThis.membraneHandle = function () { return {}; };
+  `);
+  const supervisor = createKernelSupervisor({
+    identity: KERNEL_IDENTITY,
+    tier: 1,
+    manifestCapabilities: KERNEL_CAPABILITIES,
+    limits: KERNEL_LIMITS,
+    artifactBytes: source,
+    artifactDigest: createHash('sha256').update(source).digest('hex'),
+    backend: createQuickJSBackend({ persistent: true }),
+    instanceId: 'persistent-malformed-response-fixture',
+    failureThreshold: 3,
+    keepAliveOnComplete: true,
+  });
+
+  await supervisor.start();
+  await supervisor.run();
+  const result = await supervisor.invoke('tool.call', {
+    name: 'kernel_echo',
+    arguments: {},
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.code, 'E_TRAP_DESTROYED');
+  assert.equal(supervisor.snapshot().state, 'disposed');
+  const afterTrap = await supervisor.invoke('tool.call', {
+    name: 'kernel_echo',
+    arguments: {},
+  });
+  assert.equal(afterTrap.code, 'E_TRAP_DESTROYED');
+  await supervisor.dispose();
+});
+
 test('persistent QuickJS invocation fails closed after disposal', async () => {
   const backend = createQuickJSBackend({ persistent: true });
   await backend.start({

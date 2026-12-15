@@ -1,6 +1,6 @@
 import { schemaFail, SchemaError } from '../schema-error.mjs';
 import { parseStrictJson } from '../json/strict-json.mjs';
-import { deepFreeze } from './canonical-json.mjs';
+import { cloneJsonValue, deepFreeze, isPlainObject } from './canonical-json.mjs';
 import {
   computeCapabilitiesDigest,
   computeManifestDigest,
@@ -38,10 +38,21 @@ const APPROVAL_ID_MAX_LENGTH = 128;
 
 /**
  * @param {unknown} value
- * @returns {value is Record<string, unknown>}
+ * @param {string} field
+ * @returns {Record<string, unknown>}
  */
-function isRecord(value) {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+function readStrictRecord(value, field) {
+  if (!isPlainObject(value)) {
+    throw schemaFail('lockfile', field, 'must be a plain object', value);
+  }
+  try {
+    return /** @type {Record<string, unknown>} */ (cloneJsonValue(value, 'lockfile'));
+  } catch (error) {
+    if (error instanceof SchemaError) {
+      throw schemaFail('lockfile', field, 'must contain only strict plain JSON data', error.actual);
+    }
+    throw error;
+  }
 }
 
 /**
@@ -64,7 +75,7 @@ function checkClosedKeys(record, allowedKeys, field) {
  */
 function checkRequiredKeys(record, requiredKeys, field) {
   for (const key of requiredKeys) {
-    if (!(key in record)) {
+    if (!Object.prototype.hasOwnProperty.call(record, key)) {
       throw schemaFail('lockfile', `${field}.${key}`, 'is required', undefined);
     }
   }
@@ -99,26 +110,24 @@ function validateApprovalId(value) {
  * @returns {import('./manifest-schema.mjs').ValidatedLockEntry}
  */
 export function validateLockEntry(value) {
-  if (!isRecord(value)) {
-    throw schemaFail('lockfile', 'entry', 'must be a plain object', value);
-  }
-  checkClosedKeys(value, LOCK_ENTRY_KEYS, 'entry');
-  checkRequiredKeys(value, LOCK_ENTRY_KEYS, 'entry');
+  const input = readStrictRecord(value, 'entry');
+  checkClosedKeys(input, LOCK_ENTRY_KEYS, 'entry');
+  checkRequiredKeys(input, LOCK_ENTRY_KEYS, 'entry');
 
   /** @type {import('./manifest-schema.mjs').ValidatedLockEntry} */
   const entry = {
-    pluginId: validateIdentifier(value.pluginId, 'entry.pluginId', 'lockfile'),
-    version: validateStrictSemver(value.version, 'entry.version', 'lockfile'),
-    tier: validateTier(value.tier, 'entry.tier', 'lockfile'),
-    entrySha256: validateSha256Literal(value.entrySha256, 'entry.entrySha256', 'lockfile'),
-    manifestSha256: validateSha256Literal(value.manifestSha256, 'entry.manifestSha256', 'lockfile'),
+    pluginId: validateIdentifier(input.pluginId, 'entry.pluginId', 'lockfile'),
+    version: validateStrictSemver(input.version, 'entry.version', 'lockfile'),
+    tier: validateTier(input.tier, 'entry.tier', 'lockfile'),
+    entrySha256: validateSha256Literal(input.entrySha256, 'entry.entrySha256', 'lockfile'),
+    manifestSha256: validateSha256Literal(input.manifestSha256, 'entry.manifestSha256', 'lockfile'),
     capabilitiesSha256: validateSha256Literal(
-      value.capabilitiesSha256,
+      input.capabilitiesSha256,
       'entry.capabilitiesSha256',
       'lockfile',
     ),
-    hostContracts: validateHostContracts(value.hostContracts, 'lockfile'),
-    approvalId: validateApprovalId(value.approvalId),
+    hostContracts: validateHostContracts(input.hostContracts, 'lockfile'),
+    approvalId: validateApprovalId(input.approvalId),
   };
 
   return /** @type {import('./manifest-schema.mjs').ValidatedLockEntry} */ (deepFreeze(entry));
@@ -131,25 +140,23 @@ export function validateLockEntry(value) {
  * @returns {ValidatedLockfile}
  */
 export function validateLockfile(value) {
-  if (!isRecord(value)) {
-    throw schemaFail('lockfile', 'lockfile', 'must be a plain object', value);
-  }
-  checkClosedKeys(value, LOCK_TOP_LEVEL_KEYS, 'lockfile');
-  if (value.lockVersion !== LOCK_VERSION) {
+  const input = readStrictRecord(value, 'lockfile');
+  checkClosedKeys(input, LOCK_TOP_LEVEL_KEYS, 'lockfile');
+  if (input.lockVersion !== LOCK_VERSION) {
     throw schemaFail(
       'lockfile',
       'lockVersion',
       `must be exactly ${LOCK_VERSION}`,
-      value.lockVersion,
+      input.lockVersion,
     );
   }
-  if (!Array.isArray(value.entries)) {
-    throw schemaFail('lockfile', 'entries', 'must be an array', value.entries);
+  if (!Array.isArray(input.entries)) {
+    throw schemaFail('lockfile', 'entries', 'must be an array', input.entries);
   }
 
   const entries = /** @type {import('./manifest-schema.mjs').ValidatedLockEntry[]} */ ([]);
   const seen = new Set();
-  for (const rawEntry of value.entries) {
+  for (const rawEntry of input.entries) {
     const entry = validateLockEntry(rawEntry);
     const entryKey = `${entry.pluginId}@${entry.version}`;
     if (seen.has(entryKey)) {

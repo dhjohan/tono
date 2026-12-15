@@ -7,7 +7,12 @@
  * normalized.
  */
 
-import { isAllDecimalDigitLabels, isIpHost, matchesDnsHostPattern } from '../dns-host.mjs';
+import {
+  isAllDecimalDigitLabels,
+  isIpHost,
+  isNumericIpv4Host,
+  matchesDnsHostPattern,
+} from '../dns-host.mjs';
 import { sdkFail } from '../schema-error.mjs';
 
 const MAX_PORT = 65535;
@@ -28,6 +33,13 @@ export function validateSdkDnsHost(value, field) {
   }
   if (isIpHost(value)) {
     throw sdkFail(field, 'must be a DNS host name, not an IP literal', value);
+  }
+  if (isNumericIpv4Host(value)) {
+    throw sdkFail(
+      field,
+      'must be a DNS host name, not a numeric IPv4 literal in any URL spelling',
+      value,
+    );
   }
   if (isAllDecimalDigitLabels(value)) {
     throw sdkFail(

@@ -6,10 +6,17 @@
  */
 
 /**
- * @param {unknown} value
- * @returns {string | null}
+ * @typedef {Object} ToolResultEvidence
+ * @property {string} text
+ * @property {boolean} isError
+ * @property {string | null} toolName
  */
-export function findToolResultText(value) {
+
+/**
+ * @param {unknown} value
+ * @returns {ToolResultEvidence | null}
+ */
+export function findToolResult(value) {
   const messages = Array.isArray(value)
     ? value
     : typeof value === 'object' &&
@@ -44,14 +51,34 @@ export function findToolResultText(value) {
       )
       .join('\n');
     if (text.length > 0) {
-      return text;
+      return {
+        text,
+        isError: message.isError === true,
+        toolName: typeof message.toolName === 'string' ? message.toolName : null,
+      };
     }
   }
   return null;
 }
 
 /**
- * @param {{ toolResultText: string | null, assistantText: string, errorMessage: string | null }} input
+ * @param {unknown} value
+ * @returns {string | null}
+ */
+export function findToolResultText(value) {
+  return findToolResult(value)?.text ?? null;
+}
+
+const EXPECTED_TOOL_RESULT_TEXT = '{"name":"kernel_echo","value":"hello"}';
+
+/**
+ * @param {{
+ *   toolResultText: string | null,
+ *   assistantText: string,
+ *   errorMessage: string | null,
+ *   toolResultIsError?: boolean,
+ *   toolName?: string | null,
+ * }} input
  * @returns {{ status: 'pass' | 'fail', failures: string[] }}
  */
 export function evaluateToolCallEvidence(input) {
@@ -62,16 +89,17 @@ export function evaluateToolCallEvidence(input) {
   }
   if (input.toolResultText === null) {
     failures.push('no tool result reached the transcript');
-  } else {
-    if (!input.toolResultText.includes('kernel_echo')) {
-      failures.push('tool result did not identify kernel_echo');
-    }
-    if (!input.toolResultText.includes('hello')) {
-      failures.push('tool result did not contain the guest value');
-    }
+  } else if (input.toolResultText !== EXPECTED_TOOL_RESULT_TEXT) {
+    failures.push('tool result was not the exact approved kernel_echo result');
   }
-  if (!input.assistantText.includes('membrane tool completed')) {
-    failures.push('final assistant text did not follow the tool result');
+  if (input.toolResultIsError === true) {
+    failures.push('tool result was marked as an error');
+  }
+  if ('toolName' in input && input.toolName !== 'kernel_echo') {
+    failures.push('tool result did not identify kernel_echo');
+  }
+  if (input.assistantText.trim() !== 'membrane tool completed') {
+    failures.push('final assistant text did not exactly follow the tool result');
   }
   return { status: failures.length === 0 ? 'pass' : 'fail', failures };
 }

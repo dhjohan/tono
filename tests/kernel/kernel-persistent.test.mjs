@@ -217,3 +217,25 @@ test('persistent invocation honours the in-flight host-call budget', async () =>
   assert.equal((await first).ok, true);
   await supervisor.dispose();
 });
+
+test('explicit live disposal returns one cached result for concurrent and repeated calls', async () => {
+  const backend = createFakeBackend({
+    requests: [GRANT_TOOLS_REQUEST, TOOL_REGISTER_REQUEST],
+  });
+  const supervisor = createPersistentSupervisor(backend);
+  await supervisor.start();
+  await supervisor.run();
+
+  const [first, concurrent] = await Promise.all([supervisor.dispose(), supervisor.dispose()]);
+  const repeated = await supervisor.dispose();
+
+  assert.deepEqual(concurrent, first);
+  assert.deepEqual(repeated, first);
+  assert.equal(first.outcome, 'complete');
+  assert.equal(first.trapClass, null);
+  assert.equal(backend.getDisposeCalls(), 1);
+  assert.equal(
+    supervisor.snapshot().traces.filter((entry) => entry.event === 'guest_dispose').length,
+    1,
+  );
+});

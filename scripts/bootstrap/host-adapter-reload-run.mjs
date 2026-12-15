@@ -22,7 +22,10 @@ import { fileURLToPath } from 'node:url';
 
 import { buildMinimalEnvironment } from '../../src/bootstrap/environment.mjs';
 import { createProtectedPlan, startProtectedPi } from '../../src/bootstrap/membrane-pi.mjs';
-import { createRunId, validateTraceEvent } from '../../src/bootstrap/trace.mjs';
+import {
+  createRunId,
+  readTraceRecords as readSharedTraceRecords,
+} from '../../src/bootstrap/trace.mjs';
 import {
   MODEL_ID,
   PROVIDER_ID,
@@ -217,17 +220,7 @@ export async function waitForIdle(rpc) {
  * @returns {TraceRecord[]}
  */
 export function readTraceRecords(traceFile) {
-  if (!existsSync(traceFile)) {
-    return [];
-  }
-  const raw = readFileSync(traceFile, 'utf8');
-  if (raw.trim().length === 0) {
-    return [];
-  }
-  return raw
-    .trim()
-    .split('\n')
-    .map((line) => validateTraceEvent(JSON.parse(line)));
+  return readSharedTraceRecords(traceFile);
 }
 
 /**

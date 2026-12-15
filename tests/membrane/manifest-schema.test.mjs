@@ -556,6 +556,10 @@ test('rejects literal secrets and malformed proxy header entries', () => {
       { host: 'api.example.com', header: 'Authorization', secretRef: 'A' },
       { host: 'api.example.com', header: 'Authorization', secretRef: 'B' },
     ],
+    [
+      { host: 'api.example.com', header: 'Authorization', secretRef: 'A' },
+      { host: 'api.example.com', header: 'authorization', secretRef: 'B' },
+    ],
   ]) {
     assertSchemaFail(
       () => validateManifest(withCapabilityOverride(tier0Fixture(), { secrets: { proxyHeaders } })),
@@ -639,4 +643,43 @@ test('rejects non-object manifests', () => {
   for (const value of [[], 'manifest', null, 1, undefined]) {
     assertSchemaFail(() => validateManifest(value), 'E_SCHEMA_INVALID', 'manifest');
   }
+});
+
+test('direct manifest validation rejects inherited, class-backed, accessor, and undefined-valued input', () => {
+  const fixture = tier0Fixture();
+  assertSchemaFail(() => validateManifest(Object.create(fixture)), 'E_SCHEMA_INVALID', 'manifest');
+
+  class ManifestShape {
+    schema = fixture.schema;
+    pluginId = fixture.pluginId;
+    version = fixture.version;
+    tier = fixture.tier;
+    entry = fixture.entry;
+    entrySha256 = fixture.entrySha256;
+    hostContracts = fixture.hostContracts;
+    capabilities = fixture.capabilities;
+  }
+  assertSchemaFail(() => validateManifest(new ManifestShape()), 'E_SCHEMA_INVALID', 'manifest');
+
+  let getterCalls = 0;
+  const withGetter = { ...fixture };
+  Object.defineProperty(withGetter, 'pluginId', {
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      return fixture.pluginId;
+    },
+  });
+  assertSchemaFail(() => validateManifest(withGetter), 'E_SCHEMA_INVALID', 'manifest');
+  assert.equal(getterCalls, 0);
+
+  assertSchemaFail(
+    () =>
+      validateManifest({
+        ...fixture,
+        hostContracts: { piExtensionApi: undefined },
+      }),
+    'E_SCHEMA_INVALID',
+    'manifest',
+  );
 });

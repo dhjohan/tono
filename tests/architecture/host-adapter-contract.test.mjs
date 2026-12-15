@@ -51,7 +51,10 @@ test('Phase F records all host invariants and runtime case boundaries', () => {
     assert.ok(spec.includes(caseId), `host-adapter spec missing ${caseId}`);
     assert.ok(contract.includes(caseId), `contract missing ${caseId}`);
   }
-  assert.match(contract, /Phase F host-adapter cases — startup\/tool\/reload smoke implemented/);
+  assert.match(
+    contract,
+    /Phase F host-adapter cases — startup\/tool\/reload\/crash\/tool-denial implemented, remaining adversarial cases not-run/,
+  );
   assert.match(contract, /PI-HOST-ADAPTER-RELOAD-ORDER/);
   assert.match(spec, /PI-HOST-ADAPTER-RELOAD-ORDER/);
   assert.match(contract, /PI-HOST-ADAPTER-LIFECYCLE-RELOAD/);

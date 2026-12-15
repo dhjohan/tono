@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
 import {
   computeAdapterBundleDigest,
+  discoverAdapterClosure,
   verifyAdapterBundle,
 } from '../../src/bootstrap/adapter-bundle.mjs';
 import { createAdapterBundle } from '../../scripts/bootstrap/build-adapter-bundles.mjs';
@@ -74,6 +76,36 @@ test('the tracked generator reproduces both committed adapter bundles', () => {
   const fixture = createAdapterBundle(REPO_ROOT, 'fixtures/host-adapter/pi-test-extension.mjs');
   assert.deepEqual(fixture.manifest, JSON.parse(readFileSync(TEST_MANIFEST_PATH, 'utf8')));
   assert.equal(fixture.digest, TEST_BUNDLE_DIGEST);
+});
+
+test('adapter closure discovery accepts literal dynamic imports and rejects unsupported loading', () => {
+  const root = mkdtempSync(join(tmpdir(), 'tono-adapter-closure-'));
+  try {
+    mkdirSync(join(root, 'nested'), { recursive: true });
+    const entryPath = join(root, 'entry.mjs');
+    const payloadPath = join(root, 'nested', 'payload.mjs');
+    writeFileSync(payloadPath, 'export const payload = 1;\n', 'utf8');
+
+    writeFileSync(entryPath, 'export const loaded = import("./nested/payload.mjs");\n', 'utf8');
+    assert.deepEqual(discoverAdapterClosure(entryPath).sort(), [entryPath, payloadPath].sort());
+
+    for (const source of [
+      'const name = "./nested/payload.mjs";\nexport const loaded = import(name);\n',
+      'export const loaded = import(`./nested/${"payload"}.mjs`);\n',
+      'export const loaded = import("./nested/" + "payload.mjs");\n',
+      'export const loaded = require("./nested/payload.mjs");\n',
+      'import { createRequire } from "node:module";\nexport const loaded = createRequire(import.meta.url)("./nested/payload.mjs");\n',
+    ]) {
+      writeFileSync(entryPath, source, 'utf8');
+      assert.throws(
+        () => discoverAdapterClosure(entryPath),
+        (error) => error instanceof SchemaError && error.stage === 'manifest',
+        source,
+      );
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test('a manifest that omits a closure module fails closed', () => {

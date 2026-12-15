@@ -22,16 +22,19 @@ import { createProtectedPlan, startProtectedPi } from '../../src/bootstrap/membr
 import { createRunId } from '../../src/bootstrap/trace.mjs';
 import { MODEL_ID, PROVIDER_ID } from '../../fixtures/host-adapter/faux-ids.mjs';
 import { policyPackBackendOptions, selectHostEvidenceBackend } from './host-adapter-backend.mjs';
-import {
-  evaluateToolCallEvidence,
-  findToolResultText,
-} from './host-adapter-tool-call-evidence.mjs';
+import { evaluateToolCallEvidence, findToolResult } from './host-adapter-tool-call-evidence.mjs';
 
 const repoRoot = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const rawReportDir = join(repoRoot, 'reports', 'bootstrap', 'raw');
 const packRoot = join(repoRoot, 'fixtures', 'host-adapter', 'policy-pack');
 const adapterPath = join(repoRoot, 'fixtures', 'host-adapter', 'pi-test-extension.mjs');
 const adapterDigestPath = join(repoRoot, 'fixtures', 'host-adapter', 'pi-test-extension.sha256');
+const adapterBundleDigestPath = join(
+  repoRoot,
+  'fixtures',
+  'host-adapter',
+  'pi-test-adapter-bundle.sha256',
+);
 
 export const HOST_ADAPTER_TOOL_CASE_ID = 'PI-HOST-ADAPTER-TOOL-CALL';
 
@@ -164,6 +167,7 @@ async function waitForIdle(rpc) {
 async function main() {
   const policyDigest = readFileSync(join(packRoot, 'policy.sha256'), 'utf8').trim();
   const adapterDigest = readFileSync(adapterDigestPath, 'utf8').trim();
+  const adapterBundleDigest = readFileSync(adapterBundleDigestPath, 'utf8').trim();
   const backend = selectHostEvidenceBackend();
   const runId = createRunId();
   const safe = `${HOST_ADAPTER_TOOL_CASE_ID.toLowerCase()}-${runId.replaceAll(':', '-')}`;
@@ -174,6 +178,9 @@ async function main() {
   let errorMessage = null;
   /** @type {string | null} */
   let toolResultText = null;
+  let toolResultIsError = false;
+  /** @type {string | null} */
+  let toolName = null;
   let assistantText = '';
   /** @type {RpcChild | null} */
   let child = null;
@@ -188,6 +195,10 @@ async function main() {
       runRoot,
       mode: 'rpc',
       environment: buildMinimalEnvironment(process.env, { PI_OFFLINE: '1' }),
+      adapterBundle: {
+        manifestPath: join(repoRoot, 'fixtures', 'host-adapter', 'pi-test-adapter-bundle.json'),
+        bundleDigest: adapterBundleDigest,
+      },
       policyPack: {
         manifestPath: join(packRoot, 'membrane.manifest.json'),
         lockPath: join(packRoot, 'membrane.lock'),
@@ -208,7 +219,10 @@ async function main() {
     );
     await waitForIdle(rpc);
     const messages = requireSuccess(await rpc.send({ type: 'get_messages' }), 'get_messages');
-    toolResultText = findToolResultText(messages.data);
+    const toolResult = findToolResult(messages.data);
+    toolResultText = toolResult?.text ?? null;
+    toolResultIsError = toolResult?.isError ?? false;
+    toolName = toolResult?.toolName ?? null;
     const last = requireSuccess(
       await rpc.send({ type: 'get_last_assistant_text' }),
       'get_last_assistant_text',
@@ -229,7 +243,13 @@ async function main() {
     }
   }
 
-  const evaluation = evaluateToolCallEvidence({ toolResultText, assistantText, errorMessage });
+  const evaluation = evaluateToolCallEvidence({
+    toolResultText,
+    assistantText,
+    errorMessage,
+    toolResultIsError,
+    toolName,
+  });
   const report = {
     schemaVersion: 1,
     component: 'host-adapter-tool-call',
@@ -237,10 +257,13 @@ async function main() {
     status: evaluation.status,
     policyDigest,
     adapterDigest,
+    adapterBundleDigest,
     kernelBackend: backend.kind,
     provider: PROVIDER_ID,
     model: MODEL_ID,
     toolResultText,
+    toolResultIsError,
+    toolName,
     assistantText,
     failures: evaluation.failures,
     traceReference: relative(repoRoot, traceFile).replaceAll('\\', '/'),

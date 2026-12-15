@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { closeSync, mkdirSync, openSync, writeSync } from 'node:fs';
+import { closeSync, mkdirSync, openSync, readFileSync, writeSync } from 'node:fs';
 import { dirname, isAbsolute } from 'node:path';
 
 /**
@@ -233,6 +233,37 @@ export function validateTraceEvent(event) {
  */
 export function serializeTraceEvent(event) {
   return `${JSON.stringify(validateTraceEvent(event))}\n`;
+}
+
+/**
+ * Read and validate every record in one JSONL trace file. An absent file is
+ * an empty trace; any other read or validation failure is propagated so an
+ * unreadable evidence state can never masquerade as zero recorded events.
+ *
+ * @param {string} filePath
+ * @returns {TraceRecord[]}
+ */
+export function readTraceRecords(filePath) {
+  /** @type {string} */
+  let raw;
+  try {
+    raw = readFileSync(filePath, 'utf8');
+  } catch (error) {
+    if (error !== null && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') {
+      return [];
+    }
+    throw new Error(
+      `failed to read trace file: ${error instanceof Error ? error.message : String(error)}`,
+      { cause: error },
+    );
+  }
+  if (raw.trim().length === 0) {
+    return [];
+  }
+  return raw
+    .trim()
+    .split('\n')
+    .map((line) => validateTraceEvent(JSON.parse(line)));
 }
 
 /**

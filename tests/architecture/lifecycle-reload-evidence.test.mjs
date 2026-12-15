@@ -234,3 +234,66 @@ test('failure reasons are non-empty strings for passing and failing results', ()
   assert.equal(passing.status, 'pass');
   assert.equal(failing.status, 'fail');
 });
+
+test('lifecycle evidence binds run, adapter digest, and graceful exit when supplied', () => {
+  const digest = 'a'.repeat(64);
+  const initial = startupRecords().map((record) =>
+    record.identity === LIFECYCLE_ADAPTER_IDENTITY ? { ...record, artifactDigest: digest } : record,
+  );
+  const passing = evaluateLifecycleEvidence({
+    case: 'PI-LIFECYCLE-NEW',
+    initialTraceRecords: initial,
+    finalTraceRecords: [...initial],
+    errorMessage: null,
+    expectedRunId: RUN_ID,
+    expectedAdapterDigest: digest,
+    hostExitCode: 0,
+    hostSignalCode: null,
+    hostForcedTermination: false,
+  });
+  assert.equal(passing.status, 'pass');
+
+  const wrongRun = initial.map((record, index) =>
+    index === 0 ? { ...record, runId: 'v1:11111111-1111-4111-8111-111111111111' } : record,
+  );
+  assert.equal(
+    evaluateLifecycleEvidence({
+      case: 'PI-LIFECYCLE-NEW',
+      initialTraceRecords: initial,
+      finalTraceRecords: wrongRun,
+      errorMessage: null,
+      expectedRunId: RUN_ID,
+      expectedAdapterDigest: digest,
+      hostExitCode: 0,
+      hostSignalCode: null,
+    }).status,
+    'fail',
+  );
+  assert.equal(
+    evaluateLifecycleEvidence({
+      case: 'PI-LIFECYCLE-NEW',
+      initialTraceRecords: initial,
+      finalTraceRecords: [...initial],
+      errorMessage: null,
+      expectedRunId: RUN_ID,
+      expectedAdapterDigest: 'b'.repeat(64),
+      hostExitCode: 0,
+      hostSignalCode: null,
+    }).status,
+    'fail',
+  );
+  assert.equal(
+    evaluateLifecycleEvidence({
+      case: 'PI-LIFECYCLE-NEW',
+      initialTraceRecords: initial,
+      finalTraceRecords: [...initial],
+      errorMessage: null,
+      expectedRunId: RUN_ID,
+      expectedAdapterDigest: digest,
+      hostExitCode: null,
+      hostSignalCode: 'SIGKILL',
+      hostForcedTermination: true,
+    }).status,
+    'fail',
+  );
+});

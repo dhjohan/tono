@@ -40,6 +40,58 @@ export function isAllDecimalDigitLabels(host) {
 }
 
 /**
+ * Recognize IPv4 spellings that WHATWG URL parsing interprets numerically,
+ * including hexadecimal/octal labels and one-to-three-part shorthand forms.
+ * This is intentionally lexical classification only; it performs no resolution.
+ *
+ * @param {string} host
+ * @returns {boolean}
+ */
+export function isNumericIpv4Host(host) {
+  if (typeof host !== 'string' || host.length === 0 || host.includes(':')) {
+    return false;
+  }
+  const parts = host.split('.');
+  if (parts.length > 4) {
+    return false;
+  }
+  /** @type {number[]} */
+  const values = [];
+  for (const part of parts) {
+    if (part.length === 0) {
+      return false;
+    }
+    let radix = 10;
+    let digits = part;
+    if (/^0x$/i.test(part)) {
+      values.push(0);
+      continue;
+    }
+    if (/^0x/i.test(part)) {
+      radix = 16;
+      digits = part.slice(2);
+      if (!/^[0-9a-fA-F]+$/.test(digits)) return false;
+    } else if (part.length > 1 && part.startsWith('0')) {
+      radix = 8;
+      digits = part.slice(1);
+      if (!/^[0-7]+$/.test(digits)) return false;
+    } else if (!/^[0-9]+$/.test(digits)) {
+      return false;
+    }
+    const value = Number.parseInt(digits, radix);
+    if (!Number.isSafeInteger(value) || value < 0) {
+      return false;
+    }
+    values.push(value);
+  }
+  if (values.slice(0, -1).some((value) => value > 255)) {
+    return false;
+  }
+  const last = values[values.length - 1];
+  return last !== undefined && last < 256 ** (5 - values.length);
+}
+
+/**
  * @param {string} host
  * @returns {boolean}
  */

@@ -86,6 +86,26 @@ function hasC0ControlCharacter(key) {
 }
 
 /**
+ * @param {string} value
+ * @returns {boolean}
+ */
+function hasUnpairedSurrogate(value) {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = value.charCodeAt(index + 1);
+      if (!(next >= 0xdc00 && next <= 0xdfff)) {
+        return true;
+      }
+      index += 1;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
  * @param {unknown[]} value
  * @param {string} field
  * @param {number} depth
@@ -167,6 +187,9 @@ function assertSdkJsonObject(record, field, depth) {
         key,
       );
     }
+    if (hasUnpairedSurrogate(key)) {
+      throw sdkFail(field, 'keys must not contain unpaired surrogates', key);
+    }
   }
   for (const key of Object.keys(record)) {
     assertSdkJsonSafeValue(record[key], `${field}.${key}`, depth + 1);
@@ -191,7 +214,11 @@ function assertSdkJsonSafeValue(value, field, depth) {
   }
   switch (typeof value) {
     case 'boolean':
+      return;
     case 'string':
+      if (hasUnpairedSurrogate(value)) {
+        throw sdkFail(field, 'strings must not contain unpaired surrogates', value);
+      }
       return;
     case 'number': {
       if (!Number.isFinite(value)) {

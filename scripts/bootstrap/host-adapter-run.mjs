@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url';
 
 import { buildMinimalEnvironment } from '../../src/bootstrap/environment.mjs';
 import { createProtectedPlan, startProtectedPi } from '../../src/bootstrap/membrane-pi.mjs';
-import { createRunId, validateTraceEvent } from '../../src/bootstrap/trace.mjs';
+import { createRunId, readTraceRecords } from '../../src/bootstrap/trace.mjs';
 import { HOST_ADAPTER_IDENTITY } from '../../src/membrane/host/adapter.mjs';
 import { policyPackBackendOptions, selectHostEvidenceBackend } from './host-adapter-backend.mjs';
 
@@ -37,29 +37,17 @@ export const HOST_ADAPTER_STARTUP_CASE_ID = 'PI-HOST-ADAPTER-STARTUP';
  */
 
 /**
- * @param {string} traceFile
- * @returns {TraceRecord[]}
- */
-function readTraceRecords(traceFile) {
-  let raw;
-  try {
-    raw = readFileSync(traceFile, 'utf8');
-  } catch {
-    return [];
-  }
-  if (raw.trim().length === 0) {
-    return [];
-  }
-  return raw
-    .trim()
-    .split('\n')
-    .map((line) => validateTraceEvent(JSON.parse(line)));
-}
-
-/**
  * Fail-closed startup evaluator. Pure so tests can supply fake trace records.
  *
- * @param {{ records: TraceRecord[], errorMessage: string | null }} input
+ * @param {{
+ *   records: TraceRecord[],
+ *   errorMessage: string | null,
+ *   expectedRunId?: string,
+ *   expectedAdapterDigest?: string | null,
+ *   hostExitCode?: number | null,
+ *   hostSignalCode?: string | null,
+ *   hostForcedTermination?: boolean,
+ * }} input
  * @returns {{ status: 'pass' | 'fail', failures: string[], counts: Record<string, number> }}
  */
 export function evaluateHostAdapterStartup(input) {
@@ -80,6 +68,30 @@ export function evaluateHostAdapterStartup(input) {
   const failures = [];
   if (input.errorMessage !== null) {
     failures.push(`case reported error: ${input.errorMessage}`);
+  }
+  const runIds = new Set(input.records.map((record) => record.runId));
+  if (
+    input.records.length === 0 ||
+    runIds.size !== 1 ||
+    input.records.some((record) => record.host !== 'pi' || record.launchMode !== 'managed') ||
+    (input.expectedRunId !== undefined &&
+      input.records.some((record) => record.runId !== input.expectedRunId))
+  ) {
+    failures.push('trace records do not share the expected managed pi run provenance');
+  }
+  if (
+    input.expectedAdapterDigest !== undefined &&
+    adapterRecords.some((record) => record.artifactDigest !== input.expectedAdapterDigest)
+  ) {
+    failures.push('adapter trace records do not carry the expected adapter digest');
+  }
+  if (
+    'hostExitCode' in input &&
+    (input.hostExitCode !== 0 ||
+      input.hostSignalCode !== null ||
+      input.hostForcedTermination === true)
+  ) {
+    failures.push('host did not exit gracefully with code 0 and no signal');
   }
   if (counts.hostSpawn !== 1) {
     failures.push(`expected exactly 1 host_spawn, found ${counts.hostSpawn}`);
@@ -163,28 +175,44 @@ function createRpcClient(child) {
 }
 
 /**
- * @param {RpcChild} child
+ * @typedef {Object} ChildShutdownResult
+ * @property {number | null} exitCode
+ * @property {string | null} signalCode
+ * @property {boolean} forcedTermination
  */
-async function stopChild(child) {
+
+/**
+ * @param {RpcChild} child
+ * @param {number} graceMs
+ * @returns {Promise<ChildShutdownResult>}
+ */
+async function stopChild(child, graceMs) {
   if (child.exitCode !== null || child.signalCode !== null) {
-    return;
+    return { exitCode: child.exitCode, signalCode: child.signalCode, forcedTermination: false };
   }
   child.stdin.end();
-  await Promise.race([
-    once(child, 'close'),
+  const closedGracefully = await Promise.race([
+    once(child, 'close').then(() => true),
     new Promise((resolve) => {
-      setTimeout(resolve, 3000);
+      setTimeout(() => resolve(false), graceMs);
     }),
   ]);
-  if (child.exitCode === null && child.signalCode === null) {
+  let forcedTermination = false;
+  if (!closedGracefully && child.exitCode === null && child.signalCode === null) {
+    forcedTermination = true;
     child.kill('SIGKILL');
     await Promise.race([
-      once(child, 'close'),
+      once(child, 'close').then(() => true),
       new Promise((resolve) => {
-        setTimeout(resolve, 3000);
+        setTimeout(() => resolve(false), graceMs);
       }),
     ]);
   }
+  return {
+    exitCode: child.exitCode,
+    signalCode: child.signalCode,
+    forcedTermination,
+  };
 }
 
 async function main() {
@@ -211,6 +239,10 @@ async function main() {
   let errorMessage = null;
   /** @type {ReturnType<typeof createRpcClient> | null} */
   let rpc = null;
+  /** @type {RpcChild | null} */
+  let child = null;
+  /** @type {ChildShutdownResult} */
+  let shutdownResult = { exitCode: null, signalCode: null, forcedTermination: true };
   try {
     const plan = createProtectedPlan({
       adapterPath,
@@ -232,19 +264,23 @@ async function main() {
         ...policyPackBackendOptions(backend),
       },
     });
-    const child = /** @type {RpcChild} */ (startProtectedPi(plan));
+    child = /** @type {RpcChild} */ (startProtectedPi(plan));
     rpc = createRpcClient(child);
     const state = await rpc.send({ type: 'get_state' });
     if (state.success !== true) {
       errorMessage = `get_state failed: ${String(state.error)}`;
     }
-    rpc.close();
-    rpc = null;
-    await stopChild(child);
   } catch (error) {
     errorMessage = error instanceof Error ? error.message : String(error);
   } finally {
     rpc?.close();
+    if (child !== null) {
+      try {
+        shutdownResult = await stopChild(child, 3000);
+      } catch (error) {
+        errorMessage ??= error instanceof Error ? error.message : String(error);
+      }
+    }
     try {
       rmSync(runRoot, { recursive: true, force: true });
     } catch {
@@ -252,8 +288,22 @@ async function main() {
     }
   }
 
-  const records = readTraceRecords(traceFile);
-  const evaluation = evaluateHostAdapterStartup({ records, errorMessage });
+  /** @type {TraceRecord[]} */
+  let records = [];
+  try {
+    records = readTraceRecords(traceFile);
+  } catch (error) {
+    errorMessage ??= error instanceof Error ? error.message : String(error);
+  }
+  const evaluation = evaluateHostAdapterStartup({
+    records,
+    errorMessage,
+    expectedRunId: runId,
+    expectedAdapterDigest: adapterDigest,
+    hostExitCode: shutdownResult.exitCode,
+    hostSignalCode: shutdownResult.signalCode,
+    hostForcedTermination: shutdownResult.forcedTermination,
+  });
   const report = {
     schemaVersion: 1,
     component: 'host-adapter-startup',
@@ -265,6 +315,9 @@ async function main() {
     adapterDigest,
     adapterBundleDigest: bundleDigest,
     kernelBackend: backend.kind,
+    hostExitCode: shutdownResult.exitCode,
+    hostSignalCode: shutdownResult.signalCode,
+    hostForcedTermination: shutdownResult.forcedTermination,
     counts: evaluation.counts,
     failures: evaluation.failures,
     traceReference: relative(repoRoot, traceFile).replaceAll('\\', '/'),

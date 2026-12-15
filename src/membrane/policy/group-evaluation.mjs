@@ -375,6 +375,12 @@ function validateGroupAuxKeys(groupName, group, field) {
         readBooleanFlag(group.allowPrivateIps, `${field}.allowPrivateIps`);
       }
       break;
+    case 'kv':
+      checkRequiredKeys(group, new Set(['maxBytes']), field);
+      break;
+    case 'limits':
+      checkRequiredKeys(group, GROUP_ALLOWED_KEYS.limits, field);
+      break;
     default:
       break;
   }

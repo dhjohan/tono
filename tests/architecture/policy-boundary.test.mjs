@@ -413,6 +413,17 @@ test('fs scope grants stay split: a write-only token never authorizes a read', (
   assert.deepEqual(derived.fs, ['$WORKSPACE', '$STATE']);
   const emptyDerived = deriveApprovedScopes({ fs: { read: [], write: [] } }, IDENTITY);
   assert.deepEqual(Object.keys(emptyDerived), []);
+
+  assertSchemaErrorShape(
+    captureThrow(() => deriveApprovedScopes({ kv: {} }, IDENTITY)),
+    'E_SCHEMA_INVALID',
+    'policy',
+  );
+  assertSchemaErrorShape(
+    captureThrow(() => deriveApprovedScopes({ limits: {} }, IDENTITY)),
+    'E_SCHEMA_INVALID',
+    'policy',
+  );
 });
 
 test('the tool namespace guard evaluates in the fixed frozen order', () => {

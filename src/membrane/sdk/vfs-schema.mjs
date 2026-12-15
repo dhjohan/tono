@@ -30,7 +30,7 @@ const READ_OPERATIONS = new Set(['readFile', 'stat']);
 const WRITE_OPERATIONS = new Set(['writeFile', 'mkdir', 'delete']);
 // Operations whose target could clobber the mounted plugin entry file.
 const ENTRY_OVERWRITING_OPERATIONS = new Set(['writeFile', 'delete']);
-const ENTRY_EXTENSION_PATTERN = /\.(?:mjs|cjs)$/;
+const ENTRY_EXTENSION_PATTERN = /\.(?:mjs|cjs)$/i;
 const DRIVE_SEGMENT_PATTERN = /^[A-Za-z]:$/;
 
 /**
@@ -138,6 +138,13 @@ function readVfsPath(value, field) {
   for (const segment of segments) {
     if (segment === '' || segment === '.' || segment === '..') {
       throw sdkFail(field, 'must not contain empty, current, or parent segments', value);
+    }
+    if (segment.includes(':') || segment.endsWith('.') || segment.endsWith(' ')) {
+      throw sdkFail(
+        field,
+        'must not contain Windows drive, alternate-data-stream, trailing-dot, or trailing-space segments',
+        value,
+      );
     }
   }
   return value;

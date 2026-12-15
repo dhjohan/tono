@@ -120,10 +120,11 @@ Rust 1.100.1 for the Wasmtime daemon.
 This evidence is **kernel-harness runtime evidence**, not host-launch or supported-guest
 evidence. It does not prove pi/DSH adapter integration, arbitrary plugin compatibility, real
 renderer/network/secret/filesystem behavior, Tier 1 UI behavior, Tier 2, OS-sandbox
-confinement, production deployment, or any host support claim. The Phase D host-adapter
-runtime rows and the full adversarial matrix remain `not-run`.
+confinement, production deployment, or any host support claim. The remaining Phase D
+host-adapter runtime rows and adversarial matrix remain `not-run` except for the scoped
+cases recorded below.
 
-## Phase F host-adapter cases — startup/tool/reload smoke implemented, adversarial cases not-run
+## Phase F host-adapter cases — startup/tool/reload/crash/tool-denial implemented, remaining adversarial cases not-run
 
 The Phase F host-adapter contract is frozen in `docs/host-adapter-spec.md`. A real pi adapter
 and policy pack now exist under `src/membrane/host/` and `fixtures/host-adapter/`, and
@@ -567,9 +568,10 @@ The executable declarations live in the focused `tests/membrane/policy-*.test.mj
 `tests/architecture/policy-case-matrix.test.mjs` requires every case ID in this table to have
 exactly one non-skipped declaration, and `tests/membrane/policy-composition.test.mjs` covers
 decision-before-effect ordering with test-only renderer, DNS, secret, and sender spies. A
-passing `MI-POL` case does not satisfy the runtime cases `MI-NET-001`, `MI-NET-002`,
-`MI-UI-001`, `MI-UI-002`, `MI-RATE-001`, or `MI-CRASH-001`; those remain unimplemented and
-must not be inferred from this pure-layer evidence.
+passing `MI-POL` case does not by itself satisfy the runtime cases `MI-NET-001`,
+`MI-NET-002`, `MI-UI-001`, `MI-UI-002`, or `MI-RATE-001`; those remain unimplemented and
+must not be inferred from this pure-layer evidence. The scoped host-adapter `MI-CRASH-001`
+pass above is separate real-pi evidence for the exercised tool registration only.
 
 | Test case    | Simulated condition                                                       | Expected result                                                      |
 | ------------ | ------------------------------------------------------------------------- | -------------------------------------------------------------------- |

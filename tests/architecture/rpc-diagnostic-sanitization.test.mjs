@@ -51,6 +51,8 @@ test('rejects POSIX absolute paths', () => {
     'failed at /etc/passwd',
     'failed at "/tmp/session.json"',
     'failed at (/var/run/trace.jsonl)',
+    'failed at //server/share/trace.jsonl',
+    'failed at path=/etc/passwd',
   ]) {
     assertSchemaFail(() => sanitizeDiagnosticMessage(message));
   }

@@ -1,5 +1,6 @@
 title = "tono secret scanning"
 
 [allowlist]
-description = "The tracked environment template contains placeholders only."
+description = "Only the exact tracked dummy placeholder in the environment template is allowed."
 paths = ['''^\.env\.example$''']
+regexes = ['''MEMBRANE_TEST_CREDENTIAL=replace-with-local-dummy-value''']

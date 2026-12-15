@@ -186,6 +186,15 @@ test('rejects unpaired surrogate escapes', () => {
   assertInvalidJson(() => parseStrictJson('{"a":"\\uD83D\\uD83D"}', 'lockfile'), 'lockfile');
 });
 
+test('rejects raw unpaired surrogate code units in strings', () => {
+  assertInvalidJson(() => parseStrictJson('{"a":"\uD800"}', 'manifest'), 'manifest');
+  assertInvalidJson(() => parseStrictJson('{"a":"\uDC00"}', 'lockfile'), 'lockfile');
+  assert.equal(
+    /** @type {{ a: string }} */ (parseStrictJson('{"a":"\uD83D\uDE00"}', 'manifest')).a,
+    '\uD83D\uDE00',
+  );
+});
+
 test('rejects malformed numbers', () => {
   const malformed = ['01', '+1', '.5', '1.', '0x1', '-', '1e', '1e+', 'Infinity', 'NaN'];
   for (const text of malformed) {

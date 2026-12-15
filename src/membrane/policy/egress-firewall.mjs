@@ -361,6 +361,8 @@ function readPermit(config, value) {
  */
 export function createEgressFirewall(options) {
   const config = readOptions(options);
+  /** @type {Map<string, { target: string, host: string }>} */
+  const issuedPermits = new Map();
 
   /**
    * Authorize one target before any resolver or request operation. The result
@@ -383,6 +385,10 @@ export function createEgressFirewall(options) {
       );
     }
     const decision = createPolicyDecisionRecord('granted', `net.egress ${target}`);
+    issuedPermits.set(decision.decisionId, {
+      target,
+      host: /** @type {string} */ (parsed.host),
+    });
     const permit = /** @type {EgressResolutionPermit} */ (
       deepFreeze({
         kind: PERMIT_KIND,
@@ -427,6 +433,14 @@ export function createEgressFirewall(options) {
    */
   function authorizeResolved(permitValue, resolvedValue) {
     const permit = readPermit(config, permitValue);
+    const issued = issuedPermits.get(permit.targetDecisionId);
+    if (issued === undefined || issued.target !== permit.target || issued.host !== permit.host) {
+      throw policyFail(
+        'egress resolution permit.targetDecisionId',
+        'must have been issued by this firewall for the permitted target',
+        permit.targetDecisionId,
+      );
+    }
     const addresses = readHostJson(resolvedValue, 'egress resolved addresses');
     if (!Array.isArray(addresses)) {
       throw policyFail(
@@ -466,6 +480,7 @@ export function createEgressFirewall(options) {
         );
       }
     }
+    issuedPermits.delete(permit.targetDecisionId);
     return Object.freeze({
       decision: createPolicyDecisionRecord('granted', `net.egress ${permit.target}`),
       permit: null,

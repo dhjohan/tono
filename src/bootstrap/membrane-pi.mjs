@@ -1,8 +1,8 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { isAbsolute, join, resolve } from 'node:path';
+import { isAbsolute, join, parse, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { loadPolicyPack } from '../membrane/host/policy-pack.mjs';
@@ -25,6 +25,7 @@ export { createBootstrapFailure, fail, MembraneBootstrapError } from './bootstra
 export const MEMBRANE_BOOTSTRAP_PROTOCOL_VERSION = 'v1';
 const DEFAULT_HOST_VERSION = '1.8.0';
 const HOST_PACKAGE = '@earendil-works/pi-coding-agent';
+const HOST_PACKAGE_DIGEST_SCHEMA = 'membrane.pi-host-package.v1';
 const RUN_ID_PATTERN = /^v1:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 const repoRoot = resolve(fileURLToPath(new URL('../..', import.meta.url)));
@@ -33,6 +34,7 @@ const hostPackageRoot = join(fixtureRoot, 'node_modules', '@earendil-works', 'pi
 const hostPackageJsonPath = join(hostPackageRoot, 'package.json');
 const hostPackageLockPath = join(fixtureRoot, 'package-lock.json');
 const piCliPath = join(hostPackageRoot, 'dist', 'bundle', 'cli.js');
+const hostPackageDigestPath = join(fixtureRoot, 'host-package.sha256');
 const defaultAdapterDigestPath = join(repoRoot, 'fixtures', 'bootstrap', 'no-op-adapter-pi.sha256');
 const defaultAdapterPath = join(repoRoot, 'fixtures', 'bootstrap', 'no-op-adapter-pi.mjs');
 
@@ -42,6 +44,58 @@ const defaultAdapterPath = join(repoRoot, 'fixtures', 'bootstrap', 'no-op-adapte
  */
 export function sha256File(filePath) {
   return createHash('sha256').update(readFileSync(filePath)).digest('hex');
+}
+
+/**
+ * Compute one canonical aggregate digest over every regular file in an installed
+ * host package. The wrapper compares this with its committed expected digest so
+ * post-install modification, addition, or removal cannot pass as the pinned host.
+ *
+ * @param {string} packageRoot
+ * @returns {string}
+ */
+export function computeHostPackageDigest(packageRoot) {
+  const root = resolve(packageRoot);
+  if (!existsSync(root) || !lstatSync(root).isDirectory()) {
+    fail('host-installation', 'installed pi host package directory', 'missing package directory');
+  }
+  /** @type {string[]} */
+  const files = [];
+
+  /**
+   * @param {string} directory
+   */
+  function walk(directory) {
+    const entries = readdirSync(directory, { withFileTypes: true }).sort((left, right) =>
+      left.name < right.name ? -1 : left.name > right.name ? 1 : 0,
+    );
+    for (const entry of entries) {
+      if (entry.isSymbolicLink()) {
+        fail('host-integrity', 'regular files and directories only in host package', entry.name);
+      }
+      const path = join(directory, entry.name);
+      if (entry.isDirectory()) {
+        walk(path);
+      } else if (entry.isFile()) {
+        files.push(relative(root, path).replaceAll('\\', '/'));
+      } else {
+        fail('host-integrity', 'regular files and directories only in host package', entry.name);
+      }
+    }
+  }
+
+  walk(root);
+  files.sort();
+  const hash = createHash('sha256');
+  hash.update(`${HOST_PACKAGE_DIGEST_SCHEMA}\n${HOST_PACKAGE}@${DEFAULT_HOST_VERSION}\n`);
+  for (const file of files) {
+    if (file.includes('\0') || file.includes('\r') || file.includes('\n')) {
+      fail('host-integrity', 'host package paths without control characters', file);
+    }
+    const digest = sha256File(join(root, ...file.split('/')));
+    hash.update(`${JSON.stringify([file, digest])}\n`);
+  }
+  return hash.digest('hex');
 }
 
 /**
@@ -111,12 +165,36 @@ function assertHostInstallation(expectedHostVersion) {
   if (!existsSync(piCliPath)) {
     fail('host-executable', 'pi bundle executable', 'missing dist/bundle/cli.js');
   }
+  if (expectedHostVersion !== DEFAULT_HOST_VERSION) {
+    fail(
+      'host-version',
+      `${HOST_PACKAGE}@${DEFAULT_HOST_VERSION} pinned host package`,
+      `${HOST_PACKAGE}@${expectedHostVersion}`,
+    );
+  }
+
+  const hostPackageDigest = computeHostPackageDigest(hostPackageRoot);
+  /** @type {string} */
+  let expectedHostPackageDigest;
+  try {
+    expectedHostPackageDigest = readExpectedAdapterDigest(hostPackageDigestPath);
+  } catch {
+    fail(
+      'host-integrity',
+      'readable pinned pi host package digest',
+      'missing or malformed host-package.sha256',
+    );
+  }
+  if (hostPackageDigest !== expectedHostPackageDigest) {
+    fail('host-integrity', expectedHostPackageDigest, hostPackageDigest);
+  }
 
   return {
     hostPackage: HOST_PACKAGE,
     hostVersion: expectedHostVersion,
     piCliPath,
     piDigest: sha256File(piCliPath),
+    hostPackageDigest,
   };
 }
 
@@ -165,8 +243,10 @@ function readExpectedAdapterDigestFile(expectedAdapterDigestPath) {
  * @property {string} adapterDigest
  * @property {string} piCliPath
  * @property {string} piDigest
+ * @property {string} hostPackageDigest
  * @property {string} runRoot
  * @property {string} projectRoot
+ * @property {string} homeDir
  * @property {string} agentDir
  * @property {string} sessionDir
  * @property {string} traceFile
@@ -257,9 +337,13 @@ export function createProtectedPlan(input) {
   mkdirSync(runRoot, { recursive: true });
 
   const projectRoot = join(runRoot, 'project');
+  const homeDir = join(runRoot, 'home');
+  const tempDir = join(runRoot, 'tmp');
   const agentDir = join(runRoot, 'agent');
   const sessionDir = join(runRoot, 'session');
   mkdirSync(projectRoot, { recursive: true });
+  mkdirSync(homeDir, { recursive: true });
+  mkdirSync(tempDir, { recursive: true });
   mkdirSync(agentDir, { recursive: true });
   mkdirSync(sessionDir, { recursive: true });
 
@@ -363,12 +447,27 @@ export function createProtectedPlan(input) {
     adapterPath,
   ];
 
+  const homeRoot = parse(homeDir).root;
+  const homeDrive = process.platform === 'win32' ? homeRoot.slice(0, 2) : '';
+  const homePath =
+    process.platform === 'win32'
+      ? `\\${relative(homeRoot, homeDir).replaceAll('/', '\\')}`
+      : homeDir;
   const protectedEnv = buildMinimalEnvironment(environment, {
+    APPDATA: join(homeDir, 'AppData', 'Roaming'),
+    HOME: homeDir,
+    HOMEDRIVE: homeDrive,
+    HOMEPATH: homePath,
+    LOCALAPPDATA: join(homeDir, 'AppData', 'Local'),
     PI_OFFLINE: '1',
+    TEMP: tempDir,
+    TMP: tempDir,
+    TMPDIR: tempDir,
     TONO_HOST: 'pi',
     TONO_LAUNCH_MODE: 'managed',
     TONO_RUN_ID: runId,
     TONO_TRACE_FILE: traceFile,
+    USERPROFILE: homeDir,
     ...adapterEnvironment,
   });
 
@@ -381,8 +480,10 @@ export function createProtectedPlan(input) {
     adapterDigest,
     piCliPath: host.piCliPath,
     piDigest: host.piDigest,
+    hostPackageDigest: host.hostPackageDigest,
     runRoot,
     projectRoot,
+    homeDir,
     agentDir,
     sessionDir,
     traceFile,

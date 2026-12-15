@@ -24,6 +24,25 @@ test('tool-call evidence requires the guest result and the following assistant t
       errorMessage: null,
     },
     {
+      toolResultText: 'kernel_echo failed while processing hello',
+      assistantText: 'membrane tool completed',
+      errorMessage: null,
+    },
+    {
+      toolResultText: '{"name":"kernel_echo","value":"hello"}',
+      assistantText: 'membrane tool completed',
+      errorMessage: null,
+      toolResultIsError: true,
+      toolName: 'kernel_echo',
+    },
+    {
+      toolResultText: '{"name":"kernel_echo","value":"hello"}',
+      assistantText: 'membrane tool completed',
+      errorMessage: null,
+      toolResultIsError: false,
+      toolName: 'other_tool',
+    },
+    {
       toolResultText: '{"name":"kernel_echo","value":"hello"}',
       assistantText: '',
       errorMessage: null,

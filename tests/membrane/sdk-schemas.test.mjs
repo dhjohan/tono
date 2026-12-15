@@ -623,6 +623,24 @@ test('validateVfsOperation validates relative POSIX paths and refuses entry-shap
       }),
     'sdk',
   );
+  for (const path of [
+    'dist/bundle.MJS',
+    'dist/bundle.mjs.',
+    'dist/bundle.mjs::$DATA',
+    'dist/bundle.mjs ',
+    'notes/out.txt ',
+  ]) {
+    assertSchemaFail(
+      () =>
+        validateVfsOperation({
+          op: 'writeFile',
+          scope: '$STATE',
+          path,
+          instanceEpoch: INSTANCE_EPOCH,
+        }),
+      'sdk',
+    );
+  }
   assertSchemaFail(
     () =>
       validateVfsOperation({

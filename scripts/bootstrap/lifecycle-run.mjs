@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
@@ -12,7 +12,7 @@ import {
   EVIDENCE_REPORT_SCHEMA_VERSION,
 } from '../../src/bootstrap/evidence-report.mjs';
 import { createProtectedPlan, startProtectedPi } from '../../src/bootstrap/membrane-pi.mjs';
-import { createRunId, validateTraceEvent } from '../../src/bootstrap/trace.mjs';
+import { createRunId, readTraceRecords } from '../../src/bootstrap/trace.mjs';
 
 /** @typedef {import('../../src/bootstrap/trace.mjs').TraceRecord} TraceRecord */
 /** @typedef {import('node:child_process').ChildProcessWithoutNullStreams} RpcChild */
@@ -82,31 +82,16 @@ function seedCanaries(runRoot) {
 }
 
 /**
- * @param {string} traceFile
- * @returns {TraceRecord[]}
- */
-function readTraceRecords(traceFile) {
-  let raw;
-  try {
-    raw = readFileSync(traceFile, 'utf8');
-  } catch {
-    return [];
-  }
-  if (raw.trim().length === 0) {
-    return [];
-  }
-  return raw
-    .trim()
-    .split('\n')
-    .map((line) => validateTraceEvent(JSON.parse(line)));
-}
-
-/**
  * @typedef {Object} LifecycleEvidenceInput
  * @property {string} case
  * @property {TraceRecord[]} initialTraceRecords
  * @property {TraceRecord[]} finalTraceRecords
  * @property {string | null} errorMessage
+ * @property {string} [expectedRunId]
+ * @property {string} [expectedAdapterDigest]
+ * @property {number | null} [hostExitCode]
+ * @property {string | null} [hostSignalCode]
+ * @property {boolean} [hostForcedTermination]
  */
 
 /**
@@ -250,6 +235,34 @@ export function evaluateLifecycleEvidence(input) {
   if (errorMessage !== null) {
     failures.push(`case reported error: ${errorMessage}`);
   }
+  const runIds = new Set(finalTraceRecords.map((record) => record.runId));
+  if (
+    finalTraceRecords.length === 0 ||
+    runIds.size !== 1 ||
+    finalTraceRecords.some((record) => record.host !== 'pi' || record.launchMode !== 'managed') ||
+    (input.expectedRunId !== undefined &&
+      finalTraceRecords.some((record) => record.runId !== input.expectedRunId))
+  ) {
+    failures.push('trace records do not share the expected managed pi run provenance');
+  }
+  if (
+    input.expectedAdapterDigest !== undefined &&
+    finalTraceRecords.some(
+      (record) =>
+        record.identity === LIFECYCLE_ADAPTER_IDENTITY &&
+        record.artifactDigest !== input.expectedAdapterDigest,
+    )
+  ) {
+    failures.push('lifecycle adapter trace records do not carry the expected adapter digest');
+  }
+  if (
+    'hostExitCode' in input &&
+    (input.hostExitCode !== 0 ||
+      input.hostSignalCode !== null ||
+      input.hostForcedTermination === true)
+  ) {
+    failures.push('host did not exit gracefully with code 0 and no signal');
+  }
   if (hostSpawnCount !== 1) {
     failures.push(`expected exactly 1 host_spawn, found ${hostSpawnCount}`);
   }
@@ -390,27 +403,36 @@ function requireSuccess(response, command) {
 }
 
 /**
+ * @typedef {Object} ChildShutdownResult
+ * @property {number | null} exitCode
+ * @property {string | null} signalCode
+ * @property {boolean} forcedTermination
+ */
+
+/**
  * @param {RpcChild} child
+ * @returns {Promise<ChildShutdownResult>}
  */
 async function stopChild(child) {
   if (child.exitCode !== null || child.signalCode !== null) {
-    return;
+    return { exitCode: child.exitCode, signalCode: child.signalCode, forcedTermination: false };
   }
 
   child.stdin.end();
-  await Promise.race([
-    once(child, 'close'),
+  const closedGracefully = await Promise.race([
+    once(child, 'close').then(() => true),
     new Promise((resolve) => {
-      setTimeout(resolve, 2_000);
+      setTimeout(() => resolve(false), 2_000);
     }),
   ]);
-
-  if (child.exitCode === null && child.signalCode === null) {
+  let forcedTermination = false;
+  if (!closedGracefully && child.exitCode === null && child.signalCode === null) {
+    forcedTermination = true;
     child.kill('SIGKILL');
     await Promise.race([
-      once(child, 'close'),
+      once(child, 'close').then(() => true),
       new Promise((resolve) => {
-        setTimeout(resolve, 2_000);
+        setTimeout(() => resolve(false), 2_000);
       }),
     ]);
   }
@@ -418,6 +440,11 @@ async function stopChild(child) {
   await new Promise((resolve) => {
     setTimeout(resolve, 250);
   });
+  return {
+    exitCode: child.exitCode,
+    signalCode: child.signalCode,
+    forcedTermination,
+  };
 }
 
 /**
@@ -586,32 +613,59 @@ async function runLifecycleCase(candidate) {
       mode: 'rpc',
       environment: buildMinimalEnvironment(process.env, { PI_OFFLINE: '1' }),
     });
-    const child = /** @type {RpcChild} */ (startProtectedPi(plan));
-    const rpc = createRpcClient(child, candidate.id);
-    requireSuccess(await rpc.send({ type: 'get_state' }), 'get_state');
-    const initialTraceRecords = readTraceRecords(traceFile);
-    const initialSessionFile = createSeedSessionFile(plan);
+    /** @type {RpcChild | null} */
+    let child = null;
+    /** @type {ReturnType<typeof createRpcClient> | null} */
+    let rpc = null;
+    /** @type {TraceRecord[]} */
+    let initialTraceRecords = [];
+    /** @type {ChildShutdownResult} */
+    let shutdownResult = { exitCode: null, signalCode: null, forcedTermination: true };
+    /** @type {string | null} */
     let errorMessage = null;
 
     try {
+      child = /** @type {RpcChild} */ (startProtectedPi(plan));
+      rpc = createRpcClient(child, candidate.id);
+      const activeRpc = rpc;
+      requireSuccess(await activeRpc.send({ type: 'get_state' }), 'get_state');
+      initialTraceRecords = readTraceRecords(traceFile);
+      const initialSessionFile = createSeedSessionFile(plan);
       await candidate.execute({
-        send: (command) => rpc.send(command),
+        send: (command) => activeRpc.send(command),
         runRoot,
         initialSessionFile,
       });
     } catch (error) {
       errorMessage = error instanceof Error ? error.message : String(error);
     } finally {
-      rpc.close();
-      await stopChild(child);
+      rpc?.close();
+      if (child !== null) {
+        try {
+          shutdownResult = await stopChild(child);
+        } catch (error) {
+          errorMessage ??= error instanceof Error ? error.message : String(error);
+        }
+      }
     }
 
-    const finalTraceRecords = readTraceRecords(traceFile);
+    /** @type {TraceRecord[]} */
+    let finalTraceRecords = [];
+    try {
+      finalTraceRecords = readTraceRecords(traceFile);
+    } catch (error) {
+      errorMessage ??= error instanceof Error ? error.message : String(error);
+    }
     const evidence = evaluateLifecycleEvidence({
       case: candidate.id,
       initialTraceRecords,
       finalTraceRecords,
       errorMessage,
+      expectedRunId: runId,
+      expectedAdapterDigest: plan.adapterDigest,
+      hostExitCode: shutdownResult.exitCode,
+      hostSignalCode: shutdownResult.signalCode,
+      hostForcedTermination: shutdownResult.forcedTermination,
     });
 
     const hostSpawnCount = finalTraceRecords.filter(
@@ -652,6 +706,9 @@ async function runLifecycleCase(candidate) {
     const summary = {
       failureReason: evidence.failureReason,
       errorMessage,
+      hostExitCode: shutdownResult.exitCode,
+      hostSignalCode: shutdownResult.signalCode,
+      hostForcedTermination: shutdownResult.forcedTermination,
       hostSpawnCount,
       adapterImportCount,
       membraneReadyCount,

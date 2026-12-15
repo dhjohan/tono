@@ -21,10 +21,10 @@ import { assertTierMatches, classifyTier } from './tier-classify.mjs';
 const NATIVE_SIGNAL_ID = 'SA-NATIVE-ADDON';
 
 /**
- * Decode UTF-8 bytes without executing them. Invalid sequences become the
- * Unicode replacement character; the scanner fails closed if that makes the
- * text unlexable. TextDecoder is not referenced because the strict lint
- * environment does not declare it.
+ * Decode UTF-8 bytes without executing them. Invalid, overlong, surrogate, and
+ * out-of-range sequences fail closed as a lex failure rather than being
+ * approximated with replacement characters. TextDecoder is not referenced
+ * because the strict lint environment does not declare it.
  */
 class TextDecoderLite {
   /**
@@ -60,6 +60,23 @@ function classifyLeadByte(first) {
 
 /**
  * @param {Uint8Array} bytes
+ * @param {number} index
+ * @returns {ScanAmbiguityError}
+ */
+function invalidUtf8Error(bytes, index) {
+  let line = 1;
+  let lastNewline = -1;
+  for (let cursor = 0; cursor < index; cursor += 1) {
+    if (bytes[cursor] === 0x0a) {
+      line += 1;
+      lastNewline = cursor;
+    }
+  }
+  return new ScanAmbiguityError('invalid UTF-8 byte sequence', line, index - lastNewline);
+}
+
+/**
+ * @param {Uint8Array} bytes
  * @returns {string}
  */
 function decodeUtf8Replacing(bytes) {
@@ -68,9 +85,7 @@ function decodeUtf8Replacing(bytes) {
   while (index < bytes.length) {
     const lead = classifyLeadByte(bytes[index]);
     if (lead === null) {
-      out += '\uFFFD';
-      index += 1;
-      continue;
+      throw invalidUtf8Error(bytes, index);
     }
     let codePoint = lead.codePoint;
     let valid = true;
@@ -82,15 +97,22 @@ function decodeUtf8Replacing(bytes) {
       }
       codePoint = (codePoint << 6) | (next & 0x3f);
     }
+    const minimum =
+      lead.length === 2 ? 0x80 : lead.length === 3 ? 0x800 : lead.length === 4 ? 0x10000 : 0;
+    if (
+      codePoint < minimum ||
+      (codePoint >= 0xd800 && codePoint <= 0xdfff) ||
+      codePoint > 0x10ffff
+    ) {
+      valid = false;
+    }
     if (!valid || index + lead.length > bytes.length) {
-      out += '\uFFFD';
-      index += 1;
-      continue;
+      throw invalidUtf8Error(bytes, index);
     }
     try {
       out += String.fromCodePoint(codePoint);
     } catch {
-      out += '\uFFFD';
+      throw invalidUtf8Error(bytes, index);
     }
     index += lead.length;
   }
@@ -138,13 +160,12 @@ export function auditGuestBundle(input) {
     );
   }
 
-  // Decode without executing: invalid UTF-8 becomes replacement characters, which
-  // the scanner then fails closed on if the result is not clean source text.
-  const text = new TextDecoderLite().decode(input.entryBytes);
-  const sourceLines = text.split('\n');
-
+  /** @type {string[]} */
+  let sourceLines;
   let tokens;
   try {
+    const text = new TextDecoderLite().decode(input.entryBytes);
+    sourceLines = text.split('\n');
     tokens = scanJavaScriptSource(text);
   } catch (error) {
     if (error instanceof ScanAmbiguityError) {
