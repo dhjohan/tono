@@ -178,6 +178,11 @@ async function boot() {
     runtime = null;
   }
 
+  function resetFuelBudget() {
+    interruptTicks = 0;
+    interrupted = false;
+  }
+
   /**
    * @param {PersistentInvocation} message
    */
@@ -203,11 +208,15 @@ async function boot() {
     const handler = activeContext.getProp(activeContext.global, 'membraneHandle');
     try {
       if (activeContext.typeof(handler) !== 'function') {
-        port.postMessage({ type: 'invocation_error', id: message.id, code: 'E_SCHEMA_INVALID' });
+        port.postMessage({ type: 'invocation_error', id: message.id, code: 'E_TRAP_DESTROYED' });
+        completed = false;
+        disposeVm();
+        port.close();
         return;
       }
       const methodHandle = activeContext.newString(message.method);
       const paramsHandle = activeContext.newString(message.params);
+      resetFuelBudget();
       const response = activeContext.callFunction(
         handler,
         activeContext.undefined,
@@ -226,13 +235,19 @@ async function boot() {
       }
       if (activeContext.typeof(response.value) !== 'string') {
         response.value.dispose();
-        port.postMessage({ type: 'invocation_error', id: message.id, code: 'E_SCHEMA_INVALID' });
+        port.postMessage({ type: 'invocation_error', id: message.id, code: 'E_TRAP_DESTROYED' });
+        completed = false;
+        disposeVm();
+        port.close();
         return;
       }
       const result = activeContext.getString(response.value);
       response.value.dispose();
       if (Buffer.byteLength(result, 'utf8') > MAX_KERNEL_PAYLOAD_BYTES) {
-        port.postMessage({ type: 'invocation_error', id: message.id, code: 'E_SCHEMA_INVALID' });
+        port.postMessage({ type: 'invocation_error', id: message.id, code: 'E_TRAP_DESTROYED' });
+        completed = false;
+        disposeVm();
+        port.close();
         return;
       }
       port.postMessage({ type: 'invocation', id: message.id, result });
@@ -297,6 +312,7 @@ async function boot() {
     running = true;
     let keepRuntime = false;
     try {
+      resetFuelBudget();
       const result = /** @type {QuickJSContext} */ (context).evalCode(data.source, 'guest.mjs');
       if (result.error !== undefined) {
         const errorHandle = result.error;

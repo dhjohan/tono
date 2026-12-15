@@ -1,5 +1,5 @@
 import { cloneJsonValue, deepFreeze, isPlainObject } from '../manifest/canonical-json.mjs';
-import { schemaFail } from '../schema-error.mjs';
+import { SchemaError, schemaFail } from '../schema-error.mjs';
 import { sanitizeDiagnosticMessage } from './sanitize-diagnostic.mjs';
 
 /**
@@ -74,11 +74,11 @@ function isRecord(value) {
 }
 
 /**
- * Read one container at the frame boundary. A container that is not a plain object with
- * `Object.prototype` is rejected here rather than after its fields are read: a class
- * instance, a `Map`, a `Buffer`, or a null-prototype object must never reach a consumer
- * of this validator, even when its own `code`/`message`/`type`/`data` fields happen to
- * look well-formed.
+ * Read one container at the frame boundary as an owned strict-JSON clone. The
+ * clone is completed before any field is read, so accessor properties cannot
+ * execute and hidden or symbol-keyed properties cannot bypass closed-field
+ * validation. A class instance, `Map`, `Buffer`, or null-prototype object is
+ * rejected rather than treated as a frame-shaped record.
  *
  * @param {unknown} value
  * @param {string} field
@@ -88,7 +88,14 @@ function readBoundaryContainer(value, field) {
   if (!isPlainObject(value)) {
     throw schemaFail('rpc', field, 'must be a plain object', value);
   }
-  return value;
+  try {
+    return /** @type {Record<string, unknown>} */ (cloneJsonValue(value, 'rpc'));
+  } catch (error) {
+    if (error instanceof SchemaError) {
+      throw schemaFail('rpc', field, 'must contain only strict plain JSON data', error.actual);
+    }
+    throw error;
+  }
 }
 
 /**
@@ -109,7 +116,7 @@ function checkFrameFieldSet(frame, type) {
     }
   }
   for (const key of shape.required) {
-    if (!(key in frame)) {
+    if (!Object.prototype.hasOwnProperty.call(frame, key)) {
       throw schemaFail(
         'rpc',
         `${type} frame field ${key}`,
@@ -145,7 +152,10 @@ function validateErrorPayload(value) {
       throw schemaFail('rpc', `error payload field ${key}`, 'is not a permitted error field', key);
     }
   }
-  if (!('code' in payload) || !('message' in payload)) {
+  if (
+    !Object.prototype.hasOwnProperty.call(payload, 'code') ||
+    !Object.prototype.hasOwnProperty.call(payload, 'message')
+  ) {
     throw schemaFail('rpc', 'error payload', 'must contain code and message', payload);
   }
   if (typeof payload.code !== 'string' || !ERROR_CODE_SET.has(payload.code)) {
@@ -174,7 +184,10 @@ function validateEventPayload(value) {
       throw schemaFail('rpc', `event payload field ${key}`, 'is not a permitted event field', key);
     }
   }
-  if (!('type' in payload) || !('data' in payload)) {
+  if (
+    !Object.prototype.hasOwnProperty.call(payload, 'type') ||
+    !Object.prototype.hasOwnProperty.call(payload, 'data')
+  ) {
     throw schemaFail('rpc', 'event payload', 'must contain type and data', payload);
   }
   if (typeof payload.type !== 'string' || !NAME_PATTERN.test(payload.type)) {
@@ -216,7 +229,7 @@ export function validateFrame(value) {
 
   if (type === 'request') {
     validated.method = validateMethodName(frame.method);
-    if ('params' in frame) {
+    if (Object.prototype.hasOwnProperty.call(frame, 'params')) {
       const params = frame.params;
       if (!isRecord(params) && !Array.isArray(params)) {
         throw schemaFail('rpc', 'request params', 'must be a plain object or array', params);

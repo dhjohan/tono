@@ -129,6 +129,60 @@ test('concurrent ui commits cannot exceed the per-slot rate limit', async () => 
   assert.equal(session.getState().pendingRequestCount, 0);
 });
 
+test('boot owns the mutation queue while its initial frame is in flight', async () => {
+  /** @type {(value: unknown) => void} */
+  let release = () => {};
+  const hanging = new Promise((resolve) => {
+    release = resolve;
+  });
+  let uiCalls = 0;
+  const harness = createTransport((request) => {
+    if (request.method !== 'ui.commit_frame') {
+      return response(request, { ok: true });
+    }
+    uiCalls += 1;
+    return uiCalls === 1
+      ? hanging
+      : response(request, { decision: 'committed', decisionId: 'dec-0123456789abcdef' });
+  });
+  const session = createSession(harness, {
+    uiLimits: { maxFrameBytes: 1024, maxHz: 1 },
+  });
+
+  const booting = session.boot({
+    capabilities: [],
+    hooks: [],
+    registrations: [],
+    initialFrame: {
+      slot: 'statusline',
+      revision: 1,
+      nodes: [{ kind: 'text', text: 'one' }],
+    },
+  });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(harness.frames.filter((frame) => frame.method === 'ui.commit_frame').length, 1);
+
+  const direct = session.commitUiFrame({
+    slot: 'statusline',
+    revision: 2,
+    nodes: [{ kind: 'text', text: 'two' }],
+  });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(harness.frames.filter((frame) => frame.method === 'ui.commit_frame').length, 1);
+
+  const firstFrame = harness.frames.find((frame) => frame.method === 'ui.commit_frame');
+  assert.ok(firstFrame !== undefined);
+  release(response(firstFrame, { decision: 'committed', decisionId: 'dec-0123456789abcdef' }));
+  await booting;
+  await assert.rejects(direct, (error) => {
+    assert.ok(error instanceof SdkWireError);
+    assert.equal(error.code, 'E_RATE_LIMITED');
+    return true;
+  });
+  assert.equal(harness.frames.filter((frame) => frame.method === 'ui.commit_frame').length, 1);
+  assert.equal(session.getState().pendingRequestCount, 0);
+});
+
 test('a rejected state mutation leaves the queue usable', async () => {
   const harness = createTransport((request) => response(request, { ok: true }));
   const session = createSession(harness, { kvMaxBytes: 5 });

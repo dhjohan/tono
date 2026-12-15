@@ -167,6 +167,12 @@ test('assertJsonSafe accepts JSON-safe data', () => {
   assert.doesNotThrow(() => assertJsonSafe({}, 'manifest'));
 });
 
+test('rejects unpaired surrogates in strings and keys while accepting paired data', () => {
+  assertSchemaInvalid(() => assertJsonSafe('\uD800', 'manifest'), 'manifest');
+  assertSchemaInvalid(() => canonicalJsonStringify({ '\uDC00': 1 }, 'rpc'), 'rpc');
+  assert.equal(canonicalJsonStringify({ a: '\uD83D\uDE00' }, 'manifest'), '{"a":"😀"}');
+});
+
 test('enforces the nesting depth cap of 32 and rejects deeper values', () => {
   const atCap = nest(31);
 

@@ -117,6 +117,25 @@ test('dynamic import with a literal specifier is not flagged; a variable one is'
   assert.deepEqual(signalsIn(dynamic), ['SA-DYNAMIC-IMPORT']);
 });
 
+test('comments and equivalent expression forms do not hide forbidden signals', () => {
+  assert.deepEqual(signalsIn('export const p = import/*c*/(name);'), ['SA-DYNAMIC-IMPORT']);
+  assert.deepEqual(signalsIn('export const f = new /*c*/ Function("return 1");'), [
+    'SA-DYNAMIC-EVAL',
+  ]);
+  assert.deepEqual(signalsIn('export const env = globalThis/*c*/.process.env;'), [
+    'SA-PROCESS-GLOBAL',
+  ]);
+  assert.deepEqual(signalsIn('export const p = import("./" + name);'), ['SA-DYNAMIC-IMPORT']);
+  assert.deepEqual(signalsIn('export const f = new (Function)("return 1");'), ['SA-DYNAMIC-EVAL']);
+  assert.deepEqual(signalsIn('export const f = new ((Function))("return 1");'), [
+    'SA-DYNAMIC-EVAL',
+  ]);
+  assert.deepEqual(signalsIn('export const f = new (globalThis.Function)("return 1");'), [
+    'SA-DYNAMIC-EVAL',
+  ]);
+  assert.deepEqual(signalsIn('export const p = import("./local.mjs", { with: {} });'), []);
+});
+
 test('new Function and eval are flagged outside property position', () => {
   assert.deepEqual(signalsIn('const f = new Function("return 1");'), ['SA-DYNAMIC-EVAL']);
   assert.deepEqual(signalsIn('const g = eval("1+1");'), ['SA-DYNAMIC-EVAL']);

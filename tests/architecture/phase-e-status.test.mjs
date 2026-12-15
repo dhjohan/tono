@@ -17,7 +17,7 @@ test('the roadmap records the Phase E kernel-harness gate without host promotion
   assert.match(roadmap, /Kernel-harness gate \(2026-12-13\): met/);
   assert.match(roadmap, /10\/10 scenario keys/);
   assert.match(roadmap, /kernel-harness evidence only/i);
-  assert.match(roadmap, /host-adapter cleanup: `not-run`/);
+  assert.match(roadmap, /host-adapter cleanup for the exercised tool registration: pass/);
   assert.doesNotMatch(roadmap, /No Wasmtime backend exists/);
 });
 
@@ -34,7 +34,10 @@ test('the verification contract separates kernel runtime evidence from host evid
 test('the threat model qualifies CPU, memory, and crash evidence to the kernel harness', () => {
   assert.match(threatModel, /proven for kernel-harness fixtures/);
   assert.match(threatModel, /proven for kernel-harness cleanup/);
-  assert.match(threatModel, /host adapter `not-run`/);
+  assert.match(
+    threatModel,
+    /exercised host-adapter tool registration; broader resource classes `not-run`/,
+  );
 });
 
 test('supported targets remain unclaimed after the kernel-harness gate', () => {

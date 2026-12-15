@@ -461,18 +461,29 @@ export async function activatePiAdapter(input) {
 
   /** @type {import('../kernel/supervisor.mjs').KernelSupervisor | null} */
   let supervisor = null;
-  let started = false;
-  let activated = false;
   let disposed = false;
+  /** @type {Promise<void> | null} */
+  let activationPromise = null;
+  /** @type {Promise<import('../kernel/supervisor.mjs').KernelRunResult | null> | null} */
+  let disposalPromise = null;
 
-  async function activateSession() {
-    if (disposed) {
+  function assertSessionActivatable() {
+    if (disposed || disposalPromise !== null) {
       throw policyFail('host adapter session', 'must not start after disposal', 'disposed');
     }
-    if (activated) {
-      return;
+  }
+
+  async function activateSession() {
+    assertSessionActivatable();
+    if (activationPromise !== null) {
+      return activationPromise;
     }
-    activated = true;
+    activationPromise = activateSessionOnce();
+    return activationPromise;
+  }
+
+  async function activateSessionOnce() {
+    assertSessionActivatable();
     const existingTools = /** @type {unknown[]} */ (pi.getAllTools());
     const existingNames = existingTools
       .map((tool) => (isPlainRecord(tool) ? tool.name : undefined))
@@ -493,8 +504,9 @@ export async function activatePiAdapter(input) {
     supervisor = candidate;
     try {
       await candidate.start();
-      started = true;
+      assertSessionActivatable();
       await candidate.run();
+      assertSessionActivatable();
       const snapshot = candidate.snapshot();
       const supervisorDenials = readRegistrationDenials(snapshot);
       const existingNameSet = new Set(existingNames);
@@ -520,6 +532,7 @@ export async function activatePiAdapter(input) {
         if (hostEvidence === null) {
           return;
         }
+        assertSessionActivatable();
         appendHostEvidenceRecord(hostEvidence.filePath, {
           schema: 'membrane.host.evidence.v1',
           event: 'host_tool_denied',
@@ -543,10 +556,9 @@ export async function activatePiAdapter(input) {
       if (supervisorDenials.length > 0) {
         appendDenialEvidence();
       }
-      registeredToolNames = registrations.map(
-        (registration) => /** @type {string} */ (registration.name),
-      );
+      assertSessionActivatable();
       for (const registration of registrations) {
+        assertSessionActivatable();
         const name = /** @type {string} */ (registration.name);
         const description =
           typeof registration.description === 'string' ? registration.description : name;
@@ -587,7 +599,9 @@ export async function activatePiAdapter(input) {
             };
           },
         });
+        registeredToolNames.push(name);
       }
+      assertSessionActivatable();
       trace.write({
         eventType: 'membrane_ready',
         identity: HOST_ADAPTER_IDENTITY,
@@ -613,15 +627,29 @@ export async function activatePiAdapter(input) {
     }
   }
 
-  async function dispose() {
-    if (disposed) {
-      return supervisor === null ? null : supervisor.dispose();
+  /**
+   * @returns {Promise<import('../kernel/supervisor.mjs').KernelRunResult | null>}
+   */
+  function dispose() {
+    if (disposalPromise !== null) {
+      return disposalPromise;
     }
     disposed = true;
+    disposalPromise = disposeOnce();
+    return disposalPromise;
+  }
+
+  async function disposeOnce() {
     /** @type {import('../kernel/supervisor.mjs').KernelRunResult | null} */
     let result = null;
-    if (started && supervisor !== null) {
-      result = await supervisor.dispose();
+    /** @type {unknown} */
+    let disposalError = null;
+    if (supervisor !== null) {
+      try {
+        result = await supervisor.dispose();
+      } catch (error) {
+        disposalError = error;
+      }
     }
     /** @type {unknown} */
     let evidenceError = null;
@@ -647,17 +675,28 @@ export async function activatePiAdapter(input) {
         evidenceError = error;
       }
     }
-    trace.write({
-      eventType: 'adapter_dispose',
-      identity: HOST_ADAPTER_IDENTITY,
-      sourcePath: SOURCE_PATH,
-      artifactDigest: config.adapterDigest,
-    });
-    if (ownsTrace) {
-      trace.close();
+    /** @type {unknown} */
+    let traceError = null;
+    try {
+      trace.write({
+        eventType: 'adapter_dispose',
+        identity: HOST_ADAPTER_IDENTITY,
+        sourcePath: SOURCE_PATH,
+        artifactDigest: config.adapterDigest,
+      });
+    } catch (error) {
+      traceError = error;
     }
-    if (evidenceError !== null) {
-      throw evidenceError;
+    if (ownsTrace) {
+      try {
+        trace.close();
+      } catch (error) {
+        traceError ??= error;
+      }
+    }
+    const failure = evidenceError ?? traceError ?? disposalError;
+    if (failure !== null) {
+      throw failure;
     }
     return result;
   }

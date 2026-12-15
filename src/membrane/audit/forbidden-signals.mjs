@@ -176,17 +176,20 @@ function templateNativeArtifact(token) {
 export function detectForbiddenSignals(tokens, sourceLines) {
   /** @type {AuditFinding[]} */
   const findings = [];
+  // Comments are lexical separators, never grammatical adjacency. Detection
+  // therefore runs over significant tokens while retaining original positions.
+  const significantTokens = tokens.filter((token) => token.type !== 'comment');
 
   /**
    * @param {number} index
    * @returns {ScanToken | null}
    */
   function at(index) {
-    return index >= 0 && index < tokens.length ? tokens[index] : null;
+    return index >= 0 && index < significantTokens.length ? significantTokens[index] : null;
   }
 
-  for (let index = 0; index < tokens.length; index += 1) {
-    const token = tokens[index];
+  for (let index = 0; index < significantTokens.length; index += 1) {
+    const token = significantTokens[index];
     const evidenceLine = sourceLines[token.line - 1] ?? '';
 
     if (token.type === 'string') {
@@ -273,7 +276,11 @@ export function detectForbiddenSignals(tokens, sourceLines) {
       if (!isGlobalObject(at(globalIndex))) {
         return false;
       }
-      const newToken = at(globalIndex - 1);
+      let newIndex = globalIndex - 1;
+      while (at(newIndex)?.type === 'punct' && at(newIndex)?.value === '(') {
+        newIndex -= 1;
+      }
+      const newToken = at(newIndex);
       return newToken !== null && newToken.type === 'identifier' && newToken.value === 'new';
     }
 
@@ -330,7 +337,11 @@ export function detectForbiddenSignals(tokens, sourceLines) {
       if (!isGlobalObject(globalToken)) {
         return false;
       }
-      const newToken = at(tokenIndex - 1);
+      let newIndex = tokenIndex - 1;
+      while (at(newIndex)?.type === 'punct' && at(newIndex)?.value === '(') {
+        newIndex -= 1;
+      }
+      const newToken = at(newIndex);
       return newToken !== null && newToken.type === 'identifier' && newToken.value === 'new';
     }
 
@@ -366,8 +377,13 @@ export function detectForbiddenSignals(tokens, sourceLines) {
         }
         break;
       case 'Function': {
+        let newIndex = index - 1;
+        while (at(newIndex)?.type === 'punct' && at(newIndex)?.value === '(') {
+          newIndex -= 1;
+        }
+        const newToken = at(newIndex);
         const directNew =
-          previous !== null && previous.type === 'identifier' && previous.value === 'new';
+          newToken !== null && newToken.type === 'identifier' && newToken.value === 'new';
         if (directNew || constructsFromGlobalAlias()) {
           findings.push(finding('SA-DYNAMIC-EVAL', token, evidenceLine));
         }
@@ -423,7 +439,14 @@ export function detectForbiddenSignals(tokens, sourceLines) {
       case 'import':
         if (next !== null && next.type === 'punct' && next.value === '(') {
           const specifier = afterNext;
-          if (specifier === null || specifier.type !== 'string') {
+          const afterSpecifier = at(index + 3);
+          const literalSpecifier =
+            specifier !== null &&
+            specifier.type === 'string' &&
+            afterSpecifier !== null &&
+            afterSpecifier.type === 'punct' &&
+            (afterSpecifier.value === ')' || afterSpecifier.value === ',');
+          if (!literalSpecifier) {
             findings.push(finding('SA-DYNAMIC-IMPORT', token, evidenceLine));
           }
         }

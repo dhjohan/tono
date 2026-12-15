@@ -167,6 +167,18 @@ class StrictJsonParser {
       if (code <= 0x1f) {
         this.fail('string must not contain unescaped control characters', this.describePosition());
       }
+      if (code >= 0xd800 && code <= 0xdbff) {
+        const next = this.text.charCodeAt(this.pos + 1);
+        if (!(next >= 0xdc00 && next <= 0xdfff)) {
+          this.fail('string must not contain unpaired surrogates', this.describePosition());
+        }
+        parts.push(this.text.slice(this.pos, this.pos + 2));
+        this.pos += 2;
+        continue;
+      }
+      if (code >= 0xdc00 && code <= 0xdfff) {
+        this.fail('string must not contain unpaired surrogates', this.describePosition());
+      }
       parts.push(this.text[this.pos]);
       this.pos += 1;
     }

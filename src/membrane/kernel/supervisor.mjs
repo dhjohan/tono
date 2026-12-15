@@ -380,6 +380,10 @@ export function createKernelSupervisor(options) {
   let requestFailure = null;
   /** @type {{ disposed: boolean, exitObserved: boolean, retainedResources: number, released: string[] } | null} */
   let disposal = null;
+  /** @type {Promise<{ disposed: boolean, exitObserved: boolean, retainedResources: number, released: string[] }> | null} */
+  let disposalPromise = null;
+  /** @type {KernelRunResult | null} */
+  let explicitDisposeResult = null;
   /** @type {KernelRunResult | null} */
   let runResult = null;
   /** @type {KernelBackendRunResult | null} */
@@ -416,7 +420,19 @@ export function createKernelSupervisor(options) {
    * @param {string} reason
    * @returns {Promise<{ disposed: boolean, exitObserved: boolean, retainedResources: number, released: string[] }>}
    */
-  async function disposeInternal(reason) {
+  function disposeInternal(reason) {
+    if (disposalPromise !== null) {
+      return disposalPromise;
+    }
+    disposalPromise = disposeInternalOnce(reason);
+    return disposalPromise;
+  }
+
+  /**
+   * @param {string} reason
+   * @returns {Promise<{ disposed: boolean, exitObserved: boolean, retainedResources: number, released: string[] }>}
+   */
+  async function disposeInternalOnce(reason) {
     if (disposal !== null) {
       return disposal;
     }
@@ -450,7 +466,7 @@ export function createKernelSupervisor(options) {
     disposal = {
       disposed: true,
       exitObserved,
-      retainedResources: sweep.retained.includes('sweep-failed') ? 1 : 0,
+      retainedResources: sweep.retained.length,
       released: [...sweep.released],
     };
     return disposal;
@@ -526,6 +542,10 @@ export function createKernelSupervisor(options) {
         limits.initTimeoutMs,
       );
       assertReady(started);
+      if (disposalPromise !== null || state !== 'starting') {
+        await disposeInternal('init_failed');
+        throw kernelFail('kernel start', 'must not complete after disposal', state);
+      }
     } catch (error) {
       await disposeInternal('init_failed');
       if (error instanceof DeadlineExceeded) {
@@ -982,10 +1002,19 @@ export function createKernelSupervisor(options) {
     if (runResult !== null) {
       return runResult;
     }
+    if (explicitDisposeResult !== null) {
+      return explicitDisposeResult;
+    }
     const wasLive = state === 'live';
     const cleanup = await disposeInternal('explicit_dispose');
+    if (runResult !== null) {
+      return runResult;
+    }
+    if (explicitDisposeResult !== null) {
+      return explicitDisposeResult;
+    }
     const decisionIds = journal.snapshot().map((entry) => entry.decisionId);
-    return /** @type {KernelRunResult} */ (
+    explicitDisposeResult = /** @type {KernelRunResult} */ (
       deepFreeze({
         backend: backend.name,
         backendVersion: backend.version,
@@ -1009,6 +1038,7 @@ export function createKernelSupervisor(options) {
         traces: Object.freeze([...traces]),
       })
     );
+    return explicitDisposeResult;
   }
 
   return Object.freeze({

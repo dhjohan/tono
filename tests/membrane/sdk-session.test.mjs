@@ -457,6 +457,28 @@ test('registerTools commits the sorted batch and a failed batch commits nothing'
   );
 });
 
+test('separate registration batches accumulate without an empty batch unregistering prior tools', async () => {
+  const transport = createTransport(successResponse);
+  const session = createSession(transport);
+  /** @param {string} name */
+  const registration = (name) => ({
+    name,
+    description: `${name} tool`,
+    parameters: { type: 'object' },
+    pluginId: PLUGIN_ID,
+    instanceEpoch: INSTANCE_EPOCH,
+  });
+
+  await session.registerTools([registration('run_task')]);
+  await session.registerTools([registration('activity_status')]);
+  await session.registerTools([]);
+
+  assert.deepEqual(
+    session.getCommittedRegistrations().map((entry) => entry.name),
+    ['activity_status', 'run_task'],
+  );
+});
+
 test('MI-SDK-001: duplicate and reserved tool names commit zero registrations', async () => {
   const transport = createTransport(successResponse);
   const session = createSession(transport);
@@ -673,6 +695,26 @@ test('kv byte accounting tracks set, overwrite, and delete', async () => {
   assert.deepEqual(listResult, { ok: true });
 });
 
+test('a shrinking kv overwrite is charged against the projected total, not both values', async () => {
+  const transport = createTransport(successResponse);
+  const session = createSession(transport, { kvMaxBytes: 20 });
+  await session.kv({
+    op: 'set',
+    key: 'alpha',
+    value: 'x'.repeat(18),
+    instanceEpoch: INSTANCE_EPOCH,
+  });
+  assert.equal(session.getState().kvBytesUsed, 20);
+
+  await session.kv({
+    op: 'set',
+    key: 'alpha',
+    value: 'yyy',
+    instanceEpoch: INSTANCE_EPOCH,
+  });
+  assert.equal(session.getState().kvBytesUsed, 5);
+});
+
 test('a kv write is denied when no kv budget is approved for the instance', async () => {
   const transport = createTransport(successResponse);
   const session = createSession(transport);
@@ -722,7 +764,7 @@ test('MI-SDK-007: abort is epoch-scoped and only cancels this session own pendin
   assert.equal(transport.frames.length, 1);
 
   await session.abort({ requestId, reason: 'user cancelled', instanceEpoch: INSTANCE_EPOCH });
-  assert.equal(session.getState().pendingRequestCount, 0);
+  assert.equal(session.getState().pendingRequestCount, 1);
   const abortFrame = transport.frames[1];
   assert.equal(abortFrame.type, 'event');
   assert.equal(abortFrame.frame, RPC_FRAME_VERSION);
@@ -733,6 +775,10 @@ test('MI-SDK-007: abort is epoch-scoped and only cancels this session own pendin
     data: { requestId, reason: 'user cancelled', instanceEpoch: INSTANCE_EPOCH },
   });
 
+  const rejection = assert.rejects(inflight, (error) => {
+    assertWireErrorShape(error, 'E_TRAP_DESTROYED');
+    return true;
+  });
   release(
     responseFrame(transport.frames[0], {
       status: 200,
@@ -741,8 +787,8 @@ test('MI-SDK-007: abort is epoch-scoped and only cancels this session own pendin
       decisionId: DECISION_ID,
     }),
   );
-  const response = await inflight;
-  assert.deepEqual(response, { status: 200, headers: {}, body: 'ok', decisionId: DECISION_ID });
+  await rejection;
+  assert.equal(session.getState().pendingRequestCount, 0);
 });
 
 test('MI-SDK-008: invalid ui frames fail closed and quota violations drop the frame', async () => {
@@ -833,6 +879,35 @@ test('a ui commit rate drop leaves the committed revision state untouched', asyn
     nodes: [{ kind: 'text', text: 'three' }],
   });
   assert.equal(decision.decision, 'committed');
+});
+
+test('a host-dropped ui decision does not consume local revision or rate state', async () => {
+  let uiCalls = 0;
+  const transport = createTransport((frame) => {
+    uiCalls += 1;
+    return responseFrame(
+      frame,
+      uiCalls === 1
+        ? { decision: 'dropped', decisionId: UI_DECISION_ID, reason: 'ui.maxHz' }
+        : { decision: 'committed', decisionId: UI_DECISION_ID },
+    );
+  });
+  const session = createSession(transport, { uiLimits: { maxFrameBytes: 1024, maxHz: 1 } });
+
+  const dropped = await session.commitUiFrame({
+    slot: 'statusline',
+    revision: 1,
+    nodes: [{ kind: 'text', text: 'one' }],
+  });
+  assert.equal(dropped.decision, 'dropped');
+
+  const committed = await session.commitUiFrame({
+    slot: 'statusline',
+    revision: 1,
+    nodes: [{ kind: 'text', text: 'one again' }],
+  });
+  assert.equal(committed.decision, 'committed');
+  assert.equal(transport.frames.length, 2);
 });
 
 test('MI-SDK-009: a boot with an invalid registration commits zero partial state', async () => {
@@ -1093,7 +1168,7 @@ test('MI-SDK-010: console entries are validated and rejected without echoing sec
   const pathLeak = captureThrow(() =>
     session.console({
       level: 'info',
-      message: 'wrote C:\\Users\\PC\\out.txt',
+      message: 'wrote path=/etc/passwd',
       pluginId: PLUGIN_ID,
       instanceEpoch: INSTANCE_EPOCH,
     }),

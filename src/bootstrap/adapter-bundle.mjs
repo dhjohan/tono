@@ -14,6 +14,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, isAbsolute, relative, resolve } from 'node:path';
 
+import { scanJavaScriptSource, ScanAmbiguityError } from '../membrane/audit/js-scan.mjs';
 import { parseStrictJson } from '../membrane/json/strict-json.mjs';
 import { canonicalJsonStringify } from '../membrane/manifest/canonical-json.mjs';
 import { describeJsonValue, SchemaError } from '../membrane/schema-error.mjs';
@@ -21,10 +22,6 @@ import { describeJsonValue, SchemaError } from '../membrane/schema-error.mjs';
 export const ADAPTER_BUNDLE_SCHEMA = 'membrane.adapter-bundle.v1';
 
 const SHA256_PATTERN = /^[0-9a-f]{64}$/;
-const RELATIVE_MODULE_PATTERN =
-  /(?:^|[;\n])\s*(?:import|export)\s+(?:[^'";]*?\s+from\s+)?['"](\.[^'"]+)['"]/g;
-const DYNAMIC_IMPORT_PATTERN = /\bimport\s*\(\s*['"](\.[^'"]+)['"]\s*\)/g;
-const NEW_URL_PATTERN = /new\s+URL\s*\(\s*['"](\.[^'"]+)['"]\s*,\s*import\.meta\.url\s*\)/g;
 
 /**
  * @param {unknown} value
@@ -100,26 +97,247 @@ function sha256File(path) {
 }
 
 /**
- * @param {string} source
- * @returns {string}
+ * @param {string} expectation
+ * @returns {never}
  */
-function stripComments(source) {
-  return source.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/(^|[^:])\/\/[^\n]*/g, '$1');
+function unsupportedModuleLoading(expectation) {
+  throw new SchemaError(
+    'E_SCHEMA_INVALID',
+    'manifest',
+    'adapter closure must use supported static module references',
+    expectation,
+  );
 }
 
 /**
+ * @param {import('../membrane/audit/js-scan.mjs').ScanToken} token
+ * @returns {string}
+ */
+function decodeStringToken(token) {
+  const raw = token.value;
+  let decoded = '';
+  for (let index = 1; index < raw.length - 1; index += 1) {
+    const char = raw[index];
+    if (char !== '\\') {
+      decoded += char;
+      continue;
+    }
+    const escape = raw[index + 1];
+    if (escape === undefined) {
+      unsupportedModuleLoading('complete string escape in module specifier');
+    }
+    index += 1;
+    switch (escape) {
+      case 'n':
+        decoded += '\n';
+        break;
+      case 'r':
+        decoded += '\r';
+        break;
+      case 't':
+        decoded += '\t';
+        break;
+      case 'b':
+        decoded += '\b';
+        break;
+      case 'f':
+        decoded += '\f';
+        break;
+      case 'v':
+        decoded += '\v';
+        break;
+      case '0':
+        decoded += '\0';
+        break;
+      case '\n':
+        break;
+      case '\r':
+        if (raw[index + 1] === '\n') index += 1;
+        break;
+      case 'x': {
+        const hex = raw.slice(index + 1, index + 3);
+        if (!/^[0-9a-fA-F]{2}$/.test(hex)) {
+          unsupportedModuleLoading('complete hexadecimal escape in module specifier');
+        }
+        decoded += String.fromCharCode(Number.parseInt(hex, 16));
+        index += 2;
+        break;
+      }
+      case 'u': {
+        if (raw[index + 1] === '{') {
+          const close = raw.indexOf('}', index + 2);
+          const hex = close === -1 ? '' : raw.slice(index + 2, close);
+          if (!/^[0-9a-fA-F]+$/.test(hex)) {
+            unsupportedModuleLoading('complete unicode escape in module specifier');
+          }
+          const codePoint = Number.parseInt(hex, 16);
+          if (codePoint > 0x10ffff) {
+            unsupportedModuleLoading('in-range unicode escape in module specifier');
+          }
+          decoded += String.fromCodePoint(codePoint);
+          index = close;
+        } else {
+          const hex = raw.slice(index + 1, index + 5);
+          if (!/^[0-9a-fA-F]{4}$/.test(hex)) {
+            unsupportedModuleLoading('complete unicode escape in module specifier');
+          }
+          decoded += String.fromCharCode(Number.parseInt(hex, 16));
+          index += 4;
+        }
+        break;
+      }
+      default:
+        decoded += escape;
+        break;
+    }
+  }
+  return decoded;
+}
+
+/**
+ * Discover relative module specifiers from conservative scanner tokens. This
+ * deliberately fails closed on dynamic or otherwise unrecognized module-loading
+ * forms instead of letting generation and verification share a regex blind spot.
+ *
  * @param {string} source
  * @returns {string[]}
  */
 function relativeImportSpecifiers(source) {
-  const stripped = stripComments(source);
+  /** @type {import('../membrane/audit/js-scan.mjs').ScanToken[]} */
+  let scanned;
+  try {
+    scanned = scanJavaScriptSource(source);
+  } catch (error) {
+    if (error instanceof ScanAmbiguityError) {
+      throw new SchemaError(
+        'E_SCHEMA_INVALID',
+        'manifest',
+        'adapter closure source must lex with the conservative scanner',
+        error.message,
+      );
+    }
+    throw error;
+  }
+  const tokens = scanned.filter((token) => token.type !== 'comment');
   /** @type {Set<string>} */
   const specifiers = new Set();
-  for (const pattern of [RELATIVE_MODULE_PATTERN, DYNAMIC_IMPORT_PATTERN, NEW_URL_PATTERN]) {
-    pattern.lastIndex = 0;
-    let match;
-    while ((match = pattern.exec(stripped)) !== null) {
-      specifiers.add(match[1]);
+
+  /**
+   * @param {number} index
+   * @returns {import('../membrane/audit/js-scan.mjs').ScanToken | undefined}
+   */
+  const at = (index) => tokens[index];
+  /**
+   * @param {import('../membrane/audit/js-scan.mjs').ScanToken | undefined} token
+   * @param {string} value
+   * @returns {boolean}
+   */
+  const isIdentifier = (token, value) => token?.type === 'identifier' && token.value === value;
+  /**
+   * @param {import('../membrane/audit/js-scan.mjs').ScanToken | undefined} token
+   * @param {string} value
+   * @returns {boolean}
+   */
+  const isPunct = (token, value) => token?.type === 'punct' && token.value === value;
+  /**
+   * @param {import('../membrane/audit/js-scan.mjs').ScanToken} token
+   */
+  const addSpecifier = (token) => {
+    const specifier = decodeStringToken(token);
+    if (specifier.startsWith('.')) {
+      specifiers.add(specifier);
+    }
+  };
+
+  for (let index = 0; index < tokens.length; index += 1) {
+    const token = tokens[index];
+    if (token.type !== 'identifier') {
+      continue;
+    }
+
+    if (
+      (token.value === 'require' || token.value === 'createRequire') &&
+      !isPunct(at(index - 1), '.')
+    ) {
+      unsupportedModuleLoading('adapter closure without require or createRequire');
+    }
+
+    if (token.value === 'import') {
+      const next = at(index + 1);
+      if (isPunct(next, '(')) {
+        const argumentTokens = [];
+        let depth = 1;
+        let cursor = index + 2;
+        for (; cursor < tokens.length; cursor += 1) {
+          const argumentToken = tokens[cursor];
+          if (isPunct(argumentToken, '(')) depth += 1;
+          if (isPunct(argumentToken, ')')) {
+            depth -= 1;
+            if (depth === 0) break;
+          }
+          argumentTokens.push(argumentToken);
+        }
+        if (depth !== 0) {
+          unsupportedModuleLoading('complete dynamic import expression');
+        }
+        const first = argumentTokens[0];
+        const second = argumentTokens[1];
+        if (first?.type !== 'string' || (argumentTokens.length !== 1 && !isPunct(second, ','))) {
+          unsupportedModuleLoading('dynamic import with exactly one literal string specifier');
+        }
+        addSpecifier(/** @type {import('../membrane/audit/js-scan.mjs').ScanToken} */ (first));
+        index = cursor;
+        continue;
+      }
+      if (isPunct(next, '.')) {
+        continue;
+      }
+      if (next?.type === 'string') {
+        addSpecifier(next);
+        continue;
+      }
+      for (let cursor = index + 1; cursor < tokens.length; cursor += 1) {
+        const candidate = tokens[cursor];
+        if (isPunct(candidate, ';')) break;
+        if (candidate.type === 'string') break;
+        if (isIdentifier(candidate, 'from')) {
+          const specifier = at(cursor + 1);
+          if (specifier?.type === 'string') addSpecifier(specifier);
+          break;
+        }
+      }
+      continue;
+    }
+
+    if (token.value === 'export') {
+      for (let cursor = index + 1; cursor < tokens.length; cursor += 1) {
+        const candidate = tokens[cursor];
+        if (isPunct(candidate, ';') || candidate.type === 'string') break;
+        if (isIdentifier(candidate, 'from')) {
+          const specifier = at(cursor + 1);
+          if (specifier?.type === 'string') addSpecifier(specifier);
+          break;
+        }
+      }
+      continue;
+    }
+
+    if (token.value === 'new' && isIdentifier(at(index + 1), 'URL')) {
+      const specifier = at(index + 3);
+      const exact =
+        isPunct(at(index + 2), '(') &&
+        specifier?.type === 'string' &&
+        isPunct(at(index + 4), ',') &&
+        isIdentifier(at(index + 5), 'import') &&
+        isPunct(at(index + 6), '.') &&
+        isIdentifier(at(index + 7), 'meta') &&
+        isPunct(at(index + 8), '.') &&
+        isIdentifier(at(index + 9), 'url') &&
+        isPunct(at(index + 10), ')');
+      if (!exact || specifier === undefined) {
+        unsupportedModuleLoading('new URL with a literal specifier and import.meta.url');
+      }
+      addSpecifier(specifier);
     }
   }
   return [...specifiers];

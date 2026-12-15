@@ -22,7 +22,7 @@ import {
   EVIDENCE_REPORT_SCHEMA_VERSION,
 } from '../../src/bootstrap/evidence-report.mjs';
 import { getDefaultAdapterPaths } from '../../src/bootstrap/membrane-pi.mjs';
-import { createRunId, validateTraceEvent } from '../../src/bootstrap/trace.mjs';
+import { createRunId, readTraceRecords } from '../../src/bootstrap/trace.mjs';
 
 /** @typedef {import('../../src/bootstrap/trace.mjs').TraceRecord} TraceRecord */
 
@@ -61,26 +61,6 @@ function asFailureDiagnostic(diagnostic) {
  */
 function safeId(caseId, runId) {
   return `${caseId.toLowerCase()}-${runId.replaceAll(':', '-')}`;
-}
-
-/**
- * @param {string} filePath
- * @returns {TraceRecord[]}
- */
-function readTraceRecords(filePath) {
-  let raw;
-  try {
-    raw = readFileSync(filePath, 'utf8');
-  } catch {
-    return [];
-  }
-  if (raw.trim().length === 0) {
-    return [];
-  }
-  return raw
-    .trim()
-    .split('\n')
-    .map((line) => validateTraceEvent(JSON.parse(line)));
 }
 
 /**
@@ -179,6 +159,17 @@ function runProtectedCase() {
       adapterImport !== undefined &&
       adapterImport.identity === adapterIdentity &&
       adapterImport.artifactDigest === expectedAdapterDigest;
+    const membraneReady = records.find((record) => record.eventType === 'membrane_ready');
+    const membraneReadyValid =
+      membraneReady !== undefined &&
+      membraneReady.identity === adapterIdentity &&
+      membraneReady.artifactDigest === expectedAdapterDigest;
+    const provenanceValid =
+      records.length > 0 &&
+      records.every(
+        (record) =>
+          record.runId === runId && record.host === 'pi' && record.launchMode === 'managed',
+      );
     const membraneReadyCount = records.filter(
       (record) => record.eventType === 'membrane_ready',
     ).length;
@@ -195,6 +186,8 @@ function runProtectedCase() {
       !wrapperResult.error &&
       hostSpawnCount === 1 &&
       adapterValid &&
+      provenanceValid &&
+      membraneReadyValid &&
       membraneReadyCount === 1 &&
       canaryImportCount === 0 &&
       canaryFactoryCount === 0 &&

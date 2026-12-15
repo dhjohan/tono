@@ -237,6 +237,20 @@ test('MI-POL-004: a reload or crash sweep is deterministic, zero-retained, and f
   );
 });
 
+test('a reload rejected for a destroyed target leaves the source epoch unchanged', () => {
+  const arena = createDisposerArena();
+  arena.register({ kind: 'tool', key: 'source-tool', pluginId: PLUGIN_ID, instanceEpoch: 1 });
+  arena.sweepEpoch(PLUGIN_ID, 2);
+
+  const failure = captureThrow(() => arena.reloadInstance(PLUGIN_ID, 1, 2));
+  assertPolicyWireErrorShape(failure, 'E_TRAP_DESTROYED');
+  assert.deepEqual(
+    arena.list(PLUGIN_ID, 1).map((entry) => entry.key),
+    ['source-tool'],
+  );
+  arena.assertEpochLive(PLUGIN_ID, 1);
+});
+
 test('MI-POL-005: a sweep touches only the swept instance epoch', () => {
   const arena = createDisposerArena();
   arena.register({ kind: 'hook', key: 'a', pluginId: PLUGIN_ID, instanceEpoch: 1 });

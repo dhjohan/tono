@@ -58,11 +58,23 @@ testWithHost('the protected launch binds wrapper-owned policy paths and digests'
       },
     });
     assert.equal(plan.policyDigest, POLICY_DIGEST);
+    assert.equal(
+      plan.hostPackageDigest,
+      readFileSync(
+        join(PACK_ROOT, '..', '..', 'host-investigation', 'pi', 'host-package.sha256'),
+        'utf8',
+      ).trim(),
+    );
     assert.equal(plan.protectedEnv.TONO_POLICY_MANIFEST, MANIFEST_PATH);
     assert.equal(plan.protectedEnv.TONO_POLICY_LOCK, LOCK_PATH);
     assert.equal(plan.protectedEnv.TONO_GUEST_ARTIFACT, ENTRY_PATH);
     assert.equal(plan.protectedEnv.TONO_POLICY_DIGEST, POLICY_DIGEST);
     assert.equal(plan.protectedEnv.TONO_ADAPTER_DIGEST, plan.adapterDigest);
+    assert.equal(plan.homeDir, join(runRoot, 'home'));
+    assert.equal(plan.protectedEnv.HOME, plan.homeDir);
+    assert.equal(plan.protectedEnv.USERPROFILE, plan.homeDir);
+    assert.equal(plan.protectedEnv.APPDATA, join(plan.homeDir, 'AppData', 'Roaming'));
+    assert.equal(plan.protectedEnv.TEMP, join(runRoot, 'tmp'));
     assert.equal(plan.protectedEnv.TONO_KERNEL_BACKEND, 'quickjs');
     assert.equal(plan.protectedEnv.TONO_KERNEL_DAEMON, undefined);
     assert.equal(plan.hostEvidencePath, null);

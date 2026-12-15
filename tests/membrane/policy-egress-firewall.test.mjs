@@ -240,6 +240,9 @@ test('resolved-address failures, malformed inputs, and forged permits fail close
     assertPolicySchemaError(captureThrow(() => fw.authorizeResolved(forged, ['1.1.1.1'])));
   }
 
+  const unissued = { ...permit, targetDecisionId: 'dec-0000000000000000' };
+  assertPolicySchemaError(captureThrow(() => fw.authorizeResolved(unissued, ['1.1.1.1'])));
+
   // Caller inputs are cloned and frozen only in the returned result, never in place.
   const addresses = ['1.1.1.1'];
   const before = JSON.stringify(addresses);
@@ -249,6 +252,9 @@ test('resolved-address failures, malformed inputs, and forged permits fail close
   assert.equal(Object.isFrozen(addresses), false);
   assert.equal(Object.isFrozen(granted), true);
   assert.equal(Object.isFrozen(permit), true);
+
+  // A successful resolved-address grant consumes the permit.
+  assertPolicySchemaError(captureThrow(() => fw.authorizeResolved(permit, ['1.1.1.1'])));
 });
 
 test('firewall configuration rejects private-IP intent and malformed allowlists', () => {

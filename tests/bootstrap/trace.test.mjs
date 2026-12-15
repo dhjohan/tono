@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -7,6 +7,7 @@ import test from 'node:test';
 import {
   createRunId,
   createTraceWriter,
+  readTraceRecords,
   serializeTraceEvent,
   validateTraceEvent,
 } from '../../src/bootstrap/trace.mjs';
@@ -127,6 +128,17 @@ test('writes appended JSONL records with per-process sequence numbers', (t) => {
   assert.equal(records.length, 2);
   assert.equal(records[0].eventType, 'host_spawn');
   assert.equal(records[1].perProcessSequence, 2);
+});
+
+test('readTraceRecords treats only ENOENT as an empty trace', (t) => {
+  const filePath = tempTraceFile(t);
+  assert.deepEqual(readTraceRecords(filePath), []);
+
+  const directory = join(filePath, '..');
+  assert.throws(() => readTraceRecords(directory), /failed to read trace file/);
+
+  writeFileSync(filePath, '{"not-json"\n', 'utf8');
+  assert.throws(() => readTraceRecords(filePath));
 });
 
 test('does not consume a sequence number for rejected events', (t) => {

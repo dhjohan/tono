@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { TextEncoder } from 'node:util';
 import test from 'node:test';
 
 import { auditGuestBundle } from '../../src/membrane/audit/static-audit.mjs';
@@ -167,6 +168,25 @@ test('minification does not hide a signal', () => {
       auditGuestBundle({ manifest: manifest({ entrySha256: digestOf(bytes) }), entryBytes: bytes }),
     'E_AUDIT_BLOCKED',
   );
+});
+
+test('overlong and surrogate UTF-8 sequences fail closed with SA-LEX-FAILED', () => {
+  for (const invalid of [
+    new Uint8Array([...new TextEncoder().encode('export const x = 1'), 0xe0, 0x80, 0xbb, 0x0a]),
+    new Uint8Array([...new TextEncoder().encode('export const x = 1'), 0xed, 0xa0, 0x80, 0x0a]),
+  ]) {
+    try {
+      auditGuestBundle({
+        manifest: manifest({ entrySha256: digestOf(invalid) }),
+        entryBytes: invalid,
+      });
+      assert.fail('expected invalid UTF-8 to fail closed');
+    } catch (error) {
+      const failure = /** @type {SchemaError} */ (error);
+      assert.equal(failure.code, 'E_AUDIT_BLOCKED');
+      assert.match(String(failure.actual), /SA-LEX-FAILED/);
+    }
+  }
 });
 
 test('MI-STATIC-005: lexically ambiguous source fails closed with SA-LEX-FAILED', () => {

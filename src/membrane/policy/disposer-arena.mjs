@@ -422,12 +422,20 @@ export function createDisposerArena() {
         String(owner.toEpoch),
       );
     }
+    if (owner.toEpoch < owner.fromEpoch) {
+      throw policyFail(
+        'disposer arena owner.toEpoch',
+        'must be greater than fromEpoch: reloads move monotonically forward',
+        String(owner.toEpoch),
+      );
+    }
+    // Validate the target before any mutation: a rejected reload must leave
+    // the outgoing epoch and its registrations unchanged.
+    assertEpochLive(owner.pluginId, owner.toEpoch);
     // The outgoing epoch is completely swept before this call returns, so the
     // reloading instance cannot commit anything into its new epoch until the
     // old epoch's registrations are gone.
-    const record = sweepEpoch(owner.pluginId, owner.fromEpoch);
-    assertEpochLive(owner.pluginId, owner.toEpoch);
-    return record;
+    return sweepEpoch(owner.pluginId, owner.fromEpoch);
   }
 
   /**

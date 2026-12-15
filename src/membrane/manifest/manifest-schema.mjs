@@ -1,8 +1,19 @@
-import { isAllDecimalDigitLabels, isIpHost, matchesDnsHostPattern } from '../dns-host.mjs';
-import { schemaFail } from '../schema-error.mjs';
+import {
+  isAllDecimalDigitLabels,
+  isIpHost,
+  isNumericIpv4Host,
+  matchesDnsHostPattern,
+} from '../dns-host.mjs';
+import { SchemaError, schemaFail } from '../schema-error.mjs';
 import { parseStrictJson } from '../json/strict-json.mjs';
 import { SECRET_HEADER_NAME_PATTERN, SECRET_REF_PATTERN } from '../secret-reference.mjs';
-import { canonicalJsonStringify, computeDigest, deepFreeze } from './canonical-json.mjs';
+import {
+  canonicalJsonStringify,
+  cloneJsonValue,
+  computeDigest,
+  deepFreeze,
+  isPlainObject,
+} from './canonical-json.mjs';
 
 /**
  * @typedef {'manifest' | 'lockfile' | 'rpc'} ValidationStage
@@ -118,23 +129,22 @@ const RESERVED_TOOL_NAMES = new Set(['host', 'membrane', 'system', 'admin']);
 
 /**
  * @param {unknown} value
- * @returns {value is Record<string, unknown>}
- */
-function isRecord(value) {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-/**
- * @param {unknown} value
  * @param {string} field
  * @param {ValidationStage} stage
  * @returns {Record<string, unknown>}
  */
 function readRecord(value, field, stage) {
-  if (!isRecord(value)) {
+  if (!isPlainObject(value)) {
     throw schemaFail(stage, field, 'must be a plain object', value);
   }
-  return value;
+  try {
+    return /** @type {Record<string, unknown>} */ (cloneJsonValue(value, stage));
+  } catch (error) {
+    if (error instanceof SchemaError) {
+      throw schemaFail(stage, field, 'must contain only strict plain JSON data', error.actual);
+    }
+    throw error;
+  }
 }
 
 /**
@@ -310,6 +320,14 @@ export function validateDnsHost(value, field, requireDot, stage) {
   const host = value;
   if (isIpHost(host)) {
     throw schemaFail(stage, field, 'must be a DNS host name, not an IP literal', host);
+  }
+  if (isNumericIpv4Host(host)) {
+    throw schemaFail(
+      stage,
+      field,
+      'must be a DNS host name, not a numeric IPv4 literal in any URL spelling',
+      host,
+    );
   }
   if (isAllDecimalDigitLabels(host)) {
     throw schemaFail(
@@ -666,7 +684,7 @@ function validateSecretHeaders(value, stage) {
       'must be an uppercase symbolic secret reference',
       stage,
     );
-    const pairKey = `${host}|${headerName}`;
+    const pairKey = `${host}|${headerName.toLowerCase()}`;
     if (seen.has(pairKey)) {
       throw schemaFail(stage, field, 'must not repeat a host and header pair', entry);
     }
@@ -777,22 +795,20 @@ export function validateCapabilities(value, stage = 'manifest') {
  * @returns {ValidatedManifest}
  */
 export function validateManifest(value) {
-  if (!isRecord(value)) {
-    throw schemaFail('manifest', 'manifest', 'must be a plain object', value);
-  }
-  checkClosedKeys(value, TOP_LEVEL_KEYS, 'manifest', 'manifest');
-  checkRequiredKeys(value, REQUIRED_MANIFEST_KEYS, 'manifest', 'manifest');
+  const input = readRecord(value, 'manifest', 'manifest');
+  checkClosedKeys(input, TOP_LEVEL_KEYS, 'manifest', 'manifest');
+  checkRequiredKeys(input, REQUIRED_MANIFEST_KEYS, 'manifest', 'manifest');
 
   /** @type {ValidatedManifest} */
   const manifest = {
-    schema: validateSchemaVersion(value.schema, 'manifest'),
-    pluginId: validateIdentifier(value.pluginId, 'pluginId', 'manifest'),
-    version: validateStrictSemver(value.version, 'version', 'manifest'),
-    tier: validateTier(value.tier, 'tier', 'manifest'),
-    entry: validateEntryPath(value.entry, 'manifest'),
-    entrySha256: validateSha256Literal(value.entrySha256, 'entrySha256', 'manifest'),
-    hostContracts: validateHostContracts(value.hostContracts, 'manifest'),
-    capabilities: validateCapabilities(value.capabilities, 'manifest'),
+    schema: validateSchemaVersion(input.schema, 'manifest'),
+    pluginId: validateIdentifier(input.pluginId, 'pluginId', 'manifest'),
+    version: validateStrictSemver(input.version, 'version', 'manifest'),
+    tier: validateTier(input.tier, 'tier', 'manifest'),
+    entry: validateEntryPath(input.entry, 'manifest'),
+    entrySha256: validateSha256Literal(input.entrySha256, 'entrySha256', 'manifest'),
+    hostContracts: validateHostContracts(input.hostContracts, 'manifest'),
+    capabilities: validateCapabilities(input.capabilities, 'manifest'),
   };
 
   return /** @type {ValidatedManifest} */ (deepFreeze(manifest));

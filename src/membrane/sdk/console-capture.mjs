@@ -88,7 +88,7 @@ function stripLeadingPunctuation(token) {
  */
 function isPosixAbsolutePath(token) {
   const candidate = stripLeadingPunctuation(token);
-  return candidate.length > 1 && candidate.startsWith('/') && candidate[1] !== '/';
+  return candidate.length > 1 && candidate.startsWith('/');
 }
 
 /**
@@ -125,9 +125,27 @@ function isWindowsAbsolutePath(token) {
  */
 function containsAbsolutePath(value) {
   for (const rawToken of value.split(/\s+/)) {
-    const token = stripLeadingPunctuation(rawToken);
-    if (isPosixAbsolutePath(token) || isWindowsAbsolutePath(token) || isUncPath(token)) {
-      return true;
+    /** @type {string[]} */
+    const candidates = [rawToken];
+    for (let index = 0; index < rawToken.length; index += 1) {
+      const delimiter = rawToken[index];
+      if (delimiter !== '=' && delimiter !== ':') {
+        continue;
+      }
+      if (
+        delimiter === ':' &&
+        /^[A-Za-z][A-Za-z0-9+.-]*$/.test(rawToken.slice(0, index)) &&
+        rawToken.startsWith('://', index)
+      ) {
+        continue;
+      }
+      candidates.push(rawToken.slice(index + 1));
+    }
+    for (const candidate of candidates) {
+      const token = stripLeadingPunctuation(candidate);
+      if (isPosixAbsolutePath(token) || isWindowsAbsolutePath(token) || isUncPath(token)) {
+        return true;
+      }
     }
   }
   return false;

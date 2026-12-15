@@ -16,6 +16,7 @@ import { computePolicyDigest } from '../../src/membrane/host/policy-pack.mjs';
 import { readHostEvidenceFile } from '../../src/membrane/host/host-evidence.mjs';
 import { createQuickJSBackend } from '../../src/membrane/kernel/quickjs/backend.mjs';
 import { SchemaError } from '../../src/membrane/schema-error.mjs';
+import { createFakeBackend } from '../kernel/kernel-test-helpers.mjs';
 
 const PACK_ROOT = fileURLToPath(
   new URL('../../fixtures/host-adapter/policy-pack/', import.meta.url),
@@ -62,10 +63,12 @@ function adapterEnvironment(overrides = {}) {
 
 /**
  * @param {unknown[]} [existingTools]
+ * @param {{ failOnRegistrationIndex?: number }} [options]
  */
-function createFakePi(existingTools = []) {
+function createFakePi(existingTools = [], options = {}) {
   /** @type {Record<string, unknown>[]} */
   const tools = [];
+  let registrationCalls = 0;
   /** @type {Map<string, () => Promise<void> | void>} */
   const handlers = new Map();
   return {
@@ -81,6 +84,11 @@ function createFakePi(existingTools = []) {
      * @param {Record<string, unknown>} tool
      */
     registerTool(tool) {
+      const registrationIndex = registrationCalls;
+      registrationCalls += 1;
+      if (options.failOnRegistrationIndex === registrationIndex) {
+        throw new Error('fake pi registration failed');
+      }
       tools.push(tool);
     },
     getAllTools() {
@@ -553,6 +561,135 @@ test('host evidence write failures reject activation and still dispose the super
     mkdirSync(evidenceFile);
     await assert.rejects(async () => pi.invoke('session_start'));
     assert.ok(trace.events.includes('adapter_dispose'));
+    assert.equal(handle.snapshot()?.state, 'disposed');
+  } finally {
+    rmSync(runRoot, { recursive: true, force: true });
+  }
+});
+
+test('shutdown during backend startup prevents readiness and tool registration', async () => {
+  const pi = createFakePi();
+  const trace = createFakeTrace();
+  const backend = createFakeBackend({
+    requests: [
+      JSON.stringify({
+        frame: 'membrane.kernel.v1',
+        method: 'capability.request',
+        params: {
+          capability: 'tools',
+          target: 'kernel_echo',
+          pluginId: 'host-adapter-fixture',
+          instanceEpoch: 1,
+        },
+      }),
+      JSON.stringify({
+        frame: 'membrane.kernel.v1',
+        method: 'tool.register',
+        params: {
+          registrations: [
+            {
+              name: 'kernel_echo',
+              description: 'fixture echo tool',
+              parameters: { type: 'object' },
+              pluginId: 'host-adapter-fixture',
+              instanceEpoch: 1,
+            },
+          ],
+        },
+      }),
+    ],
+  });
+  const originalStart = backend.start;
+  backend.start = async (value) => {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    return originalStart(value);
+  };
+  const config = loadAdapterConfig({
+    env: adapterEnvironment(),
+    adapterBytes: EXTENSION_BYTES,
+    backendFactory: () => backend,
+  });
+  const handle = await activatePiAdapter({ pi, config, trace: /** @type {never} */ (trace) });
+
+  const starting = /** @type {Promise<void>} */ (pi.invoke('session_start'));
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  await pi.invoke('session_shutdown');
+  await assert.rejects(starting, /disposal/);
+
+  assert.deepEqual(pi.getTools(), []);
+  assert.deepEqual(trace.events, ['adapter_import', 'adapter_dispose']);
+  assert.equal(handle.snapshot()?.state, 'disposed');
+  assert.equal(backend.getDisposeCalls(), 1);
+});
+
+test('a partial pi registration failure records only successful registrations and denies the retained closure', async () => {
+  const runRoot = mkdtempSync(join(tmpdir(), 'tono-adapter-partial-registration-'));
+  try {
+    const evidenceFile = join(runRoot, 'host-evidence.jsonl');
+    const pi = createFakePi([], { failOnRegistrationIndex: 1 });
+    const trace = createFakeTrace();
+    /** @param {string} name */
+    const registrationRequest = (name) =>
+      JSON.stringify({
+        frame: 'membrane.kernel.v1',
+        method: 'tool.register',
+        params: {
+          registrations: [
+            {
+              name,
+              description: `${name} fixture tool`,
+              parameters: { type: 'object' },
+              pluginId: 'host-adapter-fixture',
+              instanceEpoch: 1,
+            },
+          ],
+        },
+      });
+    const backend = createFakeBackend({
+      requests: [registrationRequest('kernel_echo'), registrationRequest('kernel_sibling')],
+    });
+    const baseConfig = loadAdapterConfig({
+      env: adapterEnvironment({ TONO_HOST_EVIDENCE_FILE: evidenceFile }),
+      adapterBytes: EXTENSION_BYTES,
+      backendFactory: () => backend,
+    });
+    const config = /** @type {ReturnType<typeof loadAdapterConfig>} */ ({
+      ...baseConfig,
+      policy: {
+        ...baseConfig.policy,
+        capabilities: {
+          ...baseConfig.policy.capabilities,
+          tools: {
+            register: ['kernel_echo', 'kernel_sibling'],
+            allowOverrideBuiltins: false,
+          },
+        },
+      },
+    });
+    const handle = await activatePiAdapter({
+      pi,
+      config,
+      trace: /** @type {never} */ (trace),
+    });
+
+    await assert.rejects(async () => pi.invoke('session_start'), /fake pi registration failed/);
+    assert.deepEqual(
+      pi.getTools().map((tool) => tool.name),
+      ['kernel_echo'],
+    );
+    assert.equal(trace.events.includes('membrane_ready'), false);
+    const retainedTool =
+      /** @type {{ execute: (id: string, params: unknown) => Promise<Record<string, unknown>> }} */ (
+        pi.getTools()[0]
+      );
+    const denied = await retainedTool.execute('partial-call', { value: 'hello' });
+    assert.equal(denied.isError, true);
+    const { records } = readHostEvidenceFile(evidenceFile);
+    assert.deepEqual(
+      records.map((record) => record.event),
+      ['host_dispose'],
+    );
+    assert.deepEqual(records[0].registeredToolNames, ['kernel_echo']);
     assert.equal(handle.snapshot()?.state, 'disposed');
   } finally {
     rmSync(runRoot, { recursive: true, force: true });

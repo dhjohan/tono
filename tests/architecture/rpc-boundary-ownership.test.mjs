@@ -105,6 +105,63 @@ test('validateFrame rejects request params that are not objects or arrays', () =
   }
 });
 
+test('validateFrame rejects accessors before reading any field and without invoking getters', () => {
+  let frameGetterCalls = 0;
+  const frame = {
+    type: 'response',
+    id: FRAME_ID,
+    result: { ok: true },
+  };
+  Object.defineProperty(frame, 'frame', {
+    enumerable: true,
+    get() {
+      frameGetterCalls += 1;
+      return 'membrane.v1';
+    },
+  });
+  assertSchemaFail(() => validateFrame(frame));
+  assert.equal(frameGetterCalls, 0);
+
+  let errorGetterCalls = 0;
+  const errorPayload = { message: 'denied' };
+  Object.defineProperty(errorPayload, 'code', {
+    enumerable: true,
+    get() {
+      errorGetterCalls += 1;
+      return 'E_CAP_DENIED';
+    },
+  });
+  assertSchemaFail(() =>
+    validateFrame({
+      frame: 'membrane.v1',
+      type: 'error',
+      id: FRAME_ID,
+      error: errorPayload,
+    }),
+  );
+  assert.equal(errorGetterCalls, 0);
+});
+
+test('validateFrame rejects hidden and symbol-keyed frame properties', () => {
+  const hidden = {
+    frame: 'membrane.v1',
+    type: 'response',
+    id: FRAME_ID,
+    result: { ok: true },
+  };
+  Object.defineProperty(hidden, 'extra', { value: true, enumerable: false });
+  assertSchemaFail(() => validateFrame(hidden));
+
+  const symbolKeyed = {
+    frame: 'membrane.v1',
+    type: 'response',
+    id: FRAME_ID,
+    result: { ok: true },
+    [Symbol('extra')]: true,
+  };
+  assertSchemaFail(() => validateFrame(symbolKeyed));
+});
+
 test('validateFrame rejects absolute host paths in diagnostic messages', () => {
   for (const message of [
     'failed at /home/user/secret.txt',

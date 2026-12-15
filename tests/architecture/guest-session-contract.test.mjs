@@ -310,14 +310,16 @@ test('abort enforces request identity and cleans up pending state', async () => 
   validateAbortEvent(validEvent);
   await session.abort(validEvent);
 
-  assert.equal(session.getState().pendingRequestCount, 0);
+  assert.equal(session.getState().pendingRequestCount, 1);
   assert.equal(harness.sent.length, 2);
   assert.equal(harness.sent[1].type, 'event');
 
+  const rejection = assertWireDenial(() => pending, 'E_TRAP_DESTROYED');
   resolveResponse(
     responseFor(/** @type {Record<string, unknown>} */ (request), grantedCapabilityDecision()),
   );
-  await pending;
+  await rejection;
+  assert.equal(session.getState().pendingRequestCount, 0);
 
   await assertWireDenial(() => session.abort(validEvent), 'E_CAP_DENIED');
 });

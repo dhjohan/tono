@@ -291,13 +291,13 @@ zero-side-effect denial paths are covered by
 The Phase D gate above is not fully satisfied at runtime. It is interpreted here
 as two distinct evidence levels:
 
-| Gate criterion                                                  | Pure-layer evidence                                                        | Runtime status                                                      |
-| --------------------------------------------------------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------- |
-| Denied capabilities produce `E_CAP_DENIED` traces               | Frozen decision records, journal, `MI-POL-001`                             | Real trace emission and host-adapter translation: `not-run`         |
-| Tool overriding fails without signed lockfile authorization     | Fixed-order authorization and zero-commit evidence, `MI-POL-002`/`003`     | Host registry integration: `not-run`                                |
-| Reload and crash sweeps register deterministically              | Deterministic epoch sweep and isolation evidence, `MI-POL-004`/`005`       | Kernel-harness crash cleanup: pass; host-adapter cleanup: `not-run` |
-| Frame limits are enforced synchronously on the host render path | Stage-`ui` guard, quota tests, fake-render ordering, `MI-POL-007`          | Real host render path: `not-run`                                    |
-| Secret headers are injected only at the host egress boundary    | Placeholder-only plans, read denials, fake-egress resolution, `MI-POL-008` | Real secret store and egress sender: `not-run`                      |
+| Gate criterion                                                  | Pure-layer evidence                                                        | Runtime status                                                                                                                          |
+| --------------------------------------------------------------- | -------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| Denied capabilities produce `E_CAP_DENIED` traces               | Frozen decision records, journal, `MI-POL-001`                             | Real trace emission and host-adapter translation: `not-run`                                                                             |
+| Tool overriding fails without signed lockfile authorization     | Fixed-order authorization and zero-commit evidence, `MI-POL-002`/`003`     | Scoped host-adapter registration boundary: pass; broader registry integration: `not-run`                                                |
+| Reload and crash sweeps register deterministically              | Deterministic epoch sweep and isolation evidence, `MI-POL-004`/`005`       | Kernel-harness crash cleanup: pass; host-adapter cleanup for the exercised tool registration: pass; broader resource classes: `not-run` |
+| Frame limits are enforced synchronously on the host render path | Stage-`ui` guard, quota tests, fake-render ordering, `MI-POL-007`          | Real host render path: `not-run`                                                                                                        |
+| Secret headers are injected only at the host egress boundary    | Placeholder-only plans, read denials, fake-egress resolution, `MI-POL-008` | Real secret store and egress sender: `not-run`                                                                                          |
 
 Passing the pure-layer tests does not establish capability enforcement,
 confinement, host support, or a completed Phase D runtime gate.
@@ -419,6 +419,9 @@ those targets: wrapper-owned denial evidence records reserved, out-of-scope, mix
 override denials with only the approved `kernel_echo` registered and callable, and a
 sibling-owned pi name is denied with `E_TOOL_OWNERSHIP` and zero adapter registrations,
 completing the host-adapter scope of `MI-TOOL-001` for the exercised registration boundary.
+Code-audit remediation reran these seven cases on the retained targets from implementation head
+`74997d1f196f57bc39e8855717839b748c8882c2`; `docs/host-adapter-spec.md` and
+`docs/bootstrap-verification-contract.md` record the refreshed per-target case IDs.
 The lifecycle cases are smoke cases, not `PI-LIFECYCLE-RELOAD`:
 result-bound attacks, general guest cleanup, hooks, UI,
 and network behavior remain `not-run`. The Phase E kernel harness, the persistent session, and

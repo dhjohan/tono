@@ -509,8 +509,8 @@ export function createGuestSession(options) {
   let committedRegistrations = /** @type {ToolRegistration[]} */ (deepFreeze([]));
   /** @type {string[]} */
   const decisionLog = [];
-  /** @type {Set<string>} */
-  const pendingRequestIds = new Set();
+  /** @type {Map<string, { cancelled: boolean }>} */
+  const pendingRequests = new Map();
   /** @type {Map<string, number>} */
   const kvSizes = new Map();
   let kvBytesUsed = 0;
@@ -568,12 +568,21 @@ export function createGuestSession(options) {
       method,
       params,
     });
-    pendingRequestIds.add(id);
+    const pending = { cancelled: false };
+    pendingRequests.set(id, pending);
     try {
       const raw = await transport.send(frame);
+      if (pending.cancelled) {
+        throw wireDenial(
+          'E_TRAP_DESTROYED',
+          method,
+          'request was cancelled before its response could commit',
+          id,
+        );
+      }
       return readIncomingFrame(raw, id, method);
     } finally {
-      pendingRequestIds.delete(id);
+      pendingRequests.delete(id);
     }
   }
 
@@ -614,7 +623,17 @@ export function createGuestSession(options) {
       }
     }
     await sendRequest('tool.register', { registrations: batch });
-    committedRegistrations = batch;
+    const merged = new Map(committedRegistrations.map((entry) => [entry.name, entry]));
+    for (const registration of batch) {
+      merged.set(registration.name, registration);
+    }
+    committedRegistrations = /** @type {ToolRegistration[]} */ (
+      deepFreeze(
+        [...merged.values()].sort((left, right) =>
+          left.name < right.name ? -1 : left.name > right.name ? 1 : 0,
+        ),
+      )
+    );
   }
 
   /**
@@ -743,7 +762,8 @@ export function createGuestSession(options) {
           `current ${kvBytesUsed} + write ${serializedSize} > bound ${kvMaxBytes}`,
         );
       }
-      assertKvBudgetAllowed(kvBytesUsed, op.value, kvMaxBytes);
+      const previousSize = kvSizes.get(/** @type {string} */ (key)) ?? 0;
+      assertKvBudgetAllowed(kvBytesUsed - previousSize, op.value, kvMaxBytes);
     }
     const response = await sendRequest('tool.call', { tool: 'kv', ...op });
     if (op.op === 'set' || op.op === 'delete') {
@@ -789,10 +809,12 @@ export function createGuestSession(options) {
     });
     const response = await sendRequest('ui.commit_frame', frame);
     const decision = validateUiCommitDecision(response.result);
-    uiSlotStates.set(frame.slot, {
-      lastRevision: frame.revision,
-      recentCommitTimestamps: [...recentCommitTimestamps, now],
-    });
+    if (decision.decision === 'committed') {
+      uiSlotStates.set(frame.slot, {
+        lastRevision: frame.revision,
+        recentCommitTimestamps: [...recentCommitTimestamps, now],
+      });
+    }
     decisionLog.push(decision.decisionId);
     return decision;
   }
@@ -803,8 +825,14 @@ export function createGuestSession(options) {
    */
   async function abort(eventInput) {
     const event = validateAbortEvent(eventInput);
-    const pending = [...pendingRequestIds].map((requestId) => ({ requestId, instanceEpoch }));
+    const pending = [...pendingRequests.entries()]
+      .filter(([, state]) => !state.cancelled)
+      .map(([requestId]) => ({ requestId, instanceEpoch }));
     assertAbortAllowed(event, pending);
+    const pendingState = pendingRequests.get(event.requestId);
+    if (pendingState !== undefined) {
+      pendingState.cancelled = true;
+    }
     const id = newRequestId();
     const frame = buildOutgoingFrame({
       frame: RPC_FRAME_VERSION,
@@ -814,7 +842,8 @@ export function createGuestSession(options) {
     });
     const raw = await transport.send(frame);
     readIncomingFrame(raw, id, ABORT_EVENT_TYPE);
-    pendingRequestIds.delete(event.requestId);
+    // The cancelled entry remains until the original sendRequest settles; only
+    // then may its caller observe the terminal outcome and pending count drop.
   }
 
   /**
@@ -864,7 +893,7 @@ export function createGuestSession(options) {
         committedRegistrations: getCommittedRegistrations(),
         decisionIds: getDecisionIds(),
         kvBytesUsed,
-        pendingRequestCount: pendingRequestIds.size,
+        pendingRequestCount: pendingRequests.size,
       })
     );
   }
@@ -893,6 +922,11 @@ export function createGuestSession(options) {
    * @returns {Promise<UiCommitDecision>}
    */
   const guardedCommitUiFrame = (frame) => enqueueStateMutation(() => commitUiFrame(frame));
+  /**
+   * @param {unknown} batch
+   * @returns {Promise<BootResult>}
+   */
+  const guardedBoot = (batch) => enqueueStateMutation(() => boot(batch));
 
   /** @type {GuestSession} */
   const session = {
@@ -901,7 +935,7 @@ export function createGuestSession(options) {
     requestCapability,
     registerTools: guardedRegisterTools,
     getCommittedRegistrations,
-    boot,
+    boot: guardedBoot,
     fetch: fetchProxy,
     vfs,
     kv: guardedKv,

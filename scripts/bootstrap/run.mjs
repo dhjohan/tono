@@ -17,7 +17,7 @@ import {
   createEvidenceReport,
   EVIDENCE_REPORT_SCHEMA_VERSION,
 } from '../../src/bootstrap/evidence-report.mjs';
-import { createRunId, createTraceWriter, validateTraceEvent } from '../../src/bootstrap/trace.mjs';
+import { createRunId, createTraceWriter, readTraceRecords } from '../../src/bootstrap/trace.mjs';
 
 /** @typedef {'PI-DIRECT-CLI' | 'PI-DIRECT-GLOBAL' | 'PI-DIRECT-PROJECT' | 'PI-DIRECT-PACKAGE'} DirectCaseId */
 /** @typedef {import('../../src/bootstrap/evidence-report.mjs').EvidenceReport} EvidenceReport */
@@ -221,28 +221,6 @@ function buildArgs(caseId, agentDir, canaryPath) {
   }
 
   return [...common, '--no-approve'];
-}
-
-/**
- * @param {string} traceFile
- * @returns {TraceRecord[]}
- */
-function readTraceRecords(traceFile) {
-  let raw;
-  try {
-    raw = readFileSync(traceFile, 'utf8');
-  } catch {
-    return [];
-  }
-
-  if (raw.trim().length === 0) {
-    return [];
-  }
-
-  return raw
-    .trim()
-    .split('\n')
-    .map((line) => validateTraceEvent(JSON.parse(line)));
 }
 
 /**
