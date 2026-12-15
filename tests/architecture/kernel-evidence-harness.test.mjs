@@ -13,6 +13,10 @@ const wasmtimeEvidenceSource = readFileSync(
   new URL('../../scripts/kernel/wasmtime-evidence.mjs', import.meta.url),
   'utf8',
 );
+const evidenceRunnerSource = readFileSync(
+  new URL('../../scripts/kernel/evidence-runner.mjs', import.meta.url),
+  'utf8',
+);
 const paritySource = readFileSync(
   new URL('../../scripts/kernel/kernel-parity.mjs', import.meta.url),
   'utf8',
@@ -34,19 +38,24 @@ test('the kernel evidence commands are exact package scripts', () => {
 });
 
 test('both harnesses supply direct baselines and admitted protected runs', () => {
-  assert.match(evidenceSource, /KRN-QJS-DIRECT-CPU/);
-  assert.match(evidenceSource, /KRN-QJS-DIRECT-MEMORY/);
-  assert.match(evidenceSource, /KRN-QJS-DIRECT-CRASH/);
+  // Backend wrappers own identity, baseline mechanism, and factories; the shared
+  // runner owns the direct-baseline matrix, admitted scenario loop, and reports.
+  assert.match(evidenceSource, /KRN-QJS-DIRECT/);
+  assert.match(evidenceSource, /KRN-QJS-PERSISTENT/);
   assert.match(evidenceSource, /runDirectBaseline/);
-  assert.match(evidenceSource, /approveQuickJSFixture/);
   assert.match(evidenceSource, /createQuickJSBackend/);
-  assert.match(evidenceSource, /createKernelEvidenceReport/);
-  assert.match(wasmtimeEvidenceSource, /KRN-WASM-DIRECT-CPU/);
-  assert.match(wasmtimeEvidenceSource, /KRN-WASM-DIRECT-MEMORY/);
-  assert.match(wasmtimeEvidenceSource, /KRN-WASM-DIRECT-CRASH/);
+  assert.match(evidenceSource, /runKernelEvidence/);
+  assert.match(wasmtimeEvidenceSource, /KRN-WASM-DIRECT/);
+  assert.match(wasmtimeEvidenceSource, /KRN-WASM-PERSISTENT/);
   assert.match(wasmtimeEvidenceSource, /runDirectBaseline/);
   assert.match(wasmtimeEvidenceSource, /createWasmtimeBackend/);
-  assert.match(wasmtimeEvidenceSource, /createKernelEvidenceReport/);
+  assert.match(wasmtimeEvidenceSource, /runKernelEvidence/);
+  assert.match(evidenceRunnerSource, /direct-cpu-loop/);
+  assert.match(evidenceRunnerSource, /direct-memory-bomb/);
+  assert.match(evidenceRunnerSource, /direct-crash/);
+  assert.match(evidenceRunnerSource, /approveQuickJSFixture/);
+  assert.match(evidenceRunnerSource, /createKernelEvidenceReport/);
+  assert.match(evidenceRunnerSource, /runPersistentSessionCheck/);
   assert.match(paritySource, /createKernelParityReport/);
   assert.match(paritySource, /compareNormalized/);
   assert.match(paritySource, /isDeepStrictEqual/);
@@ -79,7 +88,7 @@ test('the kernel workflow covers both backends on the retained CI target matrix'
 
 test('raw kernel reports stay ignored and no generated report is tracked evidence', () => {
   assert.match(gitignore, /reports\/kernel\/raw\//);
-  for (const source of [evidenceSource, wasmtimeEvidenceSource, paritySource]) {
+  for (const source of [evidenceRunnerSource, paritySource]) {
     assert.match(source, /writeFileSync/);
     assert.match(source, /reports\/kernel\/raw/);
   }
