@@ -54,3 +54,5 @@ jobs:
         run: node scripts/bootstrap/host-adapter-reload-run.mjs reload
       - name: Run real pi QuickJS lifecycle reload evidence
         run: node scripts/bootstrap/host-adapter-reload-run.mjs lifecycle
+      - name: Run real pi QuickJS crash evidence
+        run: node scripts/bootstrap/host-adapter-crash-run.mjs

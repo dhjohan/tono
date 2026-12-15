@@ -1,0 +1,17 @@
+{
+  "lockVersion": 1,
+  "entries": [
+    {
+      "pluginId": "host-adapter-crash-fixture",
+      "version": "0.1.0",
+      "tier": 1,
+      "entrySha256": "e77c7f8224409f7f447246c4c9c5d4f51527f1a664137a5aa7a44fe8809691d3",
+      "manifestSha256": "b0efb96b0b15792854768875002d72abc4b9e7597d5eeb201c2e4c9deb08b8e6",
+      "capabilitiesSha256": "3b84e171cc0377e97ba2551287a77b16e48275541a0e82c00e316995350be246",
+      "hostContracts": {
+        "piExtensionApi": "^1.1.0"
+      },
+      "approvalId": "host-adapter-crash-fixture-0001"
+    }
+  ]
+}
