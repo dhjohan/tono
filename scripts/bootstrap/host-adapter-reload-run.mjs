@@ -77,7 +77,7 @@ async function delay(milliseconds) {
  * @param {RpcChild} child
  * @returns {RpcClient}
  */
-function createRpcClient(child) {
+export function createRpcClient(child) {
   let nextId = 0;
   /** @type {Map<string, { resolve: (value: Record<string, unknown>) => void; reject: (reason: Error) => void; timer: NodeJS.Timeout }>} */
   const pending = new Map();
@@ -148,7 +148,7 @@ function createRpcClient(child) {
  * @param {RpcChild} child
  * @returns {Promise<{ forcedTermination: boolean, exitCode: number | null, signalCode: string | null }>}
  */
-async function stopChild(child) {
+export async function stopChild(child) {
   if (child.exitCode !== null || child.signalCode !== null) {
     return {
       forcedTermination: false,
@@ -178,7 +178,7 @@ async function stopChild(child) {
  * @param {Record<string, unknown>} response
  * @param {string} command
  */
-function requireSuccess(response, command) {
+export function requireSuccess(response, command) {
   if (response.success !== true) {
     throw new Error(`${command} failed: ${String(response.error)}`);
   }
@@ -189,7 +189,7 @@ function requireSuccess(response, command) {
  * @param {Record<string, unknown>} data
  * @param {string} label
  */
-function readMessageCount(data, label) {
+export function readMessageCount(data, label) {
   const count = data.messageCount;
   if (typeof count !== 'number' || !Number.isInteger(count) || count < 0) {
     throw new Error(`${label} did not report a valid messageCount`);
@@ -200,7 +200,7 @@ function readMessageCount(data, label) {
 /**
  * @param {RpcClient} rpc
  */
-async function waitForIdle(rpc) {
+export async function waitForIdle(rpc) {
   for (let attempt = 0; attempt < 200; attempt += 1) {
     const state = requireSuccess(await rpc.send({ type: 'get_state' }), 'get_state');
     const data = /** @type {Record<string, unknown>} */ (state.data);
@@ -216,7 +216,7 @@ async function waitForIdle(rpc) {
  * @param {string} traceFile
  * @returns {TraceRecord[]}
  */
-function readTraceRecords(traceFile) {
+export function readTraceRecords(traceFile) {
   if (!existsSync(traceFile)) {
     return [];
   }
@@ -235,7 +235,7 @@ function readTraceRecords(traceFile) {
  * @param {RpcChild} child
  * @param {number} [completedReloads]
  */
-async function waitForReloadReadiness(traceFile, child, completedReloads = 1) {
+export async function waitForReloadReadiness(traceFile, child, completedReloads = 1) {
   const deadline = Date.now() + RELOAD_WAIT_MS;
   for (;;) {
     if (child.exitCode !== null || child.signalCode !== null) {
@@ -266,7 +266,7 @@ async function waitForReloadReadiness(traceFile, child, completedReloads = 1) {
  * @param {RpcChild} child
  * @param {number} baselineCount
  */
-async function waitForPostReloadTurn(rpc, child, baselineCount) {
+export async function waitForPostReloadTurn(rpc, child, baselineCount) {
   const deadline = Date.now() + RELOAD_WAIT_MS;
   for (;;) {
     if (child.exitCode !== null || child.signalCode !== null) {

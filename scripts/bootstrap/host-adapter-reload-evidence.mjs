@@ -187,7 +187,7 @@ export function isReloadLifecycleReady(records, completedReloads = 1) {
  * @param {string | null} expectedRunId
  * @param {number} reloadCount
  */
-function traceChecks(records, failures, expectedRunId, reloadCount) {
+export function traceChecks(records, failures, expectedRunId, reloadCount) {
   launchProvenanceChecks(records, failures, expectedRunId);
   const adapter = adapterRecords(records);
   const counts = lifecycleCounts(adapter);
@@ -224,8 +224,17 @@ function traceChecks(records, failures, expectedRunId, reloadCount) {
  * @param {string[]} failures
  * @param {string | null} expectedRunId
  * @param {number} reloadCount
+ * @param {boolean} [crashMode] when true, require the invocation-crash trap shape
+ *   (`trapClass: 'backend'`, `kernel_echo` committed before the trap, capability
+ *   decisions recorded) instead of the graceful `trapClass: null` shape
  */
-function hostEvidenceChecks(evidence, failures, expectedRunId, reloadCount) {
+export function hostEvidenceChecks(
+  evidence,
+  failures,
+  expectedRunId,
+  reloadCount,
+  crashMode = false,
+) {
   if (expectedRunId !== null) {
     const mismatched = evidence.filter((record) => record.runId !== expectedRunId);
     if (mismatched.length > 0) {
@@ -267,6 +276,14 @@ function hostEvidenceChecks(evidence, failures, expectedRunId, reloadCount) {
     }
   }
   for (const readyRecord of ready) {
+    if (crashMode) {
+      const registered = /** @type {string[]} */ (readyRecord.registeredToolNames);
+      if (!registered.includes('kernel_echo')) {
+        failures.push(
+          `host_ready (epoch ${String(readyRecord.instanceEpoch)}) did not register kernel_echo before the crash`,
+        );
+      }
+    }
     const matches = disposes.filter(
       (record) =>
         record.instanceEpoch === readyRecord.instanceEpoch &&
@@ -294,7 +311,23 @@ function hostEvidenceChecks(evidence, failures, expectedRunId, reloadCount) {
         `host_dispose (epoch ${epoch}) reported final registrations: ${finalRegistrations.join(',')}`,
       );
     }
-    if (record.trapClass !== null) {
+    if (crashMode) {
+      if (record.trapClass !== 'backend') {
+        failures.push(
+          `host_dispose (epoch ${epoch}) reported trap class ${String(record.trapClass)}, expected the backend invocation trap`,
+        );
+      }
+      const committed = /** @type {string[]} */ (record.committedBeforeTrap);
+      if (!committed.includes('kernel_echo')) {
+        failures.push(`host_dispose (epoch ${epoch}) did not commit kernel_echo before the trap`);
+      }
+      const decisionIds = /** @type {unknown[]} */ (record.capabilityDecisionIds);
+      if (decisionIds.length === 0) {
+        failures.push(
+          `host_dispose (epoch ${epoch}) recorded no capability decisions before the crash`,
+        );
+      }
+    } else if (record.trapClass !== null) {
       failures.push(
         `host_dispose (epoch ${epoch}) reported trap class ${String(record.trapClass)}`,
       );
