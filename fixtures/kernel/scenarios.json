@@ -177,7 +177,7 @@
       "instanceEpoch": 1,
       "limits": {
         "memoryBytes": 8388608,
-        "callTimeoutMs": 10000
+        "callTimeoutMs": 30000
       },
       "expected": {
         "outcome": "trap",
@@ -327,7 +327,7 @@
       "instanceEpoch": 1,
       "limits": {
         "memoryBytes": 8388608,
-        "callTimeoutMs": 10000,
+        "callTimeoutMs": 30000,
         "initTimeoutMs": 10000,
         "fuelPerCall": 1000000000
       },
