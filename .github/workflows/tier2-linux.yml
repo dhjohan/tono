@@ -37,6 +37,7 @@ jobs:
       - name: Diagnose bubblewrap namespace variants (temporary)
         continue-on-error: true
         run: |
+          set +e
           echo "== bwrap userns+netns =="
           bwrap --unshare-user --unshare-net --ro-bind /usr /usr -- /usr/bin/true; echo "exit=$?"
           echo "== bwrap netns only =="
