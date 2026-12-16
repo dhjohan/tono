@@ -13,22 +13,27 @@
  * 2. one host resolution, authorized as a whole (any unsafe candidate —
  *    private, loopback, link-local, metadata — denies everything, so a
  *    DNS-rebinding answer never reaches a socket),
- * 3. phantom-secret header planning (guest-supplied protected headers and
- *    placeholders deny; secret values are resolved exactly once here, at
- *    the send boundary, and never appear in the result or in errors),
- * 4. one pinned connection to the already-authorized address (the default
- *    transport's lookup returns the pinned address only — no second
- *    resolution can substitute a different one).
+ * 3. phantom-secret header planning (guest-supplied protected, authority,
+ *    framing, and hop-by-hop headers deny; secret values are resolved exactly
+ *    once here, at the send boundary, and never appear in results or errors),
+ * 4. one pinned HTTPS connection to the already-authorized address (the
+ *    lookup override returns the pinned address only, while SNI and normal
+ *    certificate/hostname verification retain the approved DNS identity),
+ * 5. response validation that fails closed if an injected secret is reflected
+ *    in a response header or in the literal response-body bytes.
  *
- * Denials are the Phase D durable `E_CAP_DENIED` at stage `policy`, thrown
- * before the resolver or transport runs for that stage. Resolution and
- * transport failures propagate as ordinary host errors. Secret material
- * never enters returned values, decision records, or error text.
+ * One total deadline covers resolution, connection, request upload, and the
+ * complete response. The default transport destroys its socket on expiry;
+ * custom transports receive the same abort signal. Denials are the Phase D
+ * durable `E_CAP_DENIED` at stage `policy`, thrown before the resolver or
+ * transport runs for that stage. Resolution and transport failures otherwise
+ * propagate as ordinary host errors. Secret resolver failures and reflected
+ * secret failures are always replaced with sanitized structured errors.
  */
 
 import { Buffer } from 'node:buffer';
 import { lookup as dnsLookup } from 'node:dns/promises';
-import { request as httpRequest } from 'node:http';
+import { request as httpsRequest } from 'node:https';
 
 import { createEgressFirewall } from '../policy/egress-firewall.mjs';
 import { createPhantomSecretProxy } from '../policy/phantom-secret-proxy.mjs';
@@ -45,6 +50,7 @@ import { wireDenial } from '../sdk/errors.mjs';
  * @property {string} path
  * @property {Record<string, string>} headers wire headers incl. resolved secrets
  * @property {string | null} body
+ * @property {AbortSignal} [signal] total mediation deadline cancellation
  * @typedef {Object} Tier2EgressTransportResponse
  * @property {number} statusCode
  * @property {Record<string, string>} headers
@@ -58,7 +64,7 @@ import { wireDenial } from '../sdk/errors.mjs';
  * @property {Tier2SecretResolver} resolveSecret host-held secret resolver (sync)
  * @property {Tier2EgressResolver} [resolveHost]
  * @property {Tier2EgressTransport} [transport]
- * @property {number} [timeoutMs]
+ * @property {number} [timeoutMs] total DNS plus request/response deadline
  * @property {number} [maxResponseBytes]
  * @typedef {Object} Tier2EgressRequestInput
  * @property {string} target approved `host:port` target string
@@ -77,8 +83,23 @@ import { wireDenial } from '../sdk/errors.mjs';
 
 const REQUEST_KEYS = new Set(['target', 'method', 'path', 'headers', 'body']);
 const ALLOWED_METHODS = new Set(['GET', 'HEAD', 'POST']);
+const RESERVED_REQUEST_HEADERS = new Set([
+  'connection',
+  'content-length',
+  'expect',
+  'host',
+  'keep-alive',
+  'proxy-connection',
+  'te',
+  'trailer',
+  'transfer-encoding',
+  'upgrade',
+]);
 const DEFAULT_TIMEOUT_MS = 10000;
+const MAX_TIMEOUT_MS = 60000;
 const DEFAULT_MAX_RESPONSE_BYTES = 65536;
+const MAX_RESPONSE_BYTES = 1048576;
+const MAX_REQUEST_BODY_BYTES = 65536;
 const MAX_SECRET_LENGTH = 4096;
 
 /**
@@ -93,83 +114,221 @@ async function defaultResolveHost(host) {
 }
 
 /**
- * Default transport: one HTTP request pinned to the already-authorized
+ * @param {number | undefined} value
+ * @param {number} fallback
+ * @param {string} field
+ * @param {number} maximum
+ * @returns {number}
+ */
+function readBoundedOption(value, fallback, field, maximum) {
+  const selected = value ?? fallback;
+  if (!Number.isInteger(selected) || selected < 1 || selected > maximum) {
+    throw policyFail(field, `must be an integer in [1, ${maximum}]`, selected);
+  }
+  return selected;
+}
+
+/**
+ * @param {Record<string, string>} headers
+ * @returns {string | null}
+ */
+function findReservedRequestHeader(headers) {
+  for (const name of Object.keys(headers)) {
+    if (RESERVED_REQUEST_HEADERS.has(name.toLowerCase())) {
+      return name;
+    }
+  }
+  return null;
+}
+
+/**
+ * @param {string} headerName
+ * @returns {ReturnType<typeof wireDenial>}
+ */
+function reservedHeaderDenial(headerName) {
+  return wireDenial(
+    'E_CAP_DENIED',
+    'policy',
+    'authority, framing, and hop-by-hop headers are owned by the host transport',
+    headerName,
+    'policy',
+  );
+}
+
+/**
+ * Default transport: one HTTPS request pinned to the already-authorized
  * address. The `lookup` override returns only the pinned address, so the
- * connection cannot re-resolve to a different (unauthorized) one; the
- * `Host` header and request authority remain the approved DNS host.
+ * connection cannot re-resolve to a different (unauthorized) one. SNI and the
+ * default certificate/hostname checks use the approved DNS host, and a fresh
+ * agent prevents an earlier socket from bypassing the pin. No redirects are
+ * followed. Authority and body framing headers are generated here.
  *
  * @param {Tier2EgressTransportRequest} request
- * @param {{ timeoutMs?: number, maxResponseBytes?: number }} [options]
+ * @param {{ timeoutMs?: number, maxResponseBytes?: number, ca?: string | Buffer }} [options]
  * @returns {Promise<Tier2EgressTransportResponse>}
  */
 export async function sendPinnedHttpRequest(request, options = {}) {
-  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const maxResponseBytes = options.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES;
+  const timeoutMs = readBoundedOption(
+    options.timeoutMs,
+    DEFAULT_TIMEOUT_MS,
+    'tier2 egress transport timeoutMs',
+    MAX_TIMEOUT_MS,
+  );
+  const maxResponseBytes = readBoundedOption(
+    options.maxResponseBytes,
+    DEFAULT_MAX_RESPONSE_BYTES,
+    'tier2 egress transport maxResponseBytes',
+    MAX_RESPONSE_BYTES,
+  );
+  const bodyBytes = request.body === null ? 0 : Buffer.byteLength(request.body, 'utf8');
+  if (bodyBytes > MAX_REQUEST_BODY_BYTES) {
+    throw policyFail(
+      'tier2 egress transport body',
+      `must contain at most ${MAX_REQUEST_BODY_BYTES} UTF-8 bytes`,
+      'oversized request body',
+    );
+  }
+  const reservedHeader = findReservedRequestHeader(request.headers);
+  if (reservedHeader !== null) {
+    throw policyFail(
+      'tier2 egress transport headers',
+      'must leave authority, framing, and hop-by-hop headers to the wrapper',
+      reservedHeader,
+    );
+  }
+  if (request.signal?.aborted === true) {
+    throw new Error('tier2 egress request timed out');
+  }
+
+  /** @type {Record<string, string>} */
+  const wireHeaders = {
+    ...request.headers,
+    host: request.port === 443 ? request.host : `${request.host}:${request.port}`,
+  };
+  if (request.body !== null) {
+    wireHeaders['content-length'] = String(bodyBytes);
+  } else if (request.method === 'POST') {
+    wireHeaders['content-length'] = '0';
+  }
+
   const family = request.pinnedAddress.includes(':') ? 6 : 4;
   return new Promise((resolve, reject) => {
-    const httpReq = httpRequest(
-      /** @type {import('node:http').RequestOptions} */ ({
-        host: request.host,
-        port: request.port,
-        method: request.method,
-        path: request.path,
-        headers: request.headers,
-        lookup: (_hostname, lookupOptions, callback) => {
-          if (lookupOptions.all === true) {
-            // Node's all:true callback shape carries an address array; the
-            // pinned entry is still the only candidate ever returned.
-            /** @type {(err: Error | null, addrs: Array<{ address: string, family: number }>) => void} */ (
-              callback
-            )(null, [{ address: request.pinnedAddress, family }]);
-          } else {
-            callback(null, request.pinnedAddress, family);
-          }
-        },
-        // Single pinned address by construction; happy-eyeballs racing
-        // would consult other candidates the firewall did not authorize
-        // for this connection attempt.
-        autoSelectFamily: false,
-        timeout: timeoutMs,
-      }),
-      (response) => {
-        /** @type {Buffer[]} */
-        const chunks = [];
-        let received = 0;
-        response.on('data', (/** @type {Buffer} */ chunk) => {
-          received += chunk.length;
-          if (received > maxResponseBytes) {
-            httpReq.destroy(new Error('tier2 egress response exceeded the byte cap'));
-            return;
-          }
-          chunks.push(chunk);
-        });
-        response.on('end', () => {
-          /** @type {Record<string, string>} */
-          const headers = {};
-          for (const [name, value] of Object.entries(response.headers)) {
-            if (typeof value === 'string') {
-              headers[name] = value;
-            } else if (Array.isArray(value)) {
-              headers[name] = value.join(', ');
+    let settled = false;
+    /** @type {import('node:http').ClientRequest | undefined} */
+    let clientRequest;
+    /** @type {import('node:http').IncomingMessage | undefined} */
+    let incomingResponse;
+    /** @type {NodeJS.Timeout | undefined} */
+    let deadline;
+
+    const cleanup = () => {
+      if (deadline !== undefined) {
+        clearTimeout(deadline);
+      }
+      request.signal?.removeEventListener('abort', onAbort);
+    };
+    /** @param {Tier2EgressTransportResponse} value */
+    const succeed = (value) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      cleanup();
+      resolve(value);
+    };
+    /** @param {Error} error */
+    const fail = (error) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      cleanup();
+      incomingResponse?.destroy();
+      clientRequest?.destroy();
+      reject(error);
+    };
+    const onAbort = () => {
+      fail(new Error('tier2 egress request timed out'));
+    };
+
+    request.signal?.addEventListener('abort', onAbort, { once: true });
+    deadline = setTimeout(() => {
+      fail(new Error('tier2 egress request timed out'));
+    }, timeoutMs);
+
+    try {
+      clientRequest = httpsRequest(
+        /** @type {import('node:https').RequestOptions} */ ({
+          host: request.host,
+          port: request.port,
+          servername: request.host,
+          method: request.method,
+          path: request.path,
+          headers: wireHeaders,
+          lookup: (_hostname, lookupOptions, callback) => {
+            if (lookupOptions.all === true) {
+              // Node's all:true callback shape carries an address array; the
+              // pinned entry is still the only candidate ever returned.
+              /** @type {(err: Error | null, addrs: Array<{ address: string, family: number }>) => void} */ (
+                callback
+              )(null, [{ address: request.pinnedAddress, family }]);
+            } else {
+              callback(null, request.pinnedAddress, family);
             }
-          }
-          resolve({
-            statusCode: response.statusCode ?? 0,
-            headers,
-            body: new Uint8Array(Buffer.concat(chunks)),
+          },
+          // Single pinned address by construction; happy-eyeballs racing
+          // would consult other candidates the firewall did not authorize.
+          autoSelectFamily: false,
+          // A fresh connection makes this request's authorized address pin
+          // authoritative instead of reusing the global agent's sockets.
+          agent: false,
+          rejectUnauthorized: true,
+          ...(options.ca === undefined ? {} : { ca: options.ca }),
+        }),
+        (response) => {
+          incomingResponse = response;
+          /** @type {Buffer[]} */
+          const chunks = [];
+          let received = 0;
+          response.on('data', (/** @type {Buffer} */ chunk) => {
+            received += chunk.length;
+            if (received > maxResponseBytes) {
+              fail(new Error('tier2 egress response exceeded the byte cap'));
+              return;
+            }
+            chunks.push(chunk);
           });
-        });
-        response.on('error', reject);
-      },
-    );
-    httpReq.on('timeout', () => {
-      httpReq.destroy(new Error('tier2 egress request timed out'));
-    });
-    httpReq.on('error', reject);
-    if (request.body !== null) {
-      httpReq.write(request.body);
+          response.on('end', () => {
+            /** @type {Record<string, string>} */
+            const headers = {};
+            for (const [name, value] of Object.entries(response.headers)) {
+              if (typeof value === 'string') {
+                headers[name] = value;
+              } else if (Array.isArray(value)) {
+                headers[name] = value.join(', ');
+              }
+            }
+            succeed({
+              statusCode: response.statusCode ?? 0,
+              headers,
+              body: new Uint8Array(Buffer.concat(chunks)),
+            });
+          });
+          response.on('aborted', () => {
+            fail(new Error('tier2 egress response was aborted'));
+          });
+          response.on('error', fail);
+        },
+      );
+      clientRequest.on('error', fail);
+      if (request.body !== null) {
+        clientRequest.end(request.body);
+      } else {
+        clientRequest.end();
+      }
+    } catch (error) {
+      fail(error instanceof Error ? error : new Error('tier2 egress transport failed'));
     }
-    httpReq.end();
   });
 }
 
@@ -179,6 +338,63 @@ export async function sendPinnedHttpRequest(request, options = {}) {
  */
 function isPlainRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** @returns {import('../schema-error.mjs').SchemaError} */
+function totalDeadlineFailure() {
+  return policyFail(
+    'tier2 egress request',
+    'must complete DNS, upload, and the full response within the total deadline',
+    'deadline exceeded',
+  );
+}
+
+/** @param {AbortSignal} signal */
+function throwIfDeadlineExceeded(signal) {
+  if (signal.aborted) {
+    throw totalDeadlineFailure();
+  }
+}
+
+/**
+ * Fail closed when any resolved secret appears literally in response metadata
+ * or body bytes. Body matching is byte-oriented rather than UTF-8 decoding, so
+ * a match survives arbitrary binary prefixes and chunk boundaries. No response
+ * content is included in the error.
+ *
+ * @param {Record<string, string>} headers
+ * @param {Uint8Array} body
+ * @param {string[]} secrets
+ */
+function assertNoReflectedSecrets(headers, body, secrets) {
+  if (secrets.length === 0) {
+    return;
+  }
+  const utf8Secrets = secrets.map((secret) => Buffer.from(secret, 'utf8'));
+  // Header values use Node's latin1 wire representation; checking that literal
+  // form as well as UTF-8 also covers a non-ASCII value reflected into a body.
+  const latin1Secrets = secrets.map((secret) => Buffer.from(secret, 'latin1'));
+  const bodyBuffer = Buffer.from(body.buffer, body.byteOffset, body.byteLength);
+  for (const [name, value] of Object.entries(headers)) {
+    for (const secret of secrets) {
+      if (name.includes(secret) || value.includes(secret)) {
+        throw policyFail(
+          'tier2 egress response',
+          'must not return injected secret material to the guest',
+          'protected response',
+        );
+      }
+    }
+  }
+  for (let index = 0; index < secrets.length; index += 1) {
+    if (bodyBuffer.includes(utf8Secrets[index]) || bodyBuffer.includes(latin1Secrets[index])) {
+      throw policyFail(
+        'tier2 egress response',
+        'must not return injected secret material to the guest',
+        'protected response',
+      );
+    }
+  }
 }
 
 /**
@@ -225,8 +441,18 @@ export function createTier2EgressMediator(options) {
     ),
   });
   const resolveHost = options.resolveHost ?? defaultResolveHost;
-  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const maxResponseBytes = options.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES;
+  const timeoutMs = readBoundedOption(
+    options.timeoutMs,
+    DEFAULT_TIMEOUT_MS,
+    'tier2 egress mediator timeoutMs',
+    MAX_TIMEOUT_MS,
+  );
+  const maxResponseBytes = readBoundedOption(
+    options.maxResponseBytes,
+    DEFAULT_MAX_RESPONSE_BYTES,
+    'tier2 egress mediator maxResponseBytes',
+    MAX_RESPONSE_BYTES,
+  );
   const transport =
     options.transport ??
     ((/** @type {Tier2EgressTransportRequest} */ req) =>
@@ -237,9 +463,10 @@ export function createTier2EgressMediator(options) {
    * authorization, secret planning, and one pinned send.
    *
    * @param {Tier2EgressRequestInput} requestInput
+   * @param {AbortSignal} signal
    * @returns {Promise<Tier2EgressResult>}
    */
-  async function mediateEgress(requestInput) {
+  async function runMediation(requestInput, signal) {
     if (!isPlainRecord(requestInput)) {
       throw policyFail('tier2 egress request', 'must be a plain object', requestInput);
     }
@@ -273,6 +500,13 @@ export function createTier2EgressMediator(options) {
     if (body !== null && typeof body !== 'string') {
       throw policyFail('tier2 egress request.body', 'must be a string when present', typeof body);
     }
+    if (body !== null && Buffer.byteLength(body, 'utf8') > MAX_REQUEST_BODY_BYTES) {
+      throw policyFail(
+        'tier2 egress request.body',
+        `must contain at most ${MAX_REQUEST_BODY_BYTES} UTF-8 bytes`,
+        'oversized request body',
+      );
+    }
     if (body !== null && method === 'GET') {
       throw policyFail(
         'tier2 egress request.body',
@@ -299,12 +533,15 @@ export function createTier2EgressMediator(options) {
     const host = permit.host;
     const port = Number(permit.target.slice(separator + 1));
 
-    // 2. One resolution, authorized as a whole (rebinding denies here).
+    // 2. One resolution, authorized as a whole (rebinding denies here). The
+    // outer total-deadline race also covers a resolver that never settles.
     const addresses = await resolveHost(host);
+    throwIfDeadlineExceeded(signal);
     const resolvedEvaluation = firewall.assertResolvedAllowed(permit, addresses);
     const pinnedAddress = /** @type {string} */ (/** @type {unknown[]} */ (addresses)[0]);
 
-    // 3. Secret planning; guest-supplied protected headers deny here.
+    // 3. Secret planning; protected and wrapper-owned headers deny before any
+    // resolver callback runs. Resolved values stay scoped to this operation.
     const secretEvaluation = proxy.assertEgressHeaders(host, requestInput.headers ?? {});
     const plan = secretEvaluation.plan;
     if (plan === null) {
@@ -316,28 +553,50 @@ export function createTier2EgressMediator(options) {
         'policy',
       );
     }
+    const reservedGuestHeader = findReservedRequestHeader(plan.guestHeaders);
+    if (reservedGuestHeader !== null) {
+      throw reservedHeaderDenial(reservedGuestHeader);
+    }
     /** @type {Record<string, string>} */
     const wireHeaders = { ...plan.guestHeaders };
+    /** @type {string[]} */
+    const resolvedSecrets = [];
     for (const entry of plan.secretHeaders) {
-      const value = options.resolveSecret(entry.secretRef);
+      if (RESERVED_REQUEST_HEADERS.has(entry.header.toLowerCase())) {
+        throw reservedHeaderDenial(entry.header);
+      }
+      /** @type {string} */
+      let value;
+      try {
+        value = options.resolveSecret(entry.secretRef);
+      } catch {
+        // Never carry a backend exception, thrown string, cause, or stack into
+        // the guest-visible failure. The symbolic ref is already guest-visible.
+        throw policyFail(
+          'tier2 egress secret resolution',
+          'host resolver failed without exposing backend details',
+          entry.secretRef,
+        );
+      }
       if (
         typeof value !== 'string' ||
         value.length === 0 ||
         value.length > MAX_SECRET_LENGTH ||
         /[\r\n]/.test(value)
       ) {
-        // The error names only the symbolic ref (already guest-visible);
-        // the resolved value itself never appears in errors or results.
         throw policyFail(
           'tier2 egress secret resolution',
           'must resolve to a single-line string',
           entry.secretRef,
         );
       }
+      resolvedSecrets.push(value);
       wireHeaders[entry.header] = value;
     }
 
-    // 4. One pinned send through the host transport.
+    // 4. One pinned send through the host transport. The default transport
+    // listens to this signal and destroys its socket at the total deadline.
+    throwIfDeadlineExceeded(signal);
     const response = await transport({
       pinnedAddress,
       port,
@@ -346,7 +605,9 @@ export function createTier2EgressMediator(options) {
       path,
       headers: wireHeaders,
       body,
+      signal,
     });
+    throwIfDeadlineExceeded(signal);
     if (
       !isPlainRecord(response) ||
       typeof response.statusCode !== 'number' ||
@@ -365,11 +626,29 @@ export function createTier2EgressMediator(options) {
         'oversized response',
       );
     }
+    const responseHeaders = response.headers ?? {};
+    if (
+      !isPlainRecord(responseHeaders) ||
+      Object.values(responseHeaders).some((value) => typeof value !== 'string')
+    ) {
+      throw policyFail(
+        'tier2 egress transport headers',
+        'must contain only string response header values',
+        'type mismatch',
+      );
+    }
+
+    // 5. A reflecting origin must never become a secret exfiltration path.
+    assertNoReflectedSecrets(
+      /** @type {Record<string, string>} */ (responseHeaders),
+      response.body,
+      resolvedSecrets,
+    );
 
     return /** @type {Tier2EgressResult} */ (
       deepFreeze({
         statusCode: response.statusCode,
-        headers: response.headers ?? {},
+        headers: responseHeaders,
         body: response.body,
         decisionIds: [
           targetEvaluation.decision.decisionId,
@@ -380,6 +659,32 @@ export function createTier2EgressMediator(options) {
         guestVisibleHeaders: plan.guestVisibleHeaders,
       })
     );
+  }
+
+  /**
+   * @param {Tier2EgressRequestInput} requestInput
+   * @returns {Promise<Tier2EgressResult>}
+   */
+  async function mediateEgress(requestInput) {
+    const controller = new globalThis.AbortController();
+    /** @type {NodeJS.Timeout | undefined} */
+    let deadline;
+    /** @type {Promise<never>} */
+    const deadlineExceeded = new Promise((_, reject) => {
+      deadline = setTimeout(() => {
+        // Reject the race before aborting transport listeners so the sanitized
+        // structured total-deadline failure wins over their local abort error.
+        reject(totalDeadlineFailure());
+        controller.abort();
+      }, timeoutMs);
+    });
+    try {
+      return await Promise.race([runMediation(requestInput, controller.signal), deadlineExceeded]);
+    } finally {
+      if (deadline !== undefined) {
+        clearTimeout(deadline);
+      }
+    }
   }
 
   return Object.freeze({ mediateEgress });
