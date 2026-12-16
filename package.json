@@ -19,7 +19,8 @@
     "check:ci": "npm run check && npm run audit",
     "kernel:quickjs": "node scripts/kernel/quickjs-evidence.mjs",
     "kernel:wasmtime": "node scripts/kernel/wasmtime-evidence.mjs",
-    "kernel:parity": "node scripts/kernel/kernel-parity.mjs"
+    "kernel:parity": "node scripts/kernel/kernel-parity.mjs",
+    "membrane": "node scripts/cli/membrane.mjs"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
