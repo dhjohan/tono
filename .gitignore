@@ -37,6 +37,7 @@ reports/bootstrap/raw/
 reports/kernel/raw/
 reports/tier2/raw/
 runtime/wasmtime-daemon/target/
+runtime/tier2-appcontainer/target/
 *.jsonl
 
 # Logs and scratch state

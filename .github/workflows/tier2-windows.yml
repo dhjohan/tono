@@ -1,0 +1,40 @@
+name: Tier 2 Windows Sandbox
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tier2-windows-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows-appcontainer:
+    name: windows-latest / Tier 2 AppContainer
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up exact Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22.19.0
+          cache: npm
+      - name: Install exact Rust toolchain
+        run: rustup toolchain install 1.100.1 --profile minimal --component clippy,rustfmt
+      - name: Install locked dependencies without lifecycle scripts
+        run: npm ci
+      - name: Format, lint, test, and build the Tier 2 AppContainer launcher
+        run: |
+          cargo fmt --manifest-path runtime/tier2-appcontainer/Cargo.toml -- --check
+          cargo clippy --locked --manifest-path runtime/tier2-appcontainer/Cargo.toml --all-targets -- -D warnings
+          cargo test --locked --manifest-path runtime/tier2-appcontainer/Cargo.toml
+          cargo build --locked --manifest-path runtime/tier2-appcontainer/Cargo.toml
+      - name: Run Tier 2 Windows sandbox evidence
+        run: npm run tier2:windows
