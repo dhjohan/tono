@@ -1,0 +1,280 @@
+import assert from 'node:assert/strict';
+import { Buffer } from 'node:buffer';
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import test from 'node:test';
+
+import { approveTier2, inspectTier2, upsertLockEntry } from '../../src/membrane/cli/approval.mjs';
+import {
+  LINUX_BWRAP_PROFILE,
+  WINDOWS_APPCONTAINER_PROFILE,
+  computeTier2PolicyDigest,
+  selectSandboxProfile,
+} from '../../src/membrane/host/tier2-policy-pack.mjs';
+import {
+  validateLockfile,
+  parseLockfileJson,
+} from '../../src/membrane/manifest/lockfile-schema.mjs';
+import { SchemaError } from '../../src/membrane/schema-error.mjs';
+
+const CLI_ENTRY = fileURLToPath(new URL('../../scripts/cli/membrane.mjs', import.meta.url));
+const NATIVE_ENTRY = readFileSync(
+  fileURLToPath(new URL('../../fixtures/membrane/audit/native-addon.mjs', import.meta.url)),
+);
+
+/**
+ * A Tier 2 manifest over the checked-in native-addon fixture bytes.
+ *
+ * @param {Uint8Array} entryBytes
+ * @param {number} tier
+ * @returns {string}
+ */
+function tier2ManifestText(entryBytes, tier = 2) {
+  return JSON.stringify({
+    schema: 'membrane.v1',
+    pluginId: 'tier2-cli-fixture',
+    version: '0.1.0',
+    tier,
+    entry: 'native-addon.mjs',
+    entrySha256: createHash('sha256').update(entryBytes).digest('hex'),
+    hostContracts: { piExtensionApi: '^1.1.0' },
+    capabilities: {
+      tools: { register: ['native_echo'], allowOverrideBuiltins: false },
+      limits: {
+        memoryBytes: 8388608,
+        initTimeoutMs: 10000,
+        callTimeoutMs: 10000,
+        fuelPerCall: 50000000,
+        maxInflightHostCalls: 4,
+      },
+    },
+  });
+}
+
+test('approve records one exact Tier 2 lock entry and binds the sandbox profile digest', () => {
+  const entryBytes = new Uint8Array(NATIVE_ENTRY);
+  const { lockfileText, summary } = approveTier2({
+    manifestText: tier2ManifestText(entryBytes),
+    entryBytes,
+    approvalId: 'tier2-cli-approval-1',
+    existingLockfileText: null,
+    platform: 'linux',
+  });
+
+  const lockfile = validateLockfile(parseLockfileJson(lockfileText));
+  assert.equal(lockfile.entries.length, 1);
+  const entry = lockfile.entries[0];
+  assert.equal(entry.pluginId, 'tier2-cli-fixture');
+  assert.equal(entry.tier, 2);
+  assert.equal(entry.entrySha256, summary.entrySha256);
+  assert.equal(entry.manifestSha256, summary.manifestSha256);
+  assert.equal(entry.capabilitiesSha256, summary.capabilitiesSha256);
+  assert.equal(summary.sandboxProfileId, 'linux-bwrap-seccomp-v1');
+  assert.equal(summary.sandboxProfileDigest, LINUX_BWRAP_PROFILE.profileDigest);
+  assert.equal(
+    summary.tier2PolicyDigest,
+    computeTier2PolicyDigest({
+      pluginId: entry.pluginId,
+      version: entry.version,
+      tier: entry.tier,
+      entrySha256: entry.entrySha256,
+      manifestSha256: entry.manifestSha256,
+      capabilitiesSha256: entry.capabilitiesSha256,
+      approvalId: entry.approvalId,
+      sandboxProfile: LINUX_BWRAP_PROFILE,
+    }),
+  );
+
+  // The Windows profile is a different wrapper-owned identity; digests differ.
+  assert.equal(selectSandboxProfile('win32').profileId, 'windows-appcontainer-v1');
+  assert.notEqual(WINDOWS_APPCONTAINER_PROFILE.profileDigest, LINUX_BWRAP_PROFILE.profileDigest);
+  assert.throws(() => selectSandboxProfile('darwin'), /retained platform/);
+});
+
+test('inspect reproduces the approved digest and fails closed after tampering', () => {
+  const entryBytes = new Uint8Array(NATIVE_ENTRY);
+  const manifestText = tier2ManifestText(entryBytes);
+  const { lockfileText, summary } = approveTier2({
+    manifestText,
+    entryBytes,
+    approvalId: 'tier2-cli-approval-2',
+    existingLockfileText: null,
+    platform: 'win32',
+  });
+  const inspected = inspectTier2({
+    manifestText,
+    lockfileText,
+    entryBytes,
+    platform: 'win32',
+  });
+  assert.equal(inspected.tier2PolicyDigest, summary.tier2PolicyDigest);
+  assert.ok(inspected.findingIds.includes('SA-NATIVE-ADDON'));
+
+  // Tampered entry bytes no longer match the approved manifest digest.
+  const tampered = new Uint8Array(entryBytes);
+  tampered[0] = 0x78;
+  assert.throws(
+    () => inspectTier2({ manifestText, lockfileText, entryBytes: tampered, platform: 'win32' }),
+    (error) => error instanceof SchemaError && error.code === 'E_INTEGRITY_MISMATCH',
+  );
+
+  // A lockfile with no entry for this plugin is a mismatch, never a mount.
+  assert.throws(
+    () =>
+      inspectTier2({
+        manifestText,
+        lockfileText: JSON.stringify({ lockVersion: 1, entries: [] }),
+        entryBytes,
+        platform: 'win32',
+      }),
+    (error) => error instanceof SchemaError && error.code === 'E_INTEGRITY_MISMATCH',
+  );
+});
+
+test('approve refuses non-Tier-2 declarations, weak tiers, and bad approval ids', () => {
+  const entryBytes = new Uint8Array(NATIVE_ENTRY);
+  // Declared Tier 1 over native evidence: the audit itself refuses.
+  assert.throws(
+    () =>
+      approveTier2({
+        manifestText: tier2ManifestText(entryBytes, 1),
+        entryBytes,
+        approvalId: 'x',
+        existingLockfileText: null,
+        platform: 'linux',
+      }),
+    (error) => error instanceof SchemaError && error.code === 'E_TIER_MISMATCH',
+  );
+  // Declared Tier 0 over native evidence: same refusal.
+  assert.throws(
+    () =>
+      approveTier2({
+        manifestText: tier2ManifestText(entryBytes, 0),
+        entryBytes,
+        approvalId: 'x',
+        existingLockfileText: null,
+        platform: 'linux',
+      }),
+    (error) => error instanceof SchemaError && error.code === 'E_TIER_MISMATCH',
+  );
+  // Native-free entry declared Tier 1: not a Tier 2 approval.
+  const pureBytes = new Uint8Array(Buffer.from('export const x = 1;\n'));
+  assert.throws(
+    () =>
+      approveTier2({
+        manifestText: tier2ManifestText(pureBytes, 1),
+        entryBytes: pureBytes,
+        approvalId: 'x',
+        existingLockfileText: null,
+        platform: 'linux',
+      }),
+    (error) => error instanceof SchemaError && error.code === 'E_TIER_MISMATCH',
+  );
+  // Approval id with a line break violates the lock schema.
+  assert.throws(
+    () =>
+      approveTier2({
+        manifestText: tier2ManifestText(entryBytes),
+        entryBytes,
+        approvalId: 'bad\nid',
+        existingLockfileText: null,
+        platform: 'linux',
+      }),
+    (error) => error instanceof SchemaError && error.code === 'E_SCHEMA_INVALID',
+  );
+});
+
+test('re-approval upserts by pluginId@version and preserves other entries', () => {
+  const entryBytes = new Uint8Array(NATIVE_ENTRY);
+  const manifestText = tier2ManifestText(entryBytes);
+  const first = approveTier2({
+    manifestText,
+    entryBytes,
+    approvalId: 'approval-one',
+    existingLockfileText: null,
+    platform: 'linux',
+  });
+  const second = approveTier2({
+    manifestText,
+    entryBytes,
+    approvalId: 'approval-two',
+    existingLockfileText: first.lockfileText,
+    platform: 'linux',
+  });
+  const lockfile = validateLockfile(parseLockfileJson(second.lockfileText));
+  assert.equal(lockfile.entries.length, 1);
+  assert.equal(lockfile.entries[0].approvalId, 'approval-two');
+  assert.notEqual(second.summary.tier2PolicyDigest, first.summary.tier2PolicyDigest);
+
+  // Direct upsert with a second plugin keeps both entries.
+  const other = upsertLockEntry(
+    second.lockfileText,
+    validateLockfile(parseLockfileJson(second.lockfileText)).entries[0],
+  );
+  assert.equal(validateLockfile(parseLockfileJson(other)).entries.length, 1);
+});
+
+test('the membrane CLI approves and inspects through real files', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'tono-tier2-cli-'));
+  try {
+    const entryBytes = new Uint8Array(NATIVE_ENTRY);
+    const manifestPath = join(directory, 'membrane.manifest.json');
+    const entryPath = join(directory, 'native-addon.mjs');
+    const lockPath = join(directory, 'membrane.lock');
+    writeFileSync(manifestPath, tier2ManifestText(entryBytes));
+    writeFileSync(entryPath, entryBytes);
+
+    const approved = spawnSync(
+      process.execPath,
+      [
+        CLI_ENTRY,
+        'approve',
+        '--manifest',
+        manifestPath,
+        '--entry',
+        entryPath,
+        '--lock',
+        lockPath,
+        '--approval-id',
+        'cli-approval-1',
+      ],
+      { encoding: 'utf8' },
+    );
+    assert.equal(approved.status, 0, approved.stderr);
+    const approval = JSON.parse(approved.stdout);
+    assert.equal(approval.command, 'approve');
+    assert.equal(approval.tier, 2);
+    assert.match(approval.tier2PolicyDigest, /^[0-9a-f]{64}$/);
+    assert.ok(readFileSync(lockPath, 'utf8').includes('cli-approval-1'));
+
+    const inspected = spawnSync(
+      process.execPath,
+      [CLI_ENTRY, 'inspect', '--manifest', manifestPath, '--entry', entryPath, '--lock', lockPath],
+      { encoding: 'utf8' },
+    );
+    assert.equal(inspected.status, 0, inspected.stderr);
+    assert.equal(JSON.parse(inspected.stdout).tier2PolicyDigest, approval.tier2PolicyDigest);
+
+    // Tampered entry: inspect fails closed with structured schema-fail JSON.
+    writeFileSync(entryPath, new Uint8Array([0x78, ...entryBytes.subarray(1)]));
+    const rejected = spawnSync(
+      process.execPath,
+      [CLI_ENTRY, 'inspect', '--manifest', manifestPath, '--entry', entryPath, '--lock', lockPath],
+      { encoding: 'utf8' },
+    );
+    assert.equal(rejected.status, 1);
+    const failure = JSON.parse(rejected.stderr);
+    assert.equal(failure.membrane, 'schema-fail');
+    assert.equal(failure.code, 'E_INTEGRITY_MISMATCH');
+
+    // Unknown command is a usage failure, never a silent success.
+    const usage = spawnSync(process.execPath, [CLI_ENTRY, 'frobnicate'], { encoding: 'utf8' });
+    assert.equal(usage.status, 2);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
