@@ -63,6 +63,22 @@ test('Tier 2 evidence cases stay bound to the frozen MI-TIER cases', () => {
   assert.match(roadmap, /tier2-os-sandbox-spec\.md/);
 });
 
+test('Tier 2 status records harness evidence without support claims', () => {
+  const agents = readFileSync(new URL('../../AGENTS.md', import.meta.url), 'utf8');
+  const supported = readFileSync(
+    new URL('../../docs/supported-host-targets.md', import.meta.url),
+    'utf8',
+  );
+  assert.match(spec, /supervisorUid: 0/);
+  assert.match(spec, /unprivileged Linux launch remains `not-run`/);
+  assert.match(agents, /supervisorUid: 0/);
+  assert.match(agents, /Tier 2 harness evidence only/);
+  assert.match(threatModel, /proven for harness fixtures/);
+  assert.match(threatModel, /unprivileged `not-run`/);
+  assert.match(supported, /does\r?\nnot declare Tier 2 supported/);
+  assert.match(roadmap, /supervisorUid: 0/);
+});
+
 test('Tier 2 spec keeps Phase D modules host-side and claims nothing runtime', () => {
   assert.match(spec, /egress-firewall/);
   assert.match(spec, /phantom-secret-proxy/);

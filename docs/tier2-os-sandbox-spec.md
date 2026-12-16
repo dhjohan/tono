@@ -16,6 +16,24 @@ itself: no Tier 2 process may start, and no platform may be described as
 platform. Until then every Tier 2 runtime case remains `not-run` or
 `unsupported`, which are never passes.
 
+Implementation status (2026-12-16): the consent gate
+(`src/membrane/host/tier2-policy-pack.mjs`), the minimal `membrane approve` /
+`membrane inspect` CLI (`src/membrane/cli/`, `scripts/cli/`), both sandbox
+launchers with normalized evidence harnesses
+(`src/membrane/tier2/linux-bwrap.mjs` + `scripts/tier2/linux-evidence.mjs`;
+`runtime/tier2-appcontainer/` + `scripts/tier2/windows-evidence.mjs`), and the
+host mediation consumption for egress, secrets, and UI frames
+(`src/membrane/host/tier2-mediation.mjs`, `tier2-ui-mediation.mjs`) are merged.
+Both harnesses pass all nine normalized `TIER2-*` scenarios for their
+checked-in payload probes: Windows 11 x64 unprivileged, and Ubuntu 24.04 x64
+under `sudo` with `supervisorUid: 0` recorded in every report (the retained
+CI kernel denies unprivileged bubblewrap user-namespace creation and loopback
+setup — measured, §4.1 — so unprivileged Linux launch remains `not-run`).
+These are harness results only: no Tier 2 guest compatibility, supported-host,
+or production confinement claim exists; real public egress and real renderer
+surfaces remain `not-run`; `membrane trace` and `membrane quarantine` are
+future slices.
+
 ## 1. Purpose and boundary
 
 Tier 2 guests are native-bound plugins: their entry code requires native
