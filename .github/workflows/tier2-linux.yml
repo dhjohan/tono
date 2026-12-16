@@ -39,15 +39,21 @@ jobs:
         run: |
           set +e
           mkdir -p /tmp/t2guest && echo hi > /tmp/t2guest/marker.txt
-          echo "== v1 unshares only =="
-          bwrap --unshare-user --unshare-pid --unshare-ipc --unshare-uts --ro-bind /usr /usr -- /usr/bin/true; echo "exit=$?"
-          echo "== v2 + die-with-parent/new-session =="
-          bwrap --die-with-parent --new-session --unshare-user --unshare-pid --unshare-ipc --unshare-uts --ro-bind /usr /usr -- /usr/bin/true; echo "exit=$?"
-          echo "== v3 + clearenv/setenv =="
-          bwrap --die-with-parent --new-session --unshare-user --unshare-pid --unshare-ipc --unshare-uts --clearenv --setenv PATH /usr/bin:/bin --ro-bind /usr /usr -- /usr/bin/true; echo "exit=$?"
-          echo "== v4 + symlinks/tmpfs/proc/dev =="
-          bwrap --die-with-parent --new-session --unshare-user --unshare-pid --unshare-ipc --unshare-uts --clearenv --setenv PATH /usr/bin:/bin --ro-bind /usr /usr --symlink usr/lib /lib --symlink usr/lib64 /lib64 --symlink usr/bin /bin --symlink usr/sbin /sbin --tmpfs /etc --ro-bind-try /etc/ld.so.cache /etc/ld.so.cache --ro-bind-try /etc/alternatives /etc/alternatives --proc /proc --dev /dev --tmpfs /tmp --ro-bind /tmp/t2guest /guest --chdir /guest -- /usr/bin/cat /guest/marker.txt; echo "exit=$?"
-          echo "== v5 + prlimit argv =="
-          bwrap --die-with-parent --new-session --unshare-user --unshare-pid --unshare-ipc --unshare-uts --clearenv --setenv PATH /usr/bin:/bin --ro-bind /usr /usr --symlink usr/lib /lib --symlink usr/lib64 /lib64 --symlink usr/bin /bin --symlink usr/sbin /sbin --tmpfs /etc --ro-bind-try /etc/ld.so.cache /etc/ld.so.cache --ro-bind-try /etc/alternatives /etc/alternatives --proc /proc --dev /dev --tmpfs /tmp --ro-bind /tmp/t2guest /guest --chdir /guest -- /usr/bin/prlimit --nofile=1024 --nproc=64 -- /usr/bin/cat /guest/marker.txt; echo "exit=$?"
+          echo "== A user+net =="
+          bwrap --unshare-user --unshare-net --ro-bind /usr /usr -- /usr/bin/true; echo "exit=$?"
+          echo "== B user only =="
+          bwrap --unshare-user --ro-bind /usr /usr -- /usr/bin/true; echo "exit=$?"
+          echo "== C user+pid =="
+          bwrap --unshare-user --unshare-pid --ro-bind /usr /usr -- /usr/bin/true; echo "exit=$?"
+          echo "== D user+ipc =="
+          bwrap --unshare-user --unshare-ipc --ro-bind /usr /usr -- /usr/bin/true; echo "exit=$?"
+          echo "== E user+uts =="
+          bwrap --unshare-user --unshare-uts --ro-bind /usr /usr -- /usr/bin/true; echo "exit=$?"
+          echo "== F user+pid+net =="
+          bwrap --unshare-user --unshare-pid --unshare-net --ro-bind /usr /usr -- /usr/bin/true; echo "exit=$?"
+          echo "== G user+pid+ipc+uts+net =="
+          bwrap --unshare-user --unshare-pid --unshare-ipc --unshare-uts --unshare-net --ro-bind /usr /usr -- /usr/bin/true; echo "exit=$?"
+          echo "== H sudo full =="
+          sudo -n bwrap --unshare-user --unshare-pid --unshare-net --unshare-ipc --unshare-uts --ro-bind /usr /usr --symlink usr/lib /lib --symlink usr/lib64 /lib64 --tmpfs /etc --proc /proc --dev /dev --tmpfs /tmp --ro-bind /tmp/t2guest /guest --chdir /guest -- /usr/bin/cat /guest/marker.txt; echo "exit=$?"
       - name: Run Tier 2 Linux sandbox evidence
         run: npm run tier2:linux
