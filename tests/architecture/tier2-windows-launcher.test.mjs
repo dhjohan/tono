@@ -24,7 +24,9 @@ test('the Windows Tier 2 launcher is a dependency-free AppContainer boundary', (
   assert.match(launcher, /PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES/);
   assert.match(launcher, /CreateJobObjectW/);
   assert.match(launcher, /JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE/);
-  assert.match(launcher, /AssignProcessToJobObject/);
+  assert.match(launcher, /PROC_THREAD_ATTRIBUTE_JOB_LIST/);
+  assert.match(launcher, /PROC_THREAD_ATTRIBUTE_HANDLE_LIST/);
+  assert.match(launcher, /GetNamedSecurityInfoW/);
   assert.match(launcher, /scrub_own_environment/);
   assert.match(launcher, /SYSTEM_ENV_KEYS/);
   assert.match(launcher, /TIER2_HOST_SENTINEL/);
