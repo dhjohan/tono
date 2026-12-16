@@ -26,6 +26,9 @@ npm run check:ci             # complete required local verification
 npm run kernel:quickjs       # QuickJS direct baselines and admitted runtime evidence
 npm run kernel:wasmtime      # build the pinned Rust daemon and run Wasmtime evidence
 npm run kernel:parity        # compare normalized decisions/effects across both kernels
+npm run membrane -- approve --manifest <path> --entry <path> --lock <path> --approval-id <id>
+npm run membrane -- inspect --manifest <path> --entry <path> --lock <path>
+npm run tier2:linux          # Tier 2 bubblewrap+seccomp evidence (Ubuntu 24.04 x64 only; unsupported elsewhere)
 cargo fmt --manifest-path runtime/wasmtime-daemon/Cargo.toml -- --check
 cargo clippy --locked --manifest-path runtime/wasmtime-daemon/Cargo.toml --all-targets -- -D warnings
 cargo test --locked --manifest-path runtime/wasmtime-daemon/Cargo.toml

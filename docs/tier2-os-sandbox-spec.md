@@ -164,15 +164,29 @@ Common requirements for every backend:
 - Pinned backend: bubblewrap upstream `0.9.0` as shipped by Ubuntu 24.04
   (`0.9.0-1ubuntu1`); `bwrap --version` must begin `bubblewrap 0.9.0` or
   admission fails. The full version string is recorded in evidence.
-- Namespace isolation: new user, mount, PID, IPC, UTS, and network namespaces;
-  `--die-with-parent` and a new session so the guest cannot outlive or signal
-  the wrapper session.
+- Namespace isolation: new user, mount, PID, IPC, UTS, and network
+  namespaces; `--die-with-parent` and a new session so the guest cannot
+  outlive or signal the wrapper session. (Measured constraint, retained
+  Ubuntu 24.04 CI kernel with
+  `kernel.apparmor_restrict_unprivileged_userns=1`, 2026-12-16: unprivileged
+  bubblewrap user-namespace creation is denied (`setting up uid map:
+Permission denied`) except in combination with network-namespace unshare,
+  and loopback setup inside the new network namespace is then denied
+  (`RTM_NEWADDR`). Either failure aborts the launch before the guest runs —
+  fail-closed. The CI evidence job therefore executes the identical launcher
+  under `sudo` and records the supervisor uid in every report; unprivileged
+  Tier 2 launch on Ubuntu 24.04 remains `not-run` until evidenced on a
+  kernel that permits it. Guest confinement mechanisms are unaffected by
+  the supervisor's uid.)
 - Filesystem: read-only bind of the system directories the runtime needs,
   read-only bind of the approved guest directory at a fixed in-sandbox path,
   tmpfs `/tmp`, minimal `/proc` and `/dev`. No host home bind.
-- Network: the network namespace has no connectivity in the first slice. Host
-  mediation (§8) is the only future network path; a guest socket is never a
-  capability.
+- Network: denied twice. The network namespace has no connectivity beyond
+  loopback, and socket creation is denied outright by the seccomp filter
+  (the whole socket family, including unix and abstract-namespace sockets,
+  is absent from the allowlist), so the guest has no network path in the
+  first slice. Host mediation (§8) is the only future network path; a guest
+  socket is never a capability.
 - Seccomp: default-deny filter (`SECCOMP_RET_ERRNO` `EPERM`) built by the
   wrapper for x86-64, allowing only the syscalls the pinned runtime entry
   needs. An architecture mismatch fails closed.
@@ -187,10 +201,16 @@ Common requirements for every backend:
   a changed plugin or profile maps to a different profile. No broad
   capabilities are granted in the first slice (no internet client, no
   documents/pictures/music/video libraries, no removable storage).
-- The process is created from the AppContainer token with only bounded
-  standard handles inherited, an explicit scrubbed environment block, and a
-  Job Object carrying active-process, memory, and CPU limits and
-  kill-on-close semantics. Termination is awaited and exit observed.
+- The process is created with the container SID supplied via the
+  security-capabilities thread attribute, only bounded standard handles
+  inherited, and a Job Object carrying active-process, memory, and CPU
+  limits and kill-on-close semantics. Termination is awaited and exit
+  observed. The environment is scrubbed launcher-side (allowlisted system
+  variables only) and the child is created with a NULL environment block:
+  measured on the retained targets, an explicit block fails creation with
+  `ERROR_ENVVAR_NOT_FOUND` under the capabilities attribute, while the NULL
+  block inherits the launcher's scrubbed set with OS profile redirections
+  applied (`LOCALAPPDATA`/`TEMP`/`TMP`).
 - Filesystem access is limited by AppContainer ACLs to the sandbox root and
   system locations the runtime needs; host profile paths are unreachable.
 - Windows evidence stands alone: until the Windows suite passes, Windows Tier 2

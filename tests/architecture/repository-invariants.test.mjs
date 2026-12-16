@@ -120,7 +120,12 @@ test('membrane modules use isolation primitives only at reviewed kernel boundari
     'src/membrane/kernel/quickjs/backend.mjs',
     'src/membrane/kernel/quickjs/worker.mjs',
   ]);
-  const childProcessAllowlist = new Set(['src/membrane/kernel/wasmtime/backend.mjs']);
+  const childProcessAllowlist = new Set([
+    'src/membrane/kernel/wasmtime/backend.mjs',
+    // Tier 2 Linux bubblewrap launcher (ADR 0005): the only Tier 2 subprocess
+    // spawn path; all other membrane sources remain child_process-free.
+    'src/membrane/tier2/linux-bwrap.mjs',
+  ]);
   const forbiddenImports = [
     'node:vm',
     'node:worker_threads',
