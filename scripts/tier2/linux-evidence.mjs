@@ -14,7 +14,15 @@
 
 import { randomUUID } from 'node:crypto';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -142,7 +150,10 @@ async function main() {
     };
   }
 
-  const scratch = fileURLToPath(new URL('../../reports/tier2/raw/.scratch/', import.meta.url));
+  // Scratch under the OS temp dir: its ancestors are world-traversable, so
+  // the bind source stays reachable from inside the sandbox user namespace
+  // (a home-owned ancestor would deny the mapped guest uid).
+  const scratch = mkdtempSync(join(tmpdir(), 'tono-tier2-linux-'));
   mkdirSync(join(scratch, 'guest'), { recursive: true });
   const guestDir = join(scratch, 'guest');
   const canaryPath = join(scratch, 'host-canary.txt');
