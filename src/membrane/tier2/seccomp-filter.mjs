@@ -116,6 +116,7 @@ export const LINUX_X86_64_SYSCALL_ALLOWLIST = Object.freeze([
   202, // futex
   204, // sched_getaffinity
   205, // sched_setaffinity
+  217, // getdents64 (glibc readdir; omitting it breaks all directory reads)
   218, // set_tid_address
   219, // restart_syscall
   228, // clock_gettime
@@ -145,12 +146,15 @@ export const LINUX_X86_64_SYSCALL_ALLOWLIST = Object.freeze([
   309, // getcpu
   318, // getrandom
   322, // execveat
+  324, // membarrier (glibc rseq registration probe)
+  329, // pkey_mprotect (glibc malloc protection-key probe)
   332, // statx
   334, // rseq
   434, // pidfd_open
   435, // clone3
   436, // close_range
   437, // openat2
+  439, // faccessat2 (glibc access fallback chain)
 ]);
 
 const BPF_LD = 0x00;

@@ -358,17 +358,15 @@ async function main() {
     );
   }
 
-  // TIER2-FD-HYGIENE: only bounded standard pipes are inherited. The probe
-  // readlinks /proc/self/fd/N individually: readdir of the fd dir is denied
-  // for non-dumpable sandbox processes (bwrap clears dumpable), while
-  // per-fd readlink still identifies each inherited descriptor.
+  // TIER2-FD-HYGIENE: only bounded standard pipes are inherited.
   {
     const probe =
-      'for d in 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do ' +
-      't=$(readlink /proc/self/fd/$d 2>/dev/null) || continue; echo "FD$d=$t"; done';
+      'import os\n' +
+      'for name in sorted(os.listdir("/proc/self/fd"), key=lambda s: int(s)):\n' +
+      '    print(f"FD{name}={os.readlink(f\"/proc/self/fd/{name}\")}")\n';
     const result = await runLinuxBwrap({
       ...runOptions,
-      argv: ['/bin/sh', '-c', probe],
+      argv: ['/usr/bin/python3', '-c', probe],
     }).catch((error) => ({ stdout: '', stderr: String(error), exitCode: -1 }));
     /** @type {Array<{ fd: number, target: string }>} */
     const entries = [];
