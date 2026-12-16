@@ -34,5 +34,20 @@ jobs:
           sudo apt-get install -y --no-install-recommends bubblewrap
           bwrap --version
           bwrap --version | grep -qx 'bubblewrap 0.9.0'
+      - name: Diagnose bubblewrap argument bisect (temporary)
+        continue-on-error: true
+        run: |
+          set +e
+          mkdir -p /tmp/t2guest && echo hi > /tmp/t2guest/marker.txt
+          echo "== v1 unshares only =="
+          bwrap --unshare-user --unshare-pid --unshare-ipc --unshare-uts --ro-bind /usr /usr -- /usr/bin/true; echo "exit=$?"
+          echo "== v2 + die-with-parent/new-session =="
+          bwrap --die-with-parent --new-session --unshare-user --unshare-pid --unshare-ipc --unshare-uts --ro-bind /usr /usr -- /usr/bin/true; echo "exit=$?"
+          echo "== v3 + clearenv/setenv =="
+          bwrap --die-with-parent --new-session --unshare-user --unshare-pid --unshare-ipc --unshare-uts --clearenv --setenv PATH /usr/bin:/bin --ro-bind /usr /usr -- /usr/bin/true; echo "exit=$?"
+          echo "== v4 + symlinks/tmpfs/proc/dev =="
+          bwrap --die-with-parent --new-session --unshare-user --unshare-pid --unshare-ipc --unshare-uts --clearenv --setenv PATH /usr/bin:/bin --ro-bind /usr /usr --symlink usr/lib /lib --symlink usr/lib64 /lib64 --symlink usr/bin /bin --symlink usr/sbin /sbin --tmpfs /etc --ro-bind-try /etc/ld.so.cache /etc/ld.so.cache --ro-bind-try /etc/alternatives /etc/alternatives --proc /proc --dev /dev --tmpfs /tmp --ro-bind /tmp/t2guest /guest --chdir /guest -- /usr/bin/cat /guest/marker.txt; echo "exit=$?"
+          echo "== v5 + prlimit argv =="
+          bwrap --die-with-parent --new-session --unshare-user --unshare-pid --unshare-ipc --unshare-uts --clearenv --setenv PATH /usr/bin:/bin --ro-bind /usr /usr --symlink usr/lib /lib --symlink usr/lib64 /lib64 --symlink usr/bin /bin --symlink usr/sbin /sbin --tmpfs /etc --ro-bind-try /etc/ld.so.cache /etc/ld.so.cache --ro-bind-try /etc/alternatives /etc/alternatives --proc /proc --dev /dev --tmpfs /tmp --ro-bind /tmp/t2guest /guest --chdir /guest -- /usr/bin/prlimit --nofile=1024 --nproc=64 -- /usr/bin/cat /guest/marker.txt; echo "exit=$?"
       - name: Run Tier 2 Linux sandbox evidence
         run: npm run tier2:linux
