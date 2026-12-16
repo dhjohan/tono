@@ -12,7 +12,11 @@
 
 import { auditGuestBundle } from '../audit/static-audit.mjs';
 import { runMountPreflight } from '../audit/mount-preflight.mjs';
-import { computeTier2PolicyDigest, selectSandboxProfile } from '../host/tier2-policy-pack.mjs';
+import {
+  assertTier2PackTier,
+  computeTier2PolicyDigest,
+  selectSandboxProfile,
+} from '../host/tier2-policy-pack.mjs';
 import {
   parseLockfileJson,
   validateLockEntry,
@@ -25,7 +29,6 @@ import {
   parseManifestJson,
   validateManifest,
 } from '../manifest/manifest-schema.mjs';
-import { tierMismatchFail } from '../schema-error.mjs';
 
 /**
  * @typedef {Object} Tier2ApprovalSummary
@@ -44,26 +47,6 @@ import { tierMismatchFail } from '../schema-error.mjs';
  */
 
 /**
- * Require the Tier 2 pack conditions on tier evidence: a declared Tier 2
- * manifest whose audit classification also demands Tier 2. A weaker declared
- * tier is already refused by the audit (`E_TIER_MISMATCH`); this refuses the
- * remaining non-Tier-2 declarations for the Tier 2 approval path.
- *
- * @param {number} declaredTier
- * @param {number} requiredTier
- * @returns {void}
- */
-function requireTier2(declaredTier, requiredTier) {
-  if (declaredTier !== 2 || requiredTier !== 2) {
-    throw tierMismatchFail(
-      'declared tier',
-      'tier 2 for the Tier 2 approval pack',
-      `declared tier ${declaredTier}, required tier ${requiredTier}`,
-    );
-  }
-}
-
-/**
  * Build and validate the replacement lock entry for one Tier 2 manifest from
  * its exact bytes. Entry integrity, audit blockers, and tier mismatch fail
  * closed with the existing structured codes before any entry exists.
@@ -79,7 +62,7 @@ function requireTier2(declaredTier, requiredTier) {
 export function buildTier2LockEntry(input) {
   const manifest = validateManifest(parseManifestJson(input.manifestText));
   const audit = auditGuestBundle({ manifest, entryBytes: input.entryBytes });
-  requireTier2(manifest.tier, audit.tier.requiredTier);
+  assertTier2PackTier(manifest.tier, audit.tier.requiredTier);
 
   const entry = validateLockEntry({
     pluginId: manifest.pluginId,
@@ -201,7 +184,7 @@ export function inspectTier2(input) {
     manifest: preflight.manifest,
     entryBytes: input.entryBytes,
   });
-  requireTier2(preflight.tier, audit.tier.requiredTier);
+  assertTier2PackTier(preflight.tier, audit.tier.requiredTier);
   const sandboxProfile = selectSandboxProfile(input.platform);
   const approvalId = /** @type {string} */ (preflight.lockEntry.approvalId);
 
