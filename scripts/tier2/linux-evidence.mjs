@@ -428,6 +428,12 @@ if (outcome.report !== null) {
   process.stdout.write(
     `tier2-linux status=${outcome.report.status} cases=${cases.map((c) => `${c.caseId}:${c.status}`).join(' ')}\n`,
   );
+  for (const entry of cases) {
+    const detail = /** @type {{ detail?: string }} */ (entry).detail;
+    if (typeof detail === 'string') {
+      process.stdout.write(`  ${entry.caseId} ${entry.status}: ${detail}\n`);
+    }
+  }
   process.stdout.write(`report: ${reportPath}\n`);
   if (!existsSync(reportPath)) {
     process.exitCode = 1;
