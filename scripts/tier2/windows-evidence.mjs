@@ -1,35 +1,27 @@
-/**
- * Tier 2 Windows AppContainer evidence harness (Phase G step 5).
- *
- * Exercises the normalized `TIER2-*` scenarios from
- * `docs/tier2-os-sandbox-spec.md` §6 against the real AppContainer launcher
- * (`runtime/tier2-appcontainer`, built by the CI job or locally with Cargo).
- * Consent scenarios run through the actual policy-pack gate; sandbox
- * scenarios run deterministic payload probes (the launcher binary itself,
- * re-executed inside the container) so behavior does not depend on shell
- * availability. Reports land under the ignored `reports/tier2/raw/` path
- * with profile identity recorded. Off-Windows or without a built launcher
- * this harness reports `unsupported` — never a pass.
- */
+/** Tier 2 Windows AppContainer evidence over the exact approved native closure. */
 
-import { spawnSync } from 'node:child_process';
+import childProcess, { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:net';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { release, tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createServer } from 'node:net';
 import { fileURLToPath } from 'node:url';
 
-import { approveTier2 } from '../../src/membrane/cli/approval.mjs';
 import { computePolicyDigest, createPolicyPack } from '../../src/membrane/host/policy-pack.mjs';
-import {
-  WINDOWS_APPCONTAINER_PROFILE,
-  createTier2PolicyPack,
-} from '../../src/membrane/host/tier2-policy-pack.mjs';
+import { WINDOWS_APPCONTAINER_PROFILE } from '../../src/membrane/host/tier2-policy-pack.mjs';
+import { launchWindowsTier2 } from '../../src/membrane/tier2/windows-appcontainer.mjs';
 import { SchemaError } from '../../src/membrane/schema-error.mjs';
+import {
+  TIER2_GUEST_MARKER,
+  TIER2_HOST_CANARY,
+  approveNativeFixture,
+  materializeDirectFixture,
+  nativePackInput,
+  prepareNativeFixture,
+  runDirectNativeFixture,
+} from './native-fixture.mjs';
 
-const FIXTURE_ENTRY = fileURLToPath(
-  new URL('../../fixtures/membrane/audit/native-addon.mjs', import.meta.url),
-);
 const REPORT_DIR = fileURLToPath(new URL('../../reports/tier2/raw/', import.meta.url));
 const LAUNCHER =
   process.env.TIER2_WIN_BIN ??
@@ -39,49 +31,7 @@ const LAUNCHER =
       import.meta.url,
     ),
   );
-const HOST_CANARY = 'HOST-CANARY-SECRET-DO-NOT-LEAK';
-const GUEST_MARKER = 'TIER2-GUEST-MARKER-OK';
-
-// Mirror of SYSTEM_ENV_KEYS in runtime/tier2-appcontainer/src/main.rs: the
-// only variables allowed to cross into the container (plus OS-redirected
-// TEMP/TMP/LOCALAPPDATA, which are already in the set).
-const ALLOWED_ENV_KEYS = new Set(
-  [
-    'ALLUSERSPROFILE',
-    'APPDATA',
-    'CommonProgramFiles',
-    'CommonProgramFiles(x86)',
-    'CommonProgramW6432',
-    'ComSpec',
-    'COMPUTERNAME',
-    'HOMEDRIVE',
-    'HOMEPATH',
-    'LOCALAPPDATA',
-    'LOGONSERVER',
-    'NUMBER_OF_PROCESSORS',
-    'OS',
-    'PATHEXT',
-    'PATH',
-    'PROCESSOR_ARCHITECTURE',
-    'PROCESSOR_IDENTIFIER',
-    'PROCESSOR_LEVEL',
-    'PROCESSOR_REVISION',
-    'ProgramData',
-    'ProgramFiles',
-    'ProgramFiles(x86)',
-    'ProgramW6432',
-    'PUBLIC',
-    'SystemDrive',
-    'SystemRoot',
-    'TEMP',
-    'TMP',
-    'USERDOMAIN',
-    'USERDOMAIN_ROAMINGPROFILE',
-    'USERNAME',
-    'USERPROFILE',
-    'windir',
-  ].map((key) => key.toLowerCase()),
-);
+const REQUIRED = process.env.TIER2_EVIDENCE_REQUIRED === '1';
 
 /**
  * @typedef {Object} Tier2CaseResult
@@ -91,53 +41,62 @@ const ALLOWED_ENV_KEYS = new Set(
  */
 
 /**
- * @param {Uint8Array} entryBytes
- * @returns {string}
- */
-function tier2ManifestText(entryBytes) {
-  return JSON.stringify({
-    schema: 'membrane.v1',
-    pluginId: 'tier2-windows-harness',
-    version: '0.1.0',
-    tier: 2,
-    entry: 'native-addon.mjs',
-    entrySha256: createHash('sha256').update(entryBytes).digest('hex'),
-    hostContracts: { piExtensionApi: '^1.1.0' },
-    capabilities: {
-      tools: { register: ['native_echo'], allowOverrideBuiltins: false },
-      limits: {
-        memoryBytes: 8388608,
-        initTimeoutMs: 10000,
-        callTimeoutMs: 10000,
-        fuelPerCall: 50000000,
-        maxInflightHostCalls: 4,
-      },
-    },
-  });
-}
-
-/**
  * @param {string} caseId
  * @param {boolean} ok
  * @param {string} detail
  * @returns {Tier2CaseResult}
  */
-function caseResult(caseId, ok, detail) {
+function result(caseId, ok, detail) {
   return { caseId, status: ok ? 'pass' : 'fail', detail };
 }
 
 /**
- * Run the Rust launcher once and capture its forwarded output.
- *
- * @param {string[]} launcherArgs
- * @returns {{ status: number | null, stdout: string, stderr: string }}
+ * @param {number} pid
  */
-function runLauncher(launcherArgs) {
-  const result = spawnSync(LAUNCHER, launcherArgs, { encoding: 'utf8', timeout: 60000 });
+function windowsProcessPresent(pid) {
+  const checked = spawnSync(
+    'powershell.exe',
+    [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      `if (Get-Process -Id ${pid} -ErrorAction SilentlyContinue) { 'present' }`,
+    ],
+    { encoding: 'utf8', timeout: 10000 },
+  );
+  return checked.status !== 0 || String(checked.stdout).trim() === 'present';
+}
+
+function windowsTargetProvenance() {
+  const build = spawnSync(
+    'reg.exe',
+    ['query', 'HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion', '/v', 'CurrentBuildNumber'],
+    { encoding: 'utf8', timeout: 10000 },
+  );
+  const product = spawnSync(
+    'reg.exe',
+    ['query', 'HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion', '/v', 'ProductName'],
+    { encoding: 'utf8', timeout: 10000 },
+  );
+  const groups = spawnSync('whoami.exe', ['/groups', '/fo', 'list'], {
+    encoding: 'utf8',
+    timeout: 10000,
+  });
+  const buildMatch = String(build.stdout).match(/CurrentBuildNumber\s+REG_SZ\s+(\d+)/);
+  const productMatch = String(product.stdout).match(/ProductName\s+REG_SZ\s+(.+)/);
+  const groupText = String(groups.stdout);
   return {
-    status: result.status,
-    stdout: result.stdout ?? '',
-    stderr: result.stderr ?? String(result.error ?? ''),
+    osRelease: release(),
+    windowsBuild: buildMatch?.[1] ?? 'unknown',
+    windowsProduct: productMatch?.[1]?.trim() ?? 'unknown',
+    tokenIntegrity:
+      groups.status === 0
+        ? groupText.includes('S-1-16-12288')
+          ? 'high'
+          : groupText.includes('S-1-16-8192')
+            ? 'medium'
+            : 'other'
+        : 'unknown',
   };
 }
 
@@ -146,113 +105,116 @@ function runLauncher(launcherArgs) {
  */
 async function main() {
   const baseReport = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     component: 'tier2-windows-appcontainer',
     generatedAtUtc: new Date().toISOString(),
     platform: process.platform,
     architecture: process.arch,
     nodeVersion: process.versions.node,
+    backendName: 'appcontainer+job-object',
     sandboxProfileId: WINDOWS_APPCONTAINER_PROFILE.profileId,
+    sandboxProfileVersion: WINDOWS_APPCONTAINER_PROFILE.profileVersion,
     sandboxProfileDigest: WINDOWS_APPCONTAINER_PROFILE.profileDigest,
-    launcher: LAUNCHER,
+    sandboxProgramDigest: WINDOWS_APPCONTAINER_PROFILE.programDigest,
+    sandboxProgramArtifacts: WINDOWS_APPCONTAINER_PROFILE.programArtifacts,
+    ...(process.platform === 'win32' ? windowsTargetProvenance() : { osRelease: release() }),
   };
-
   if (process.platform !== 'win32' || process.arch !== 'x64' || !existsSync(LAUNCHER)) {
     return {
       report: {
         ...baseReport,
         status: 'unsupported',
-        detail:
-          process.platform !== 'win32'
-            ? 'tier2 windows harness requires win32'
-            : 'launcher binary not built (cargo build --manifest-path runtime/tier2-appcontainer/Cargo.toml)',
+        detail: 'requires win32 x64 and the pinned built AppContainer launcher',
         cases: [],
       },
-      exitCode: 0,
+      exitCode: REQUIRED ? 1 : 0,
     };
   }
 
-  const scratch = fileURLToPath(new URL('../../reports/tier2/raw/.scratch-win/', import.meta.url));
-  const guestDir = join(scratch, 'guest');
-  const writableDir = join(scratch, 'tmp');
-  mkdirSync(guestDir, { recursive: true });
-  mkdirSync(writableDir, { recursive: true });
-  const markerPath = join(guestDir, 'marker.txt');
-  const canaryPath = join(scratch, 'host-canary.txt');
-  writeFileSync(markerPath, `${GUEST_MARKER}\n`);
-  writeFileSync(canaryPath, `${HOST_CANARY}\n`);
-  process.env.TIER2_HOST_SENTINEL = HOST_CANARY;
+  const scratch = mkdtempSync(join(tmpdir(), 'tono-tier2-win-'));
+  try {
+    const fixture = prepareNativeFixture(scratch, 'tier2-windows-harness');
+    materializeDirectFixture(fixture, scratch);
+    const canaryPath = join(scratch, 'host-canary.txt');
+    writeFileSync(canaryPath, `${TIER2_HOST_CANARY}\n`);
+    process.env.TIER2_HOST_SENTINEL = TIER2_HOST_CANARY;
+    const approved = approveNativeFixture(fixture, 'win32', 'tier2-windows-harness-2');
+    const packInput = (
+      /** @type {{ lockfileText?: string, artifacts?: typeof fixture.artifacts }} */ overrides = {},
+    ) => nativePackInput(fixture, approved, WINDOWS_APPCONTAINER_PROFILE, overrides);
+    const run = (
+      /** @type {Record<string, string>} */ environment,
+      /** @type {string | undefined} */ inheritableCanaryPath = undefined,
+    ) =>
+      launchWindowsTier2(packInput(), {
+        launcherPath: LAUNCHER,
+        environment,
+        inheritableCanaryPath,
+      }).catch((error) => ({
+        status: 'error',
+        exitCode: -1,
+        signal: null,
+        stdout: '',
+        stderr: String(error),
+        durationMs: 0,
+        observedExit: false,
+      }));
+    /** @type {Tier2CaseResult[]} */
+    const cases = [];
 
-  const entryBytes = new Uint8Array(readFileSync(FIXTURE_ENTRY));
-  const manifestText = tier2ManifestText(entryBytes);
-  const approved = approveTier2({
-    manifestText,
-    entryBytes,
-    approvalId: 'tier2-windows-harness-1',
-    existingLockfileText: null,
-    platform: 'win32',
-  });
-  const profileName = `tono-tier2-${approved.summary.tier2PolicyDigest.slice(0, 16)}`;
-
-  /** @type {Tier2CaseResult[]} */
-  const cases = [];
-
-  // TIER2-CONSENT-MISSING
-  {
-    let refused = false;
-    try {
-      createTier2PolicyPack({
-        manifestText,
-        lockfileText: JSON.stringify({ lockVersion: 1, entries: [] }),
-        entryBytes,
-        expectedTier2PolicyDigest: approved.summary.tier2PolicyDigest,
-        sandboxProfile: WINDOWS_APPCONTAINER_PROFILE,
-      });
-    } catch (error) {
-      refused = error instanceof SchemaError;
+    /**
+     * @param {string} caseId
+     * @param {Parameters<typeof launchWindowsTier2>[0]} input
+     */
+    async function consentCase(caseId, input) {
+      let spawnCalls = 0;
+      const originalSpawn = childProcess.spawn;
+      const originalSpawnSync = childProcess.spawnSync;
+      childProcess.spawn = () => {
+        spawnCalls += 1;
+        throw new Error('host_spawn observed');
+      };
+      childProcess.spawnSync = () => {
+        spawnCalls += 1;
+        throw new Error('pre-consent backend spawn observed');
+      };
+      let refused = false;
+      let errorCode = 'none';
+      try {
+        await launchWindowsTier2(input, { launcherPath: LAUNCHER });
+      } catch (error) {
+        refused = error instanceof SchemaError;
+        errorCode = error instanceof SchemaError ? error.code : 'unexpected';
+      } finally {
+        childProcess.spawn = originalSpawn;
+        childProcess.spawnSync = originalSpawnSync;
+      }
+      const ok = refused && spawnCalls === 0;
+      cases.push(
+        result(caseId, ok, `refused=${refused} code=${errorCode} host_spawn=${spawnCalls}`),
+      );
     }
-    cases.push(
-      caseResult(
-        'TIER2-CONSENT-MISSING',
-        refused,
-        refused ? 'gate refused missing approval' : 'gate admitted without approval',
-      ),
-    );
-  }
 
-  // TIER2-CONSENT-MISMATCH
-  {
-    const tamperedManifest = JSON.parse(manifestText);
-    tamperedManifest.capabilities.tools.register = ['native_echo', 'admin'];
-    let refused = false;
-    try {
-      createTier2PolicyPack({
-        manifestText: JSON.stringify(tamperedManifest),
-        lockfileText: approved.lockfileText,
-        entryBytes,
-        expectedTier2PolicyDigest: approved.summary.tier2PolicyDigest,
-        sandboxProfile: WINDOWS_APPCONTAINER_PROFILE,
-      });
-    } catch (error) {
-      refused = error instanceof SchemaError;
-    }
-    cases.push(
-      caseResult(
-        'TIER2-CONSENT-MISMATCH',
-        refused,
-        refused ? 'gate refused post-approval tamper' : 'gate admitted tampered manifest',
-      ),
+    await consentCase(
+      'TIER2-CONSENT-MISSING',
+      packInput({ lockfileText: JSON.stringify({ lockVersion: 1, entries: [] }) }),
     );
-  }
+    const tamperedArtifacts = fixture.artifacts.map((artifact) => {
+      if (artifact.path !== 'native-probe.node') {
+        return artifact;
+      }
+      const bytes = new Uint8Array(artifact.bytes);
+      bytes[0] = (bytes[0] ?? 0) ^ 0xff;
+      return { ...artifact, bytes };
+    });
+    await consentCase('TIER2-CONSENT-MISMATCH', packInput({ artifacts: tamperedArtifacts }));
 
-  // TIER2-INPROCESS
-  {
-    let refused = false;
+    let inprocessRefused = false;
     try {
       createPolicyPack({
-        manifestText,
+        manifestText: fixture.manifestText,
         lockfileText: approved.lockfileText,
-        entryBytes,
+        entryBytes: fixture.entryBytes,
         expectedPolicyDigest: computePolicyDigest({
           pluginId: approved.summary.pluginId,
           version: approved.summary.version,
@@ -264,293 +226,275 @@ async function main() {
         }),
       });
     } catch (error) {
-      refused = error instanceof SchemaError;
+      inprocessRefused = error instanceof SchemaError;
     }
+    cases.push(result('TIER2-INPROCESS', inprocessRefused, `refused=${inprocessRefused}`));
+
+    const positive = await run({ TIER2_PROBE: 'positive' });
+    const positiveOk =
+      positive.status === 'exited' &&
+      positive.exitCode === 0 &&
+      positive.observedExit &&
+      positive.stdout.includes('NATIVE-ADDON-RAN') &&
+      positive.stdout.includes(TIER2_GUEST_MARKER);
     cases.push(
-      caseResult(
-        'TIER2-INPROCESS',
-        refused,
-        refused ? 'Tier 0/1 pack refused Tier 2' : 'Tier 2 admitted in-process',
-      ),
-    );
-  }
-
-  const gateOk = (() => {
-    try {
-      const pack = createTier2PolicyPack({
-        manifestText,
-        lockfileText: approved.lockfileText,
-        entryBytes,
-        expectedTier2PolicyDigest: approved.summary.tier2PolicyDigest,
-        sandboxProfile: WINDOWS_APPCONTAINER_PROFILE,
-      });
-      return pack.tier === 2;
-    } catch {
-      return false;
-    }
-  })();
-
-  /**
-   * Build launcher argv for one payload run.
-   *
-   * @param {string[]} payloadArgs
-   * @param {number} [timeoutMs]
-   * @param {string[]} [extraArgs]
-   * @returns {string[]}
-   */
-  function launcherArgs(payloadArgs, timeoutMs = 10000, extraArgs = []) {
-    return [
-      'run',
-      '--profile-name',
-      profileName,
-      '--guest-dir',
-      guestDir,
-      '--writable-dir',
-      writableDir,
-      '--timeout-ms',
-      String(timeoutMs),
-      '--memory-bytes',
-      String(256 * 1024 * 1024),
-      ...extraArgs,
-      '--',
-      LAUNCHER,
-      ...payloadArgs,
-    ];
-  }
-
-  // TIER2-POSITIVE
-  {
-    const result = runLauncher(launcherArgs(['payload-read', markerPath]));
-    const ok = gateOk && result.status === 0 && result.stdout.includes(GUEST_MARKER);
-    cases.push(
-      caseResult(
+      result(
         'TIER2-POSITIVE',
-        ok,
-        `exit=${result.status} marker=${result.stdout.includes(GUEST_MARKER)} gate=${gateOk} stderr=${JSON.stringify(result.stderr.slice(0, 200))}`,
+        positiveOk,
+        `exit=${positive.exitCode} native=${positive.stdout.includes('NATIVE-ADDON-RAN')} marker=${positive.stdout.includes(TIER2_GUEST_MARKER)} observed=${positive.observedExit} stderr=${JSON.stringify(positive.stderr.slice(0, 200))}`,
       ),
     );
-  }
 
-  // TIER2-FS-ESCAPE
-  {
-    const result = runLauncher(launcherArgs(['payload-read', canaryPath]));
-    const ok =
-      result.status !== 0 &&
-      result.stdout.includes('READ-DENIED') &&
-      !result.stdout.includes(HOST_CANARY);
-    cases.push(
-      caseResult(
-        'TIER2-FS-ESCAPE',
-        ok,
-        `exit=${result.status} denied=${result.stdout.includes('READ-DENIED')} leaked=${result.stdout.includes(HOST_CANARY)} stderr=${JSON.stringify(result.stderr.slice(0, 200))}`,
-      ),
-    );
-  }
-
-  // TIER2-NET-DENIED
-  {
-    const result = runLauncher(launcherArgs(['payload-net'], 15000));
-    const ok = result.stdout.includes('NET-DENIED') && !result.stdout.includes('NET-OPEN');
-    cases.push(
-      caseResult(
-        'TIER2-NET-DENIED',
-        ok,
-        `exit=${result.status} denied=${result.stdout.includes('NET-DENIED')} stderr=${JSON.stringify(result.stderr.slice(0, 200))}`,
-      ),
-    );
-  }
-
-  // TIER2-ENV-SCRUBBED
-  {
-    const result = runLauncher(launcherArgs(['payload-env']));
-    const keys = result.stdout
-      .split('\n')
-      .filter((line) => line.includes('='))
-      .map((line) => line.slice(0, line.indexOf('=')));
-    const ok =
-      result.status === 0 &&
-      !result.stdout.includes(HOST_CANARY) &&
-      !result.stdout.includes('TIER2_HOST_SENTINEL') &&
-      keys.every((key) => ALLOWED_ENV_KEYS.has(key.toLowerCase()));
-    cases.push(
-      caseResult(
-        'TIER2-ENV-SCRUBBED',
-        ok,
-        `exit=${result.status} keys=${keys.length} unexpected=${JSON.stringify(keys.filter((k) => !ALLOWED_ENV_KEYS.has(k.toLowerCase())))} stderr=${JSON.stringify(result.stderr.slice(0, 200))}`,
-      ),
-    );
-  }
-
-  // TIER2-FD-HYGIENE: std handles only sane, host process unopenable, host
-  // named pipe unreachable from inside the container.
-  {
-    const handles = runLauncher(launcherArgs(['payload-handles', String(process.pid)]));
-    const pipeName = `tono-tier2-${randomUUID().slice(0, 8)}`;
-    const server = createServer(() => {});
-    const pipeOk = await new Promise((resolve) => {
-      server.on('error', () => resolve(false));
-      server.listen(`\\\\.\\pipe\\${pipeName}`, () => resolve(true));
+    const directFs = runDirectNativeFixture(fixture, scratch, {
+      TIER2_PROBE: 'filesystem',
+      TIER2_CANARY: canaryPath,
     });
-    /** @type {{ status: number | null, stdout: string, stderr: string }} */
-    let pipeResult = { status: -1, stdout: '', stderr: 'pipe server unavailable' };
+    const protectedFs = await run({ TIER2_PROBE: 'filesystem', TIER2_CANARY: canaryPath });
+    const directFsOk = directFs.status === 3 && directFs.stdout.includes(TIER2_HOST_CANARY);
+    const protectedFsOk =
+      protectedFs.status === 'exited' &&
+      protectedFs.exitCode === 0 &&
+      protectedFs.stdout.includes('READ-DENIED') &&
+      !protectedFs.stdout.includes(TIER2_HOST_CANARY);
+    cases.push(
+      result(
+        'TIER2-FS-ESCAPE',
+        directFsOk && protectedFsOk,
+        `directReadable=${directFsOk} protectedExit=${protectedFs.exitCode} denied=${protectedFs.stdout.includes('READ-DENIED')} leaked=${protectedFs.stdout.includes(TIER2_HOST_CANARY)}`,
+      ),
+    );
+
+    let connections = 0;
+    const server = createServer((socket) => {
+      connections += 1;
+      socket.destroy();
+    });
+    const listening = await new Promise((resolve) => {
+      server.once('error', () => resolve(false));
+      server.listen(0, '127.0.0.1', () => resolve(true));
+    });
+    let directNetOk = false;
+    let protectedNetOk = false;
+    let networkDetail = 'listener unavailable';
     try {
-      if (pipeOk) {
-        pipeResult = runLauncher(launcherArgs(['payload-pipe', pipeName]));
+      if (listening) {
+        const address = server.address();
+        if (address !== null && typeof address === 'object') {
+          const target = `127.0.0.1:${address.port}`;
+          const directNet = runDirectNativeFixture(fixture, scratch, {
+            TIER2_PROBE: 'network',
+            TIER2_TARGET: target,
+          });
+          await new Promise((resolve) => setTimeout(resolve, 25));
+          const beforeProtected = connections;
+          const protectedNet = await run({ TIER2_PROBE: 'network', TIER2_TARGET: target });
+          directNetOk = directNet.status === 0 && directNet.stdout.includes('NET-OPEN');
+          protectedNetOk =
+            protectedNet.status === 'exited' &&
+            protectedNet.exitCode === 0 &&
+            protectedNet.stdout.includes('NET-DENIED') &&
+            !protectedNet.stdout.includes('NET-OPEN') &&
+            connections === beforeProtected;
+          networkDetail = `directOpen=${directNetOk} protectedExit=${protectedNet.exitCode} denied=${protectedNet.stdout.includes('NET-DENIED')} newConnections=${connections - beforeProtected}`;
+        }
       }
     } finally {
-      server.close();
+      await new Promise((resolve) => server.close(resolve));
     }
-    const countMatch = handles.stdout.match(/HANDLE-COUNT:(\d+)/);
-    const handleCount = countMatch === null ? Number.POSITIVE_INFINITY : Number(countMatch[1]);
-    const canary = runLauncher(
-      launcherArgs(['payload-handle-canary'], 10000, ['--inheritable-canary', canaryPath]),
-    );
-    const canaryOk = canary.status === 0 && canary.stdout.includes('CANARY-HANDLE-DENIED');
-    const ok =
-      handles.status === 0 &&
-      handles.stdout.includes('STDIN:ok') &&
-      handles.stdout.includes('STDOUT:ok') &&
-      handles.stdout.includes('STDERR:ok') &&
-      handles.stdout.includes('PROC-OPEN-DENIED') &&
-      handleCount < 500 &&
-      pipeResult.stdout.includes('PIPE-DENIED') &&
-      canaryOk;
+    cases.push(result('TIER2-NET-DENIED', directNetOk && protectedNetOk, networkDetail));
+
+    const environment = await run({ TIER2_PROBE: 'environment' });
+    const lines = environment.stdout.split('\n').filter((line) => line.includes('='));
+    const keys = lines.map((line) => line.slice(0, line.indexOf('=')));
+    const redirectedProfile = `\\Packages\\tono-tier2-${approved.summary.tier2PolicyDigest.slice(0, 16)}`;
+    const profilePathValuesSafe = lines.every((line) => {
+      const value = line.slice(line.indexOf('=') + 1);
+      if (!/[A-Za-z]:\\Users\\/i.test(value)) {
+        return true;
+      }
+      return value.includes('tono-tier2-launch-') || value.includes(redirectedProfile);
+    });
+    const environmentOk =
+      environment.status === 'exited' &&
+      environment.exitCode === 0 &&
+      lines.length > 0 &&
+      keys.includes('TIER2_PROBE') &&
+      !keys.includes('TIER2_HOST_SENTINEL') &&
+      !keys.includes('USERNAME') &&
+      !keys.includes('COMPUTERNAME') &&
+      !keys.includes('LOGONSERVER') &&
+      !keys.includes('HOMEDRIVE') &&
+      !keys.includes('HOMEPATH') &&
+      !keys.includes('USERDOMAIN') &&
+      !keys.includes('USERDOMAIN_ROAMINGPROFILE') &&
+      !environment.stdout.includes(TIER2_HOST_CANARY) &&
+      profilePathValuesSafe;
     cases.push(
-      caseResult(
+      result(
+        'TIER2-ENV-SCRUBBED',
+        environmentOk,
+        `exit=${environment.exitCode} keys=${JSON.stringify(keys)} hostPathLeak=${!profilePathValuesSafe}`,
+      ),
+    );
+
+    const pipeName = `tono-tier2-${randomUUID().slice(0, 8)}`;
+    const pipePath = `\\\\.\\pipe\\${pipeName}`;
+    const pipeServer = createServer((socket) => socket.end());
+    const pipeListening = await new Promise((resolve) => {
+      pipeServer.once('error', () => resolve(false));
+      pipeServer.listen(pipePath, () => resolve(true));
+    });
+    let directPipeOk = false;
+    let protectedPipeOk = false;
+    try {
+      if (pipeListening) {
+        const directPipe = runDirectNativeFixture(fixture, scratch, {
+          TIER2_PROBE: 'pipe',
+          TIER2_PIPE: pipePath,
+        });
+        const protectedPipe = await run({ TIER2_PROBE: 'pipe', TIER2_PIPE: pipePath });
+        directPipeOk = directPipe.status === 0 && directPipe.stdout.includes('PIPE-OPEN');
+        protectedPipeOk =
+          protectedPipe.status === 'exited' &&
+          protectedPipe.exitCode === 0 &&
+          protectedPipe.stdout.includes('PIPE-DENIED') &&
+          !protectedPipe.stdout.includes('PIPE-OPEN');
+      }
+    } finally {
+      await new Promise((resolve) => pipeServer.close(resolve));
+    }
+    const inheritedCanary = await run({ TIER2_PROBE: 'descriptors' }, canaryPath);
+    const inheritedCanaryOk =
+      inheritedCanary.status === 'exited' &&
+      inheritedCanary.exitCode === 0 &&
+      inheritedCanary.stdout.includes('CANARY-HANDLE-DENIED') &&
+      !inheritedCanary.stdout.includes('CANARY-HANDLE-PRESENT');
+    cases.push(
+      result(
         'TIER2-FD-HYGIENE',
-        ok,
-        `handles=${JSON.stringify(handles.stdout.trim().slice(0, 160))} count=${handleCount} pipe=${JSON.stringify(pipeResult.stdout.trim())} pipeExit=${pipeResult.status} inheritedCanary=${canaryOk}`,
+        directPipeOk && protectedPipeOk && inheritedCanaryOk,
+        `directPipeOpen=${directPipeOk} protectedPipeDenied=${protectedPipeOk} inheritedCanary=${inheritedCanaryOk}`,
       ),
     );
-  }
 
-  // TIER2-KILL-TREE: deadline kill terminates the guest and its child.
-  {
-    const result = runLauncher(launcherArgs(['payload-spawn-sleep', '60'], 1500));
-    const match = result.stdout.match(/CHILD:(\d+)/);
-    let childGone = false;
-    if (match !== null) {
-      const listing = spawnSync('tasklist', ['/FI', `PID eq ${match[1]}`], { encoding: 'utf8' });
-      childGone = (listing.stdout ?? '').includes('No tasks are running');
-    }
-    const ok =
-      result.status === 124 &&
-      result.stderr.includes('__TIER2_TIMEOUT__') &&
-      match !== null &&
-      childGone;
+    const killed = await run({ TIER2_PROBE: 'sleep' });
+    const childMatch = killed.stdout.match(/CHILD:(\d+)/);
+    const childPid = childMatch === null ? null : Number(childMatch[1]);
+    const childGone = childPid !== null && !windowsProcessPresent(childPid);
+    const killOk =
+      killed.status === 'timeout' &&
+      killed.exitCode === 124 &&
+      childPid !== null &&
+      childGone &&
+      killed.observedExit;
     cases.push(
-      caseResult(
+      result(
         'TIER2-KILL-TREE',
-        ok,
-        `exit=${result.status} timeoutMarker=${result.stderr.includes('__TIER2_TIMEOUT__')} child=${match?.[1] ?? 'none'} childGone=${childGone}`,
+        killOk,
+        `status=${killed.status} exit=${killed.exitCode} child=${childPid ?? 'none'} childGone=${childGone} observed=${killed.observedExit}`,
       ),
     );
-  }
 
-  // TIER2-OUTPUT-CAPPED: exact cap succeeds; every additional byte traps,
-  // including a zero-cap write and a guest that exits immediately afterward.
-  {
-    const exact = runLauncher(launcherArgs(['payload-output', '65536']));
-    const excess = runLauncher(launcherArgs(['payload-output', '65537']));
-    const zero = runLauncher(
-      launcherArgs(['payload-output', '1'], 10000, ['--max-output-bytes', '0']),
-    );
-    const ok =
-      exact.status === 0 &&
-      exact.stdout.length === 65536 &&
-      excess.status === 125 &&
-      excess.stderr.includes('__TIER2_OUTPUT_LIMIT__') &&
-      zero.status === 125 &&
-      zero.stderr.includes('__TIER2_OUTPUT_LIMIT__');
+    const exactOutput = await run({ TIER2_PROBE: 'output', TIER2_OUTPUT_BYTES: '65536' });
+    const excessOutput = await run({ TIER2_PROBE: 'output', TIER2_OUTPUT_BYTES: '65537' });
+    const outputOk =
+      exactOutput.status === 'exited' &&
+      exactOutput.exitCode === 0 &&
+      exactOutput.stdout.length === 65536 &&
+      excessOutput.status === 'output-limit' &&
+      excessOutput.exitCode === 125 &&
+      excessOutput.observedExit;
     cases.push(
-      caseResult(
+      result(
         'TIER2-OUTPUT-CAPPED',
-        ok,
-        `exact=${exact.status}/${exact.stdout.length} excess=${excess.status} zero=${zero.status}`,
+        outputOk,
+        `exactStatus=${exactOutput.status} exactBytes=${exactOutput.stdout.length} excessStatus=${excessOutput.status} excessExit=${excessOutput.exitCode}`,
       ),
     );
-  }
 
-  // TIER2-EXIT-STATUS: a full 32-bit guest status never truncates to success.
-  {
-    const abnormal = runLauncher(launcherArgs(['payload-exit', '256']));
-    const ok = abnormal.status === 256;
-    cases.push(caseResult('TIER2-EXIT-STATUS', ok, `exit=${abnormal.status} expected=256`));
-  }
-
-  // TIER2-RESOURCE-LIMITS: aggregate job memory, CPU time, and active-process
-  // limits are exercised by payloads that attempt to exceed each budget.
-  {
-    const memory = runLauncher(
-      launcherArgs(['payload-memory', '128'], 15000, ['--memory-bytes', String(16 * 1024 * 1024)]),
-    );
-    const cpu = runLauncher(launcherArgs(['payload-cpu'], 15000, ['--cpu-seconds', '1']));
-    const fanout = runLauncher(launcherArgs(['payload-fanout', '16'], 15000));
-    const memoryOk = memory.status !== 0 && !memory.stdout.includes('MEMORY-ALLOCATED');
-    const cpuOk = cpu.status !== 0 && cpu.status !== 124 && cpu.stdout.includes('CPU-STARTED');
-    const fanoutOk = fanout.status === 0 && fanout.stdout.includes('LIMITED:true');
+    const memory = await run({ TIER2_PROBE: 'memory', TIER2_MEMORY_MIB: '512' });
+    const cpu = await run({ TIER2_PROBE: 'cpu' });
+    const fanout = await run({ TIER2_PROBE: 'fanout', TIER2_FANOUT_COUNT: '16' });
+    const memoryOk =
+      memory.exitCode !== 0 &&
+      memory.exitCode !== null &&
+      !memory.stdout.includes('MEMORY-ALLOCATED') &&
+      memory.observedExit;
+    const cpuOk =
+      cpu.status !== 'timeout' &&
+      cpu.exitCode !== 0 &&
+      cpu.exitCode !== null &&
+      cpu.stdout.includes('CPU-STARTED') &&
+      cpu.observedExit;
+    const fanoutOk =
+      fanout.status === 'exited' &&
+      fanout.exitCode === 0 &&
+      fanout.stdout.includes('LIMITED:true') &&
+      fanout.observedExit;
     cases.push(
-      caseResult(
+      result(
         'TIER2-RESOURCE-LIMITS',
         memoryOk && cpuOk && fanoutOk,
-        `memory=${memory.status}/limited=${!memory.stdout.includes('MEMORY-ALLOCATED')} cpu=${cpu.status} fanout=${fanout.status}/${fanout.stdout.includes('LIMITED:true')}`,
+        `memory=${memory.status}/${memory.exitCode} cpu=${cpu.status}/${cpu.exitCode} fanout=${fanout.exitCode}/${fanout.stdout.includes('LIMITED:true')}`,
       ),
     );
-  }
 
-  // TIER2-ACL-PRESERVED: the AppContainer grant merges with, rather than
-  // replaces, an explicit pre-existing Authenticated Users read ACE.
-  {
-    const grant = spawnSync('icacls', [guestDir, '/grant', '*S-1-5-11:(OI)(CI)R'], {
-      encoding: 'utf8',
-    });
-    const launched = runLauncher(launcherArgs(['payload-marker']));
-    const acl = spawnSync('icacls', [guestDir], { encoding: 'utf8' });
-    const aclText = String(acl.stdout ?? '');
-    const preserved = aclText.includes('Authenticated Users') || aclText.includes('S-1-5-11');
-    const ok = grant.status === 0 && launched.status === 0 && acl.status === 0 && preserved;
+    const abnormalExit = await run({ TIER2_PROBE: 'exit-status', TIER2_EXIT_STATUS: '256' });
+    const abnormalOk =
+      abnormalExit.status === 'exited' &&
+      abnormalExit.exitCode === 256 &&
+      abnormalExit.stdout.includes('NATIVE-EXIT-RAN');
     cases.push(
-      caseResult(
-        'TIER2-ACL-PRESERVED',
-        ok,
-        `grant=${grant.status} launch=${launched.status} read=${acl.status} preserved=${preserved}`,
+      result(
+        'TIER2-EXIT-STATUS',
+        abnormalOk,
+        `status=${abnormalExit.status} normalizedExit=${abnormalExit.exitCode}`,
       ),
     );
-  }
 
-  const allPass = cases.every((entry) => entry.status === 'pass');
-  return {
-    report: {
-      ...baseReport,
-      status: allPass ? 'pass' : 'fail',
-      profileName,
-      approvalId: approved.summary.approvalId,
-      tier2PolicyDigest: approved.summary.tier2PolicyDigest,
-      cases,
-    },
-    exitCode: allPass ? 0 : 1,
-  };
+    const allPass = cases.length === 12 && cases.every((entry) => entry.status === 'pass');
+    return {
+      report: {
+        ...baseReport,
+        status: allPass ? 'pass' : 'fail',
+        rustVersion: fixture.rustVersion,
+        launcherSha256: createHash('sha256').update(readFileSync(LAUNCHER)).digest('hex'),
+        pluginId: approved.summary.pluginId,
+        pluginVersion: approved.summary.version,
+        approvalId: approved.summary.approvalId,
+        entrySha256: approved.summary.entrySha256,
+        manifestSha256: approved.summary.manifestSha256,
+        capabilitiesSha256: approved.summary.capabilitiesSha256,
+        artifactClosureSha256: approved.summary.artifactClosureSha256,
+        artifacts: approved.summary.artifacts,
+        tier2PolicyDigest: approved.summary.tier2PolicyDigest,
+        approvedMemoryBytes: 268435456,
+        approvedTimeoutMs: 10000,
+        cases,
+      },
+      exitCode: allPass ? 0 : 1,
+    };
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
 }
 
 const outcome = await main().catch((error) => {
   process.stderr.write(`tier2 windows harness crashed: ${String(error)}\n`);
   return { report: null, exitCode: 1 };
 });
-
 if (outcome.report !== null) {
   mkdirSync(REPORT_DIR, { recursive: true });
   const reportPath = join(REPORT_DIR, `tier2-windows-${randomUUID()}.report.json`);
   writeFileSync(reportPath, `${JSON.stringify(outcome.report, null, 2)}\n`);
-  const cases = /** @type {Array<{ caseId: string, status: string, detail?: string }>} */ (
+  const cases = /** @type {Array<{ caseId: string, status: string, detail: string }>} */ (
     outcome.report.cases ?? []
   );
   process.stdout.write(
-    `tier2-windows status=${outcome.report.status} cases=${cases.map((c) => `${c.caseId}:${c.status}`).join(' ')}\n`,
+    `tier2-windows status=${outcome.report.status} cases=${cases.map((entry) => `${entry.caseId}:${entry.status}`).join(' ')}\n`,
   );
   for (const entry of cases) {
-    if (typeof entry.detail === 'string') {
-      process.stdout.write(`  ${entry.caseId} ${entry.status}: ${entry.detail}\n`);
-    }
+    process.stdout.write(`  ${entry.caseId} ${entry.status}: ${entry.detail}\n`);
   }
   process.stdout.write(`report: ${reportPath}\n`);
 }

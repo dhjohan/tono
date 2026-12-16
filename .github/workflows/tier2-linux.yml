@@ -26,6 +26,8 @@ jobs:
         with:
           node-version: 22.19.0
           cache: npm
+      - name: Install exact Rust toolchain
+        run: rustup toolchain install 1.100.1 --profile minimal --component clippy,rustfmt
       - name: Install locked dependencies without lifecycle scripts
         run: npm ci
       - name: Install pinned bubblewrap from the Ubuntu archive
@@ -39,4 +41,4 @@ jobs:
       # evidence job runs the identical harness under sudo and the report
       # records supervisorUid=0. Unprivileged launch remains not-run here.
       - name: Run Tier 2 Linux sandbox evidence
-        run: sudo -n "$(command -v node)" scripts/tier2/linux-evidence.mjs
+        run: sudo -n env TIER2_EVIDENCE_REQUIRED=1 RUSTC="$(rustup which rustc --toolchain 1.100.1)" "$(command -v node)" scripts/tier2/linux-evidence.mjs

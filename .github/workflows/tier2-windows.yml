@@ -38,3 +38,5 @@ jobs:
           cargo build --locked --manifest-path runtime/tier2-appcontainer/Cargo.toml
       - name: Run Tier 2 Windows sandbox evidence
         run: npm run tier2:windows
+        env:
+          TIER2_EVIDENCE_REQUIRED: 1

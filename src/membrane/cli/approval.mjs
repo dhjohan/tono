@@ -17,6 +17,7 @@ import {
   computeTier2PolicyDigest,
   selectSandboxProfile,
 } from '../host/tier2-policy-pack.mjs';
+import { createTier2ArtifactClosure } from '../host/tier2-artifacts.mjs';
 import {
   parseLockfileJson,
   validateLockEntry,
@@ -39,6 +40,8 @@ import {
  * @property {string} entrySha256
  * @property {string} manifestSha256
  * @property {string} capabilitiesSha256
+ * @property {string} artifactClosureSha256
+ * @property {readonly import('../host/tier2-artifacts.mjs').Tier2ArtifactDescriptor[]} artifacts
  * @property {Record<string, string>} hostContracts
  * @property {string} sandboxProfileId
  * @property {number} sandboxProfileVersion
@@ -51,11 +54,18 @@ import {
  * its exact bytes. Entry integrity, audit blockers, and tier mismatch fail
  * closed with the existing structured codes before any entry exists.
  *
- * @param {{ manifestText: string, entryBytes: Uint8Array, approvalId: string }} input
+ * @param {{
+ *   manifestText: string,
+ *   entryBytes: Uint8Array,
+ *   artifacts: import('../host/tier2-artifacts.mjs').Tier2ArtifactInput[],
+ *   approvalId: string,
+ * }} input
  * @returns {{
  *   entry: import('../manifest/manifest-schema.mjs').ValidatedLockEntry,
  *   manifestSha256: string,
  *   capabilitiesSha256: string,
+ *   artifactClosureSha256: string,
+ *   artifacts: readonly import('../host/tier2-artifacts.mjs').Tier2ArtifactDescriptor[],
  *   findingIds: readonly string[],
  * }}
  */
@@ -63,6 +73,12 @@ export function buildTier2LockEntry(input) {
   const manifest = validateManifest(parseManifestJson(input.manifestText));
   const audit = auditGuestBundle({ manifest, entryBytes: input.entryBytes });
   assertTier2PackTier(manifest.tier, audit.tier.requiredTier);
+  const closure = createTier2ArtifactClosure({
+    artifacts: input.artifacts,
+    entryPath: manifest.entry,
+    entryBytes: input.entryBytes,
+    nativeRequired: audit.findingIds.includes('SA-NATIVE-ADDON'),
+  });
 
   const entry = validateLockEntry({
     pluginId: manifest.pluginId,
@@ -79,6 +95,8 @@ export function buildTier2LockEntry(input) {
     entry,
     manifestSha256: entry.manifestSha256,
     capabilitiesSha256: entry.capabilitiesSha256,
+    artifactClosureSha256: closure.artifactClosureSha256,
+    artifacts: closure.artifacts,
     findingIds: audit.findingIds,
   };
 }
@@ -114,6 +132,7 @@ export function upsertLockEntry(lockfileText, entry) {
  * @param {{
  *   manifestText: string,
  *   entryBytes: Uint8Array,
+ *   artifacts: import('../host/tier2-artifacts.mjs').Tier2ArtifactInput[],
  *   approvalId: string,
  *   existingLockfileText: string | null,
  *   platform: string,
@@ -124,6 +143,7 @@ export function approveTier2(input) {
   const built = buildTier2LockEntry({
     manifestText: input.manifestText,
     entryBytes: input.entryBytes,
+    artifacts: input.artifacts,
     approvalId: input.approvalId,
   });
   const sandboxProfile = selectSandboxProfile(input.platform);
@@ -141,6 +161,8 @@ export function approveTier2(input) {
     entrySha256: built.entry.entrySha256,
     manifestSha256: built.entry.manifestSha256,
     capabilitiesSha256: built.entry.capabilitiesSha256,
+    artifactClosureSha256: built.artifactClosureSha256,
+    artifacts: built.artifacts,
     hostContracts: { ...built.entry.hostContracts },
     sandboxProfileId: sandboxProfile.profileId,
     sandboxProfileVersion: sandboxProfile.profileVersion,
@@ -153,6 +175,7 @@ export function approveTier2(input) {
       manifestSha256: built.entry.manifestSha256,
       capabilitiesSha256: built.entry.capabilitiesSha256,
       approvalId: built.entry.approvalId,
+      artifactClosureSha256: built.artifactClosureSha256,
       sandboxProfile,
     }),
   };
@@ -170,6 +193,7 @@ export function approveTier2(input) {
  *   manifestText: string,
  *   lockfileText: string,
  *   entryBytes: Uint8Array,
+ *   artifacts: import('../host/tier2-artifacts.mjs').Tier2ArtifactInput[],
  *   platform: string,
  * }} input
  * @returns {Tier2ApprovalSummary & { findingIds: readonly string[] }}
@@ -185,6 +209,12 @@ export function inspectTier2(input) {
     entryBytes: input.entryBytes,
   });
   assertTier2PackTier(preflight.tier, audit.tier.requiredTier);
+  const closure = createTier2ArtifactClosure({
+    artifacts: input.artifacts,
+    entryPath: /** @type {string} */ (preflight.manifest.entry),
+    entryBytes: input.entryBytes,
+    nativeRequired: preflight.findingIds.includes('SA-NATIVE-ADDON'),
+  });
   const sandboxProfile = selectSandboxProfile(input.platform);
   const approvalId = /** @type {string} */ (preflight.lockEntry.approvalId);
 
@@ -197,6 +227,8 @@ export function inspectTier2(input) {
     entrySha256: preflight.entrySha256,
     manifestSha256: preflight.manifestSha256,
     capabilitiesSha256: preflight.capabilitiesSha256,
+    artifactClosureSha256: closure.artifactClosureSha256,
+    artifacts: closure.artifacts,
     hostContracts: { .../** @type {Record<string, string>} */ (preflight.lockEntry.hostContracts) },
     sandboxProfileId: sandboxProfile.profileId,
     sandboxProfileVersion: sandboxProfile.profileVersion,
@@ -209,6 +241,7 @@ export function inspectTier2(input) {
       manifestSha256: preflight.manifestSha256,
       capabilitiesSha256: preflight.capabilitiesSha256,
       approvalId,
+      artifactClosureSha256: closure.artifactClosureSha256,
       sandboxProfile,
     }),
     findingIds: audit.findingIds,

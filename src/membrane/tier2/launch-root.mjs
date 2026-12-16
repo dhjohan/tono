@@ -1,0 +1,117 @@
+/**
+ * Wrapper-owned Tier 2 launch staging. Only branded one-use authorizations can
+ * materialize a guest root; callers never supply a guest directory. Every file
+ * is copied from the approved in-memory closure into a fresh private directory
+ * with exclusive creation, eliminating caller-path symlinks/reparse points and
+ * launch-time substitution from the supported wrapper path.
+ */
+
+import { lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+
+import { consumeTier2LaunchAuthorization } from '../host/tier2-policy-pack.mjs';
+
+/**
+ * @typedef {Object} StagedTier2Launch
+ * @property {string} rootDir
+ * @property {string} guestDir
+ * @property {string} writableDir
+ * @property {string} entryPath absolute staged entry path
+ * @property {string} relativeEntryPath closure-relative POSIX entry path
+ * @property {import('../host/tier2-policy-pack.mjs').Tier2LaunchAuthorization} authorization
+ * @property {() => void} cleanup idempotent root disposal
+ */
+
+/**
+ * Resolve the wrapper's runtime executable without following a caller-provided
+ * guest path. The real canonical path is passed explicitly to the backend.
+ *
+ * @param {string} executable
+ * @returns {string}
+ */
+export function canonicalTier2Runtime(executable) {
+  const canonical = realpathSync.native(executable);
+  if (!lstatSync(canonical).isFile()) {
+    throw new Error('Tier 2 runtime executable must be a regular file');
+  }
+  return canonical;
+}
+
+/**
+ * @param {unknown} authorization
+ * @param {'linux' | 'win32'} platform
+ * @returns {StagedTier2Launch}
+ */
+export function stageTier2Launch(authorization, platform) {
+  const consumed = consumeTier2LaunchAuthorization(authorization, platform);
+  const rootDir = mkdtempSync(join(tmpdir(), 'tono-tier2-launch-'));
+  let cleaned = false;
+  const cleanup = () => {
+    if (!cleaned) {
+      cleaned = true;
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  };
+  try {
+    const guestDir = join(rootDir, 'guest');
+    const writableDir = join(rootDir, 'writable');
+    mkdirSync(guestDir, { mode: 0o700 });
+    mkdirSync(writableDir, { mode: 0o700 });
+    for (const [relativePath, bytes] of consumed.artifactBytes) {
+      const segments = relativePath.split('/');
+      const destination = join(guestDir, ...segments);
+      mkdirSync(dirname(destination), { recursive: true, mode: 0o700 });
+      writeFileSync(destination, bytes, { flag: 'wx', mode: 0o600 });
+    }
+    const relativeEntryPath = consumed.authorization.entryPath;
+    const entryPath = join(guestDir, ...relativeEntryPath.split('/'));
+    if (!lstatSync(entryPath).isFile()) {
+      throw new Error('approved Tier 2 entry did not stage as a regular file');
+    }
+    return {
+      rootDir: realpathSync.native(rootDir),
+      guestDir: realpathSync.native(guestDir),
+      writableDir: realpathSync.native(writableDir),
+      entryPath: realpathSync.native(entryPath),
+      relativeEntryPath,
+      authorization: consumed.authorization,
+      cleanup,
+    };
+  } catch (error) {
+    cleanup();
+    throw error;
+  }
+}
+
+/**
+ * Validate explicit wrapper-supplied probe/launch environment entries. No host
+ * environment is enumerated or inherited by either Tier 2 adapter.
+ *
+ * @param {unknown} value
+ * @returns {Record<string, string>}
+ */
+export function readTier2Environment(value) {
+  if (value === undefined) {
+    return {};
+  }
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new Error('Tier 2 environment must be a plain wrapper-owned record');
+  }
+  const entries = Object.entries(value);
+  if (entries.length > 8) {
+    throw new Error('Tier 2 environment is limited to eight explicit entries');
+  }
+  /** @type {Record<string, string>} */
+  const result = {};
+  for (const [key, item] of entries) {
+    if (!/^TIER2_[A-Z0-9_]{1,40}$/.test(key)) {
+      throw new Error(`Tier 2 environment key is not wrapper-allowlisted: ${key}`);
+    }
+    if (typeof item !== 'string' || item.length > 4096 || item.includes('\0')) {
+      throw new Error(`Tier 2 environment value is invalid for ${key}`);
+    }
+    result[key] = item;
+  }
+  return result;
+}

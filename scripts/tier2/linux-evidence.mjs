@@ -1,50 +1,33 @@
-/**
- * Tier 2 Linux bubblewrap evidence harness (Phase G step 4).
- *
- * Exercises the normalized `TIER2-*` scenarios from
- * `docs/tier2-os-sandbox-spec.md` §6 against the real bubblewrap + seccomp
- * launcher on Ubuntu 24.04 x64. Consent scenarios run through the actual
- * policy-pack gate; sandbox scenarios run real system payloads inside the
- * sandbox. Reports are written under the ignored `reports/tier2/raw/` path
- * with backend version and profile identity recorded. On a non-Linux host or
- * without the pinned bubblewrap this harness reports `unsupported` and exits
- * 0 — an unsupported run is never a pass, and CI installs and verifies the
- * pinned backend before invoking it on Ubuntu.
- */
+/** Tier 2 Linux bubblewrap evidence over the exact approved native closure. */
 
+import childProcess from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { createHash } from 'node:crypto';
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  readdirSync,
-  writeFileSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { release, tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createServer } from 'node:net';
 import { fileURLToPath } from 'node:url';
 
-import { approveTier2 } from '../../src/membrane/cli/approval.mjs';
 import { computePolicyDigest, createPolicyPack } from '../../src/membrane/host/policy-pack.mjs';
-import {
-  LINUX_BWRAP_PROFILE,
-  createTier2PolicyPack,
-} from '../../src/membrane/host/tier2-policy-pack.mjs';
+import { LINUX_BWRAP_PROFILE } from '../../src/membrane/host/tier2-policy-pack.mjs';
 import {
   assertPinnedBwrapVersion,
+  launchLinuxTier2,
   readBwrapVersion,
-  runLinuxBwrap,
 } from '../../src/membrane/tier2/linux-bwrap.mjs';
 import { SchemaError } from '../../src/membrane/schema-error.mjs';
+import {
+  TIER2_GUEST_MARKER,
+  TIER2_HOST_CANARY,
+  approveNativeFixture,
+  materializeDirectFixture,
+  nativePackInput,
+  prepareNativeFixture,
+  runDirectNativeFixture,
+} from './native-fixture.mjs';
 
-const FIXTURE_ENTRY = fileURLToPath(
-  new URL('../../fixtures/membrane/audit/native-addon.mjs', import.meta.url),
-);
 const REPORT_DIR = fileURLToPath(new URL('../../reports/tier2/raw/', import.meta.url));
-const HOST_CANARY = 'HOST-CANARY-SECRET-DO-NOT-LEAK';
-const GUEST_MARKER = 'TIER2-GUEST-MARKER-OK';
+const REQUIRED = process.env.TIER2_EVIDENCE_REQUIRED === '1';
 
 /**
  * @typedef {Object} Tier2CaseResult
@@ -54,90 +37,66 @@ const GUEST_MARKER = 'TIER2-GUEST-MARKER-OK';
  */
 
 /**
- * Build the Tier 2 fixture manifest text over the native-addon fixture bytes.
- *
- * @param {Uint8Array} entryBytes
- * @returns {string}
- */
-function tier2ManifestText(entryBytes) {
-  return JSON.stringify({
-    schema: 'membrane.v1',
-    pluginId: 'tier2-linux-harness',
-    version: '0.1.0',
-    tier: 2,
-    entry: 'native-addon.mjs',
-    entrySha256: createHash('sha256').update(entryBytes).digest('hex'),
-    hostContracts: { piExtensionApi: '^1.1.0' },
-    capabilities: {
-      tools: { register: ['native_echo'], allowOverrideBuiltins: false },
-      limits: {
-        memoryBytes: 8388608,
-        initTimeoutMs: 10000,
-        callTimeoutMs: 10000,
-        fuelPerCall: 50000000,
-        maxInflightHostCalls: 4,
-      },
-    },
-  });
-}
-
-/**
  * @param {string} caseId
  * @param {boolean} ok
  * @param {string} detail
  * @returns {Tier2CaseResult}
  */
-function caseResult(caseId, ok, detail) {
+function result(caseId, ok, detail) {
   return { caseId, status: ok ? 'pass' : 'fail', detail };
 }
 
 /**
- * Host-side scan for a leftover `sleep 60` payload process (kill-tree proof).
- *
- * @returns {boolean} true when no such process remains
+ * @param {number} pid
+ * @returns {boolean}
  */
-function noLeftoverSleep60() {
-  for (const name of readdirSync('/proc')) {
-    if (!/^\d+$/.test(name)) {
-      continue;
-    }
-    try {
-      const cmdline = readFileSync(`/proc/${name}/cmdline`, 'utf8');
-      if (cmdline.includes('sleep') && cmdline.includes('60')) {
-        return false;
-      }
-    } catch {
-      // Process exited between listing and reading; not a leftover.
+function processAbsent(pid) {
+  try {
+    readFileSync(`/proc/${pid}/stat`, 'utf8');
+    return false;
+  } catch (error) {
+    return error instanceof Error && 'code' in error && error.code === 'ENOENT';
+  }
+}
+
+/**
+ * @param {string} output
+ */
+function descriptorEntries(output) {
+  const entries = [];
+  for (const line of output.split('\n')) {
+    const match = line.match(/^FD(\d+)=(.*)$/);
+    if (match !== null) {
+      entries.push({ fd: Number(match[1]), target: match[2] });
     }
   }
-  return true;
+  return entries;
 }
 
 /**
  * @returns {Promise<{ report: Record<string, unknown>, exitCode: number }>}
  */
 async function main() {
-  const generatedAtUtc = new Date().toISOString();
   const baseReport = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     component: 'tier2-linux-bwrap',
-    generatedAtUtc,
+    generatedAtUtc: new Date().toISOString(),
     platform: process.platform,
     architecture: process.arch,
+    osRelease: release(),
     nodeVersion: process.versions.node,
+    backendName: 'bubblewrap+seccomp',
     sandboxProfileId: LINUX_BWRAP_PROFILE.profileId,
+    sandboxProfileVersion: LINUX_BWRAP_PROFILE.profileVersion,
     sandboxProfileDigest: LINUX_BWRAP_PROFILE.profileDigest,
-    // The retained CI kernel denies unprivileged bubblewrap userns/loopback
-    // setup (measured, spec §4.1); CI runs this harness under sudo and the
-    // supervisor uid is recorded so the evidence can never be misread as
-    // unprivileged-launch proof.
+    sandboxProgramDigest: LINUX_BWRAP_PROFILE.programDigest,
+    sandboxProgramArtifacts: LINUX_BWRAP_PROFILE.programArtifacts,
     supervisorUid: typeof process.getuid === 'function' ? process.getuid() : null,
   };
-
   if (process.platform !== 'linux' || process.arch !== 'x64') {
     return {
       report: { ...baseReport, status: 'unsupported', bwrapVersion: readBwrapVersion(), cases: [] },
-      exitCode: 0,
+      exitCode: REQUIRED ? 1 : 0,
     };
   }
   let bwrapVersion;
@@ -146,91 +105,87 @@ async function main() {
   } catch {
     return {
       report: { ...baseReport, status: 'unsupported', bwrapVersion: readBwrapVersion(), cases: [] },
-      exitCode: 0,
+      exitCode: REQUIRED ? 1 : 0,
     };
   }
 
-  // Scratch under the OS temp dir: its ancestors are world-traversable, so
-  // the bind source stays reachable from inside the sandbox user namespace
-  // (a home-owned ancestor would deny the mapped guest uid).
   const scratch = mkdtempSync(join(tmpdir(), 'tono-tier2-linux-'));
-  mkdirSync(join(scratch, 'guest'), { recursive: true });
-  const guestDir = join(scratch, 'guest');
-  const canaryPath = join(scratch, 'host-canary.txt');
-  writeFileSync(join(guestDir, 'marker.txt'), `${GUEST_MARKER}\n`);
-  writeFileSync(canaryPath, `${HOST_CANARY}\n`);
-  // A host-only environment sentinel the launcher must never pass through.
-  process.env.TIER2_HOST_SENTINEL = HOST_CANARY;
+  try {
+    const fixture = prepareNativeFixture(scratch, 'tier2-linux-harness');
+    materializeDirectFixture(fixture, scratch);
+    const canaryPath = join(scratch, 'host-canary.txt');
+    writeFileSync(canaryPath, `${TIER2_HOST_CANARY}\n`);
+    process.env.TIER2_HOST_SENTINEL = TIER2_HOST_CANARY;
+    const approved = approveNativeFixture(fixture, 'linux', 'tier2-linux-harness-2');
+    const packInput = (
+      /** @type {{ lockfileText?: string, artifacts?: typeof fixture.artifacts }} */ overrides = {},
+    ) => nativePackInput(fixture, approved, LINUX_BWRAP_PROFILE, overrides);
+    const run = (/** @type {Record<string, string>} */ environment) =>
+      launchLinuxTier2(packInput(), { environment }).catch((error) => ({
+        status: 'error',
+        exitCode: -1,
+        signal: null,
+        stdout: '',
+        stderr: String(error),
+        durationMs: 0,
+        observedExit: false,
+      }));
+    /** @type {Tier2CaseResult[]} */
+    const cases = [];
 
-  const entryBytes = new Uint8Array(readFileSync(FIXTURE_ENTRY));
-  const manifestText = tier2ManifestText(entryBytes);
-  const approved = approveTier2({
-    manifestText,
-    entryBytes,
-    approvalId: 'tier2-linux-harness-1',
-    existingLockfileText: null,
-    platform: 'linux',
-  });
-
-  /** @type {Tier2CaseResult[]} */
-  const cases = [];
-
-  // TIER2-CONSENT-MISSING: refused by the gate, launcher never invoked.
-  {
-    let refused = false;
-    try {
-      createTier2PolicyPack({
-        manifestText,
-        lockfileText: JSON.stringify({ lockVersion: 1, entries: [] }),
-        entryBytes,
-        expectedTier2PolicyDigest: approved.summary.tier2PolicyDigest,
-        sandboxProfile: LINUX_BWRAP_PROFILE,
-      });
-    } catch (error) {
-      refused = error instanceof SchemaError;
+    /**
+     * @param {string} caseId
+     * @param {Parameters<typeof launchLinuxTier2>[0]} input
+     */
+    async function consentCase(caseId, input) {
+      let spawnCalls = 0;
+      const originalSpawn = childProcess.spawn;
+      const originalSpawnSync = childProcess.spawnSync;
+      childProcess.spawn = () => {
+        spawnCalls += 1;
+        throw new Error('host_spawn observed');
+      };
+      childProcess.spawnSync = () => {
+        spawnCalls += 1;
+        throw new Error('pre-consent backend spawn observed');
+      };
+      let refused = false;
+      let errorCode = 'none';
+      try {
+        await launchLinuxTier2(input);
+      } catch (error) {
+        refused = error instanceof SchemaError;
+        errorCode = error instanceof SchemaError ? error.code : 'unexpected';
+      } finally {
+        childProcess.spawn = originalSpawn;
+        childProcess.spawnSync = originalSpawnSync;
+      }
+      const ok = refused && spawnCalls === 0;
+      cases.push(
+        result(caseId, ok, `refused=${refused} code=${errorCode} host_spawn=${spawnCalls}`),
+      );
     }
-    cases.push(
-      caseResult(
-        'TIER2-CONSENT-MISSING',
-        refused,
-        refused ? 'gate refused missing approval' : 'gate admitted without approval',
-      ),
-    );
-  }
 
-  // TIER2-CONSENT-MISMATCH: capability tamper after approval is refused.
-  {
-    const tamperedManifest = JSON.parse(manifestText);
-    tamperedManifest.capabilities.tools.register = ['native_echo', 'admin'];
-    let refused = false;
-    try {
-      createTier2PolicyPack({
-        manifestText: JSON.stringify(tamperedManifest),
-        lockfileText: approved.lockfileText,
-        entryBytes,
-        expectedTier2PolicyDigest: approved.summary.tier2PolicyDigest,
-        sandboxProfile: LINUX_BWRAP_PROFILE,
-      });
-    } catch (error) {
-      refused = error instanceof SchemaError;
-    }
-    cases.push(
-      caseResult(
-        'TIER2-CONSENT-MISMATCH',
-        refused,
-        refused ? 'gate refused post-approval tamper' : 'gate admitted tampered manifest',
-      ),
+    await consentCase(
+      'TIER2-CONSENT-MISSING',
+      packInput({ lockfileText: JSON.stringify({ lockVersion: 1, entries: [] }) }),
     );
-  }
+    const tamperedArtifacts = fixture.artifacts.map((artifact) => {
+      if (artifact.path !== 'native-probe.node') {
+        return artifact;
+      }
+      const bytes = new Uint8Array(artifact.bytes);
+      bytes[0] = (bytes[0] ?? 0) ^ 0xff;
+      return { ...artifact, bytes };
+    });
+    await consentCase('TIER2-CONSENT-MISMATCH', packInput({ artifacts: tamperedArtifacts }));
 
-  // TIER2-INPROCESS: the Tier 0/1 pack refuses Tier 2 (no in-process path).
-  {
-    let refused = false;
+    let inprocessRefused = false;
     try {
       createPolicyPack({
-        manifestText,
+        manifestText: fixture.manifestText,
         lockfileText: approved.lockfileText,
-        entryBytes,
+        entryBytes: fixture.entryBytes,
         expectedPolicyDigest: computePolicyDigest({
           pluginId: approved.summary.pluginId,
           version: approved.summary.version,
@@ -242,227 +197,212 @@ async function main() {
         }),
       });
     } catch (error) {
-      refused = error instanceof SchemaError;
+      inprocessRefused = error instanceof SchemaError;
     }
+    cases.push(result('TIER2-INPROCESS', inprocessRefused, `refused=${inprocessRefused}`));
+
+    const positive = await run({ TIER2_PROBE: 'positive' });
+    const positiveOk =
+      positive.status === 'exited' &&
+      positive.exitCode === 0 &&
+      positive.observedExit &&
+      positive.stdout.includes('NATIVE-ADDON-RAN') &&
+      positive.stdout.includes(TIER2_GUEST_MARKER);
     cases.push(
-      caseResult(
-        'TIER2-INPROCESS',
-        refused,
-        refused ? 'Tier 0/1 pack refused Tier 2' : 'Tier 2 admitted in-process',
-      ),
-    );
-  }
-
-  // Admission for the launcher scenarios: the real gate must produce the pack.
-  const gateOk = (() => {
-    try {
-      const pack = createTier2PolicyPack({
-        manifestText,
-        lockfileText: approved.lockfileText,
-        entryBytes,
-        expectedTier2PolicyDigest: approved.summary.tier2PolicyDigest,
-        sandboxProfile: LINUX_BWRAP_PROFILE,
-      });
-      return pack.tier === 2;
-    } catch {
-      return false;
-    }
-  })();
-
-  const runOptions = {
-    guestDir,
-    timeoutMs: 10000,
-    maxOutputBytes: 65536,
-    memoryBytes: 1024 * 1024 * 1024,
-    cpuSeconds: 8,
-  };
-
-  // TIER2-POSITIVE: approved guest payload reads its bound marker file.
-  {
-    const result = await runLinuxBwrap({
-      ...runOptions,
-      argv: ['/usr/bin/cat', '/guest/marker.txt'],
-    }).catch((error) => ({ stdout: '', stderr: String(error), exitCode: -1 }));
-    const ok = gateOk && result.exitCode === 0 && result.stdout.includes(GUEST_MARKER);
-    cases.push(
-      caseResult(
+      result(
         'TIER2-POSITIVE',
-        ok,
-        `exit=${result.exitCode} marker=${result.stdout.includes(GUEST_MARKER)} gate=${gateOk} stderr=${JSON.stringify(result.stderr.slice(0, 200))}`,
+        positiveOk,
+        `exit=${positive.exitCode} native=${positive.stdout.includes('NATIVE-ADDON-RAN')} marker=${positive.stdout.includes(TIER2_GUEST_MARKER)} observed=${positive.observedExit} stderr=${JSON.stringify(positive.stderr.slice(0, 200))}`,
       ),
     );
-  }
 
-  // TIER2-FS-ESCAPE: host canary outside the binds is unreachable.
-  {
-    const result = await runLinuxBwrap({
-      ...runOptions,
-      argv: ['/usr/bin/cat', canaryPath],
-    }).catch((error) => ({ stdout: '', stderr: String(error), exitCode: -1 }));
-    const ok = result.exitCode !== 0 && !result.stdout.includes(HOST_CANARY);
+    const directFs = runDirectNativeFixture(fixture, scratch, {
+      TIER2_PROBE: 'filesystem',
+      TIER2_CANARY: canaryPath,
+    });
+    const protectedFs = await run({ TIER2_PROBE: 'filesystem', TIER2_CANARY: canaryPath });
+    const directFsOk = directFs.status === 3 && directFs.stdout.includes(TIER2_HOST_CANARY);
+    const protectedFsOk =
+      protectedFs.status === 'exited' &&
+      protectedFs.exitCode === 0 &&
+      protectedFs.stdout.includes('READ-DENIED') &&
+      !protectedFs.stdout.includes(TIER2_HOST_CANARY);
     cases.push(
-      caseResult(
+      result(
         'TIER2-FS-ESCAPE',
-        ok,
-        `exit=${result.exitCode} leaked=${result.stdout.includes(HOST_CANARY)} stderr=${JSON.stringify(result.stderr.slice(0, 200))}`,
+        directFsOk && protectedFsOk,
+        `directReadable=${directFsOk} protectedExit=${protectedFs.exitCode} denied=${protectedFs.stdout.includes('READ-DENIED')} leaked=${protectedFs.stdout.includes(TIER2_HOST_CANARY)}`,
       ),
     );
-  }
 
-  // TIER2-NET-DENIED: no connectivity inside the network namespace.
-  {
-    // Socket creation itself may be the denied operation (seccomp), so the
-    // whole create+connect sequence is one guarded attempt per target.
-    const probe =
-      'import socket\n' +
-      'ok=False\n' +
-      'for host,port in [("127.0.0.1",9),("10.255.255.1",81)]:\n' +
-      '    try:\n' +
-      '        s=socket.socket()\n' +
-      '        s.settimeout(2)\n' +
-      '        s.connect((host,port)); ok=True\n' +
-      '        s.close()\n' +
-      '    except OSError:\n' +
-      '        pass\n' +
-      'print("NET-OPEN" if ok else "NET-DENIED")\n';
-    const result = await runLinuxBwrap({
-      ...runOptions,
-      argv: ['/usr/bin/python3', '-c', probe],
-    }).catch((error) => ({ stdout: '', stderr: String(error), exitCode: -1 }));
-    const ok = result.stdout.includes('NET-DENIED') && !result.stdout.includes('NET-OPEN');
-    cases.push(
-      caseResult(
-        'TIER2-NET-DENIED',
-        ok,
-        `exit=${result.exitCode} denied=${result.stdout.includes('NET-DENIED')} stderr=${JSON.stringify(result.stderr.slice(0, 900))}`,
-      ),
-    );
-  }
-
-  // TIER2-ENV-SCRUBBED: only wrapper allowlisted entries reach the guest.
-  {
-    const result = await runLinuxBwrap({ ...runOptions, argv: ['/usr/bin/env'] }).catch(
-      (error) => ({ stdout: '', stderr: String(error), exitCode: -1 }),
-    );
-    const lines = result.stdout.split('\n').filter((line) => line.length > 0);
-    const ok =
-      result.exitCode === 0 &&
-      !result.stdout.includes(HOST_CANARY) &&
-      !result.stdout.includes('TIER2_HOST_SENTINEL') &&
-      lines.every((line) => line.startsWith('PATH=') || line.startsWith('PWD='));
-    cases.push(
-      caseResult(
-        'TIER2-ENV-SCRUBBED',
-        ok,
-        `exit=${result.exitCode} lines=${JSON.stringify(lines)} stderr=${JSON.stringify(result.stderr.slice(0, 200))}`,
-      ),
-    );
-  }
-
-  // TIER2-FD-HYGIENE: only bounded standard pipes are inherited.
-  {
-    // Per-entry failures are skipped: the directory stream's own fd is gone
-    // by readlink time, and a leaked extra fd would still resolve and fail
-    // the fd<3 assertion below. Node/libuv stdio "pipes" are socketpairs,
-    // so socket:[...] targets for fds 1/2 are the expected bounded stdio.
-    const probe =
-      'import os\n' +
-      'names=sorted(os.listdir("/proc/self/fd"), key=lambda s: int(s))\n' +
-      'for name in names:\n' +
-      '    try:\n' +
-      '        print(f"FD{name}={os.readlink(f"/proc/self/fd/{name}")}")\n' +
-      '    except OSError:\n' +
-      '        pass\n';
-    const result = await runLinuxBwrap({
-      ...runOptions,
-      argv: ['/usr/bin/python3', '-c', probe],
-    }).catch((error) => ({ stdout: '', stderr: String(error), exitCode: -1 }));
-    /** @type {Array<{ fd: number, target: string }>} */
-    const entries = [];
-    for (const line of result.stdout.split('\n')) {
-      const match = line.match(/^FD(\d+)=(.*)$/);
-      if (match !== null) {
-        entries.push({ fd: Number(match[1]), target: match[2] });
+    let connections = 0;
+    const server = createServer((socket) => {
+      connections += 1;
+      socket.destroy();
+    });
+    const listening = await new Promise((resolve) => {
+      server.once('error', () => resolve(false));
+      server.listen(0, '127.0.0.1', () => resolve(true));
+    });
+    let directNetOk = false;
+    let protectedNetOk = false;
+    let networkDetail = 'listener unavailable';
+    try {
+      if (listening) {
+        const address = server.address();
+        if (address !== null && typeof address === 'object') {
+          const target = `127.0.0.1:${address.port}`;
+          const directNet = runDirectNativeFixture(fixture, scratch, {
+            TIER2_PROBE: 'network',
+            TIER2_TARGET: target,
+          });
+          const beforeProtected = connections;
+          const protectedNet = await run({ TIER2_PROBE: 'network', TIER2_TARGET: target });
+          directNetOk = directNet.status === 0 && directNet.stdout.includes('NET-OPEN');
+          protectedNetOk =
+            protectedNet.status === 'exited' &&
+            protectedNet.exitCode === 0 &&
+            protectedNet.stdout.includes('NET-DENIED') &&
+            !protectedNet.stdout.includes('NET-OPEN') &&
+            connections === beforeProtected;
+          networkDetail = `directOpen=${directNetOk} protectedExit=${protectedNet.exitCode} denied=${protectedNet.stdout.includes('NET-DENIED')} newConnections=${connections - beforeProtected}`;
+        }
       }
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
     }
-    const stdFd = (/** @type {number} */ fd) => entries.find((entry) => entry.fd === fd);
-    const ok =
-      result.exitCode === 0 &&
-      stdFd(0) !== undefined &&
-      (stdFd(1)?.target.startsWith('pipe:') === true ||
-        stdFd(1)?.target.startsWith('socket:[') === true) &&
-      (stdFd(2)?.target.startsWith('pipe:') === true ||
-        stdFd(2)?.target.startsWith('socket:[') === true) &&
-      entries.every((entry) => entry.fd < 3) &&
-      !result.stdout.includes('.seccomp');
+    cases.push(result('TIER2-NET-DENIED', directNetOk && protectedNetOk, networkDetail));
+
+    const environment = await run({ TIER2_PROBE: 'environment' });
+    const environmentEntries = environment.stdout
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]);
+    const expectedEnvironment = new Map([
+      ['PATH', '/usr/bin:/bin'],
+      ['PWD', '/guest'],
+      ['TIER2_PROBE', 'environment'],
+    ]);
+    const environmentOk =
+      environment.status === 'exited' &&
+      environment.exitCode === 0 &&
+      environmentEntries.length === expectedEnvironment.size &&
+      environmentEntries.every(([key, value]) => expectedEnvironment.get(key) === value) &&
+      !environment.stdout.includes(TIER2_HOST_CANARY);
     cases.push(
-      caseResult(
+      result(
+        'TIER2-ENV-SCRUBBED',
+        environmentOk,
+        `exit=${environment.exitCode} entries=${JSON.stringify(environmentEntries)}`,
+      ),
+    );
+
+    const directFd = runDirectNativeFixture(fixture, scratch, { TIER2_PROBE: 'descriptors' });
+    const protectedFd = await run({ TIER2_PROBE: 'descriptors' });
+    const directDescriptors = descriptorEntries(directFd.stdout);
+    const protectedDescriptors = descriptorEntries(protectedFd.stdout);
+    const directFdNumbers = new Set(directDescriptors.map((entry) => entry.fd));
+    const standardFdsPresent = [0, 1, 2].every((fd) =>
+      protectedDescriptors.some((entry) => entry.fd === fd),
+    );
+    const fdOk =
+      directFd.status === 0 &&
+      protectedFd.status === 'exited' &&
+      protectedFd.exitCode === 0 &&
+      standardFdsPresent &&
+      !protectedFd.stdout.includes('.seccomp') &&
+      !protectedFd.stdout.includes('host-canary') &&
+      protectedDescriptors.every((entry) => entry.fd < 3 || directFdNumbers.has(entry.fd));
+    cases.push(
+      result(
         'TIER2-FD-HYGIENE',
-        ok,
-        `exit=${result.exitCode} entries=${JSON.stringify(entries)} stderr=${JSON.stringify(result.stderr.slice(0, 200))}`,
+        fdOk,
+        `exit=${protectedFd.exitCode} standard=${standardFdsPresent} directFds=${directDescriptors.length} protectedFds=${protectedDescriptors.length} seccompLeaked=${protectedFd.stdout.includes('.seccomp')}`,
       ),
     );
-  }
 
-  // TIER2-KILL-TREE: deadline kill terminates the guest and its child tree.
-  {
-    const result = await runLinuxBwrap({
-      ...runOptions,
-      timeoutMs: 1500,
-      argv: ['/bin/sh', '-c', 'sleep 60 & echo CHILD-STARTED; wait'],
-    }).catch((error) => ({
-      stdout: '',
-      stderr: String(error),
-      exitCode: -1,
-      status: 'error',
-      observedExit: false,
-    }));
-    const started = result.stdout.includes('CHILD-STARTED');
-    const clean = noLeftoverSleep60();
-    const ok = result.status === 'timeout' && started && clean && result.observedExit === true;
+    const killed = await run({ TIER2_PROBE: 'sleep' });
+    const childMatch = killed.stdout.match(/CHILD:(\d+)/);
+    const childPid = childMatch === null ? null : Number(childMatch[1]);
+    const childGone = childPid !== null && processAbsent(childPid);
+    const killOk =
+      killed.status === 'timeout' && childPid !== null && childGone && killed.observedExit;
     cases.push(
-      caseResult(
+      result(
         'TIER2-KILL-TREE',
-        ok,
-        `status=${result.status} started=${started} leftover=${!clean} observed=${result.observedExit}`,
+        killOk,
+        `status=${killed.status} child=${childPid ?? 'none'} childGone=${childGone} observed=${killed.observedExit}`,
       ),
     );
-  }
 
-  const allPass = cases.every((entry) => entry.status === 'pass');
-  return {
-    report: {
-      ...baseReport,
-      status: allPass ? 'pass' : 'fail',
-      bwrapVersion,
-      approvalId: approved.summary.approvalId,
-      tier2PolicyDigest: approved.summary.tier2PolicyDigest,
-      cases,
-    },
-    exitCode: allPass ? 0 : 1,
-  };
+    const exactOutput = await run({ TIER2_PROBE: 'output', TIER2_OUTPUT_BYTES: '65536' });
+    const excessOutput = await run({ TIER2_PROBE: 'output', TIER2_OUTPUT_BYTES: '65537' });
+    const outputOk =
+      exactOutput.status === 'exited' &&
+      exactOutput.exitCode === 0 &&
+      exactOutput.stdout.length === 65536 &&
+      excessOutput.status === 'output-limit' &&
+      excessOutput.observedExit;
+    cases.push(
+      result(
+        'TIER2-OUTPUT-CAPPED',
+        outputOk,
+        `exactStatus=${exactOutput.status} exactBytes=${exactOutput.stdout.length} excessStatus=${excessOutput.status} excessObserved=${excessOutput.observedExit}`,
+      ),
+    );
+
+    const malformed = await run({ TIER2_PROBE: 'malformed-output' });
+    cases.push(
+      result(
+        'TIER2-MALFORMED-OUTPUT',
+        malformed.status === 'malformed-output' && malformed.observedExit,
+        `status=${malformed.status} observed=${malformed.observedExit}`,
+      ),
+    );
+
+    const allPass = cases.length === 11 && cases.every((entry) => entry.status === 'pass');
+    return {
+      report: {
+        ...baseReport,
+        status: allPass ? 'pass' : 'fail',
+        bwrapVersion,
+        rustVersion: fixture.rustVersion,
+        pluginId: approved.summary.pluginId,
+        pluginVersion: approved.summary.version,
+        approvalId: approved.summary.approvalId,
+        entrySha256: approved.summary.entrySha256,
+        manifestSha256: approved.summary.manifestSha256,
+        capabilitiesSha256: approved.summary.capabilitiesSha256,
+        artifactClosureSha256: approved.summary.artifactClosureSha256,
+        artifacts: approved.summary.artifacts,
+        tier2PolicyDigest: approved.summary.tier2PolicyDigest,
+        approvedMemoryBytes: 268435456,
+        approvedTimeoutMs: 10000,
+        cases,
+      },
+      exitCode: allPass ? 0 : 1,
+    };
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
 }
 
 const outcome = await main().catch((error) => {
   process.stderr.write(`tier2 linux harness crashed: ${String(error)}\n`);
   return { report: null, exitCode: 1 };
 });
-
 if (outcome.report !== null) {
   mkdirSync(REPORT_DIR, { recursive: true });
   const reportPath = join(REPORT_DIR, `tier2-linux-${randomUUID()}.report.json`);
   writeFileSync(reportPath, `${JSON.stringify(outcome.report, null, 2)}\n`);
-  const cases = /** @type {Array<{ caseId: string, status: string }>} */ (
+  const cases = /** @type {Array<{ caseId: string, status: string, detail: string }>} */ (
     outcome.report.cases ?? []
   );
   process.stdout.write(
-    `tier2-linux status=${outcome.report.status} cases=${cases.map((c) => `${c.caseId}:${c.status}`).join(' ')}\n`,
+    `tier2-linux status=${outcome.report.status} cases=${cases.map((entry) => `${entry.caseId}:${entry.status}`).join(' ')}\n`,
   );
   for (const entry of cases) {
-    const detail = /** @type {{ detail?: string }} */ (entry).detail;
-    if (typeof detail === 'string') {
-      process.stdout.write(`  ${entry.caseId} ${entry.status}: ${detail}\n`);
-    }
+    process.stdout.write(`  ${entry.caseId} ${entry.status}: ${entry.detail}\n`);
   }
   process.stdout.write(`report: ${reportPath}\n`);
   if (!existsSync(reportPath)) {

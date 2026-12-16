@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
@@ -25,6 +25,18 @@ const CLI_ENTRY = fileURLToPath(new URL('../../scripts/cli/membrane.mjs', import
 const NATIVE_ENTRY = readFileSync(
   fileURLToPath(new URL('../../fixtures/membrane/audit/native-addon.mjs', import.meta.url)),
 );
+const NATIVE_PAYLOAD = new Uint8Array([0x4d, 0x5a, 0x00, 0x01]);
+
+/**
+ * @param {Uint8Array} entryBytes
+ * @returns {import('../../src/membrane/host/tier2-artifacts.mjs').Tier2ArtifactInput[]}
+ */
+function artifactInputs(entryBytes) {
+  return [
+    { path: 'native-addon.mjs', bytes: entryBytes },
+    { path: 'build/Release/fast-addon.node', bytes: NATIVE_PAYLOAD },
+  ];
+}
 
 /**
  * A Tier 2 manifest over the checked-in native-addon fixture bytes.
@@ -60,6 +72,7 @@ test('approve records one exact Tier 2 lock entry and binds the sandbox profile 
   const { lockfileText, summary } = approveTier2({
     manifestText: tier2ManifestText(entryBytes),
     entryBytes,
+    artifacts: artifactInputs(entryBytes),
     approvalId: 'tier2-cli-approval-1',
     existingLockfileText: null,
     platform: 'linux',
@@ -73,7 +86,7 @@ test('approve records one exact Tier 2 lock entry and binds the sandbox profile 
   assert.equal(entry.entrySha256, summary.entrySha256);
   assert.equal(entry.manifestSha256, summary.manifestSha256);
   assert.equal(entry.capabilitiesSha256, summary.capabilitiesSha256);
-  assert.equal(summary.sandboxProfileId, 'linux-bwrap-seccomp-v1');
+  assert.equal(summary.sandboxProfileId, 'linux-bwrap-seccomp-v2');
   assert.equal(summary.sandboxProfileDigest, LINUX_BWRAP_PROFILE.profileDigest);
   assert.equal(
     summary.tier2PolicyDigest,
@@ -85,12 +98,13 @@ test('approve records one exact Tier 2 lock entry and binds the sandbox profile 
       manifestSha256: entry.manifestSha256,
       capabilitiesSha256: entry.capabilitiesSha256,
       approvalId: entry.approvalId,
+      artifactClosureSha256: summary.artifactClosureSha256,
       sandboxProfile: LINUX_BWRAP_PROFILE,
     }),
   );
 
   // The Windows profile is a different wrapper-owned identity; digests differ.
-  assert.equal(selectSandboxProfile('win32').profileId, 'windows-appcontainer-v1');
+  assert.equal(selectSandboxProfile('win32').profileId, 'windows-appcontainer-v2');
   assert.notEqual(WINDOWS_APPCONTAINER_PROFILE.profileDigest, LINUX_BWRAP_PROFILE.profileDigest);
   assert.throws(() => selectSandboxProfile('darwin'), /retained platform/);
 });
@@ -101,6 +115,7 @@ test('inspect reproduces the approved digest and fails closed after tampering', 
   const { lockfileText, summary } = approveTier2({
     manifestText,
     entryBytes,
+    artifacts: artifactInputs(entryBytes),
     approvalId: 'tier2-cli-approval-2',
     existingLockfileText: null,
     platform: 'win32',
@@ -109,6 +124,7 @@ test('inspect reproduces the approved digest and fails closed after tampering', 
     manifestText,
     lockfileText,
     entryBytes,
+    artifacts: artifactInputs(entryBytes),
     platform: 'win32',
   });
   assert.equal(inspected.tier2PolicyDigest, summary.tier2PolicyDigest);
@@ -118,7 +134,14 @@ test('inspect reproduces the approved digest and fails closed after tampering', 
   const tampered = new Uint8Array(entryBytes);
   tampered[0] = 0x78;
   assert.throws(
-    () => inspectTier2({ manifestText, lockfileText, entryBytes: tampered, platform: 'win32' }),
+    () =>
+      inspectTier2({
+        manifestText,
+        lockfileText,
+        entryBytes: tampered,
+        artifacts: artifactInputs(tampered),
+        platform: 'win32',
+      }),
     (error) => error instanceof SchemaError && error.code === 'E_INTEGRITY_MISMATCH',
   );
 
@@ -129,6 +152,7 @@ test('inspect reproduces the approved digest and fails closed after tampering', 
         manifestText,
         lockfileText: JSON.stringify({ lockVersion: 1, entries: [] }),
         entryBytes,
+        artifacts: artifactInputs(entryBytes),
         platform: 'win32',
       }),
     (error) => error instanceof SchemaError && error.code === 'E_INTEGRITY_MISMATCH',
@@ -143,6 +167,7 @@ test('approve refuses non-Tier-2 declarations, weak tiers, and bad approval ids'
       approveTier2({
         manifestText: tier2ManifestText(entryBytes, 1),
         entryBytes,
+        artifacts: artifactInputs(entryBytes),
         approvalId: 'x',
         existingLockfileText: null,
         platform: 'linux',
@@ -155,6 +180,7 @@ test('approve refuses non-Tier-2 declarations, weak tiers, and bad approval ids'
       approveTier2({
         manifestText: tier2ManifestText(entryBytes, 0),
         entryBytes,
+        artifacts: artifactInputs(entryBytes),
         approvalId: 'x',
         existingLockfileText: null,
         platform: 'linux',
@@ -168,6 +194,7 @@ test('approve refuses non-Tier-2 declarations, weak tiers, and bad approval ids'
       approveTier2({
         manifestText: tier2ManifestText(pureBytes, 1),
         entryBytes: pureBytes,
+        artifacts: artifactInputs(pureBytes),
         approvalId: 'x',
         existingLockfileText: null,
         platform: 'linux',
@@ -180,6 +207,7 @@ test('approve refuses non-Tier-2 declarations, weak tiers, and bad approval ids'
       approveTier2({
         manifestText: tier2ManifestText(entryBytes),
         entryBytes,
+        artifacts: artifactInputs(entryBytes),
         approvalId: 'bad\nid',
         existingLockfileText: null,
         platform: 'linux',
@@ -194,6 +222,7 @@ test('re-approval upserts by pluginId@version and preserves other entries', () =
   const first = approveTier2({
     manifestText,
     entryBytes,
+    artifacts: artifactInputs(entryBytes),
     approvalId: 'approval-one',
     existingLockfileText: null,
     platform: 'linux',
@@ -201,6 +230,7 @@ test('re-approval upserts by pluginId@version and preserves other entries', () =
   const second = approveTier2({
     manifestText,
     entryBytes,
+    artifacts: artifactInputs(entryBytes),
     approvalId: 'approval-two',
     existingLockfileText: first.lockfileText,
     platform: 'linux',
@@ -225,8 +255,11 @@ test('the membrane CLI approves and inspects through real files', () => {
     const manifestPath = join(directory, 'membrane.manifest.json');
     const entryPath = join(directory, 'native-addon.mjs');
     const lockPath = join(directory, 'membrane.lock');
+    const nativePath = join(directory, 'build', 'Release', 'fast-addon.node');
+    mkdirSync(dirname(nativePath), { recursive: true });
     writeFileSync(manifestPath, tier2ManifestText(entryBytes));
     writeFileSync(entryPath, entryBytes);
+    writeFileSync(nativePath, NATIVE_PAYLOAD);
 
     const approved = spawnSync(
       process.execPath,
@@ -241,6 +274,8 @@ test('the membrane CLI approves and inspects through real files', () => {
         lockPath,
         '--approval-id',
         'cli-approval-1',
+        '--artifact',
+        nativePath,
       ],
       { encoding: 'utf8' },
     );
@@ -253,7 +288,18 @@ test('the membrane CLI approves and inspects through real files', () => {
 
     const inspected = spawnSync(
       process.execPath,
-      [CLI_ENTRY, 'inspect', '--manifest', manifestPath, '--entry', entryPath, '--lock', lockPath],
+      [
+        CLI_ENTRY,
+        'inspect',
+        '--manifest',
+        manifestPath,
+        '--entry',
+        entryPath,
+        '--lock',
+        lockPath,
+        '--artifact',
+        nativePath,
+      ],
       { encoding: 'utf8' },
     );
     assert.equal(inspected.status, 0, inspected.stderr);
@@ -263,7 +309,18 @@ test('the membrane CLI approves and inspects through real files', () => {
     writeFileSync(entryPath, new Uint8Array([0x78, ...entryBytes.subarray(1)]));
     const rejected = spawnSync(
       process.execPath,
-      [CLI_ENTRY, 'inspect', '--manifest', manifestPath, '--entry', entryPath, '--lock', lockPath],
+      [
+        CLI_ENTRY,
+        'inspect',
+        '--manifest',
+        manifestPath,
+        '--entry',
+        entryPath,
+        '--lock',
+        lockPath,
+        '--artifact',
+        nativePath,
+      ],
       { encoding: 'utf8' },
     );
     assert.equal(rejected.status, 1);

@@ -24,15 +24,16 @@ launchers with normalized evidence harnesses
 `runtime/tier2-appcontainer/` + `scripts/tier2/windows-evidence.mjs`), and the
 host mediation consumption for egress, secrets, and UI frames
 (`src/membrane/host/tier2-mediation.mjs`, `tier2-ui-mediation.mjs`) are merged.
-Both harnesses pass all nine normalized `TIER2-*` scenarios for their
-checked-in payload probes: Windows 11 x64 unprivileged, and Ubuntu 24.04 x64
-under `sudo` with `supervisorUid: 0` recorded in every report (the retained
-CI kernel denies unprivileged bubblewrap user-namespace creation and loopback
-setup — measured, §4.1 — so unprivileged Linux launch remains `not-run`).
-These are harness results only: no Tier 2 guest compatibility, supported-host,
-or production confinement claim exists; real public egress and real renderer
-surfaces remain `not-run`; `membrane trace` and `membrane quarantine` are
-future slices.
+Earlier revisions reported nine passing `TIER2-*` scenarios on Windows 11 x64
+and Ubuntu 24.04 x64 under `sudo` with `supervisorUid: 0`. A subsequent review
+found that those reports did not bind consent to the executed artifact and that
+several probes had false-pass paths. Those all-pass reports are superseded:
+no current Tier 2 pass is claimed until the version-2 closure-bound harnesses
+and strengthened negative controls pass on each retained target. The status of
+unprivileged Linux launch remains `not-run`. These are harness fixtures only: no Tier 2 guest
+compatibility, supported-host, or production confinement claim exists; real
+public egress and real renderer surfaces remain `not-run`; `membrane trace` and
+`membrane quarantine` are future slices.
 
 ## 1. Purpose and boundary
 
@@ -84,7 +85,8 @@ Approval is durable and granted once per **exact approved plugin identity**:
 pluginId + version + tier
 entrySha256 + manifestSha256 + capabilitiesSha256
 hostContracts
-Tier 2 sandbox profile (profileId + profileVersion + profileDigest)
+artifactClosureSha256 (entry + every staged companion, including native .node payloads)
+Tier 2 sandbox profile (profileId + profileVersion + programDigest + profileDigest)
 ```
 
 The first four rows are the existing lock-entry identity. The sandbox profile
@@ -94,7 +96,7 @@ invalidates every previously computed Tier 2 digest.
 
 Every launch revalidates the identity. Reloads and new instance epochs do not
 require a new prompt. Any change to the manifest, capabilities, tier, entry
-bytes, host contracts, or sandbox profile requires a new explicit approval,
+bytes, artifact closure, host contracts, sandbox program, or sandbox profile requires a new explicit approval,
 replacing the lock entry (and therefore the `approvalId`). Removing the lock
 entry revokes approval; the next mount fails before any process spawn.
 
@@ -120,8 +122,10 @@ Before any Tier 2 process start, in this order:
 1. Ingest manifest and lockfile with the strict duplicate-key-rejecting parser.
 2. Validate both schemas.
 3. Match the manifest exactly to its single lock entry.
-4. Verify `entrySha256` against the acquired guest bytes.
-5. Run the static audit over those same bytes.
+4. Verify `entrySha256` against the acquired guest bytes and hash every staged
+   companion artifact; require a native `.node` closure for native-classified
+   entries and compute `artifactClosureSha256` over the exact descriptor set.
+5. Run the static audit over those same entry bytes.
 6. Classify the required tier; require `declaredTier === 2` and
    `requiredTier === 2` for the Tier 2 pack. Tier 0/Tier 1 packs keep refusing
    Tier 2 (`src/membrane/host/policy-pack.mjs`); the Tier 2 pack refuses
@@ -138,14 +142,18 @@ The Tier 2 policy digest extends the existing `computePolicyDigest()` binding
 Tier 0/1 digests can never collide:
 
 ```text
-schema = membrane.tier2-policy-pack.v1
+schema = membrane.tier2-policy-pack.v2
 binds: pluginId, version, tier (=2), entrySha256, manifestSha256,
-       capabilitiesSha256, approvalId, sandboxProfileId,
-       sandboxProfileVersion, sandboxProfileDigest
+       capabilitiesSha256, approvalId, artifactClosureSha256,
+       sandboxProfileId, sandboxProfileVersion, sandboxProfileDigest
 ```
 
 `hostContracts` are already bound indirectly through `manifestSha256` and the
-lock matching rules; the profile fields are bound directly. The expected
+lock matching rules; the closure and profile fields are bound directly. Each
+profile's `programDigest` covers the launcher source/build inputs, including the
+Linux seccomp source and the Windows Rust source and lockfile, so a confinement-
+changing source edit invalidates the recorded profile rather than relying only
+on a manual version bump. The expected
 digest is wrapper-owned trusted configuration, exactly as the Tier 0/1
 `expectedPolicyDigest` is today; `membrane approve` prints the digest for the
 operator to record, and a later profile change makes the recorded digest stale
@@ -175,7 +183,7 @@ Common requirements for every backend:
 - Sandbox backend identity and version are recorded in every evidence report;
   a missing or version-mismatched backend fails admission closed.
 
-### 4.1 Linux profile (`linux-bwrap-seccomp-v1`)
+### 4.1 Linux profile (`linux-bwrap-seccomp-v2`)
 
 - Platform: Ubuntu 24.04 x64 (retained target). Mechanism: bubblewrap
   (`bwrap`) plus a wrapper-built seccomp filter, per ADR 0005.
@@ -194,8 +202,8 @@ Permission denied`) except in combination with network-namespace unshare,
   fail-closed. The CI evidence job therefore executes the identical launcher
   under `sudo` and records the supervisor uid in every report; unprivileged
   Tier 2 launch on Ubuntu 24.04 remains `not-run` until evidenced on a
-  kernel that permits it. Guest confinement mechanisms are unaffected by
-  the supervisor's uid.)
+  kernel that permits it. All Linux evidence is explicitly root-supervisor
+  evidence; equivalence with an unprivileged supervisor is not claimed.)
 - Filesystem: read-only bind of the system directories the runtime needs,
   read-only bind of the approved guest directory at a fixed in-sandbox path,
   tmpfs `/tmp`, minimal `/proc` and `/dev`. No host home bind.
@@ -211,7 +219,7 @@ Permission denied`) except in combination with network-namespace unshare,
 - Limits: `RLIMIT_AS`/`RLIMIT_CPU` (or equivalent) plus the supervisor deadline;
   the process tree is killed on disposal and exit is observed.
 
-### 4.2 Windows profile (`windows-appcontainer-v1`)
+### 4.2 Windows profile (`windows-appcontainer-v2`)
 
 - Platform: Windows 11 x64 (retained target). Mechanism: AppContainer with a
   per-identity profile, per ADR 0005.
@@ -274,12 +282,14 @@ cannot close until both retained platforms pass their own suites.
 
 Phase G ships only the commands the consent flow needs first:
 
-- `membrane approve` — validates the manifest, entry bytes, audit, and tier
+- `membrane approve` — validates the manifest, entry bytes, explicit repeatable
+  `--artifact` companion closure, audit, and tier
   classification; refuses unless the Tier 2 pack conditions of §3 hold; writes
   or replaces the single `membrane.lock` entry for `pluginId@version` with a
   user-supplied `approvalId`; prints the Tier 2 policy digest, sandbox profile
   identity, and approved identity for the operator to record.
-- `membrane inspect` — read-only: prints the approved identity, lock entry,
+- `membrane inspect` — read-only: revalidates the same `--artifact` closure and
+  prints the approved identity, lock entry,
   sandbox profile, and Tier 2 policy digest for a manifest/lock pair. It
   writes nothing and grants nothing.
 
@@ -303,7 +313,8 @@ counted as runtime mediation evidence.
 
 This specification does not implement or prove:
 
-- Tier 2 execution, OS-sandbox confinement, or guest cleanup on any platform.
+- General Tier 2 execution, OS-sandbox confinement, or guest cleanup beyond the
+  exact checked-in harness fixtures and targets evidenced under §6.
 - A supported host, Tier 0/1/2 compatibility, or production confinement.
 - Real network egress, secret injection, or UI rendering for Tier 2 guests.
 - macOS, ARM, DSH/Cordis, `dsh-Go`, Web/TUI, or scanner behavior.

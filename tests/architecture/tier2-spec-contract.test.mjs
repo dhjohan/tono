@@ -18,7 +18,7 @@ test('Tier 2 spec freezes the wrapper consent principal and approved identity', 
   assert.match(spec, /entrySha256 \+ manifestSha256 \+ capabilitiesSha256/);
   assert.match(spec, /hostContracts/);
   assert.match(spec, /sandbox profile/);
-  assert.match(spec, /membrane\.tier2-policy-pack\.v1/);
+  assert.match(spec, /membrane\.tier2-policy-pack\.v2/);
   assert.match(spec, /before `host_spawn`/);
   assert.match(spec, /never initiates, grants, or widens approval/);
   assert.match(spec, /no per-session prompts/i);
@@ -26,11 +26,11 @@ test('Tier 2 spec freezes the wrapper consent principal and approved identity', 
 });
 
 test('Tier 2 spec pins both sandbox profiles and the Linux-first order', () => {
-  assert.match(spec, /linux-bwrap-seccomp-v1/);
+  assert.match(spec, /linux-bwrap-seccomp-v2/);
   assert.match(spec, /bubblewrap 0\.9\.0/);
   assert.match(spec, /0\.9\.0-1ubuntu1/);
   assert.match(spec, /seccomp/);
-  assert.match(spec, /windows-appcontainer-v1/);
+  assert.match(spec, /windows-appcontainer-v2/);
   assert.match(spec, /AppContainer/);
   assert.match(spec, /Ubuntu 24\.04 x64/);
   assert.match(spec, /Windows 11 x64/);

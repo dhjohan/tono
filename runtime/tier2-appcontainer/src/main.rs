@@ -863,7 +863,12 @@ fn container_sid(profile_name: &str) -> Result<OwnedSid, String> {
 
 /// Merge an inheriting grant into the existing DACL. The old ACL remains valid
 /// until `security_descriptor` is dropped; unrelated ACEs are preserved.
-fn grant_access(path: &Path, sid: *mut c_void, access: u32) -> Result<(), String> {
+fn grant_access_with_inheritance(
+    path: &Path,
+    sid: *mut c_void,
+    access: u32,
+    inheritance: u32,
+) -> Result<(), String> {
     let mut path_wide = os_wide(path);
     let mut old_acl: *mut c_void = std::ptr::null_mut();
     let mut descriptor: *mut c_void = std::ptr::null_mut();
@@ -892,7 +897,7 @@ fn grant_access(path: &Path, sid: *mut c_void, access: u32) -> Result<(), String
     let entry = ExplicitAccessW {
         grf_access_permissions: access,
         grf_access_mode: GRANT_ACCESS,
-        grf_inheritance: OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE,
+        grf_inheritance: inheritance,
         trustee: TrusteeW {
             multiple_trustee: std::ptr::null_mut(),
             multiple_trustee_operation: NO_MULTIPLE_TRUSTEE,
@@ -928,6 +933,15 @@ fn grant_access(path: &Path, sid: *mut c_void, access: u32) -> Result<(), String
         ));
     }
     Ok(())
+}
+
+fn grant_access(path: &Path, sid: *mut c_void, access: u32) -> Result<(), String> {
+    grant_access_with_inheritance(
+        path,
+        sid,
+        access,
+        OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE,
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -1508,6 +1522,11 @@ fn run_confined(cfg: &RunConfig, paths: &ResolvedPaths, sid: *mut c_void) -> Res
             let handle = create_inheritable_canary(Path::new(path))?;
             let numeric = (handle.raw() as usize).to_string();
             set_environment("TIER2_CANARY_HANDLE", Some(&numeric))?;
+            let canonical = canonical_existing(Path::new(path), ExpectedPathType::File)?;
+            let canonical_text = canonical
+                .to_str()
+                .ok_or_else(|| "inheritable canary path is not valid Unicode".to_owned())?;
+            set_environment("TIER2_CANARY_PATH", Some(canonical_text))?;
             Some(handle)
         }
         None => None,
@@ -2389,6 +2408,33 @@ mod tests {
             Path::new(r"C:\wrapper\sandbox-escape\guest")
         ));
         assert!(!path_is_within(root, Path::new(r"C:\wrapper\other")));
+    }
+
+    #[test]
+    fn acl_grant_preserves_unrelated_explicit_aces() {
+        let directory =
+            std::env::temp_dir().join(format!("tono-tier2-acl-test-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).expect("create ACL fixture");
+        let grant = Command::new("icacls")
+            .arg(&directory)
+            .args(["/grant", "*S-1-5-11:(OI)(CI)R"])
+            .output()
+            .expect("run icacls grant");
+        assert!(grant.status.success(), "icacls grant failed");
+        let sid = container_sid("tono-tier2-acl-unit-test").expect("container SID");
+        grant_access(&directory, sid.raw(), GENERIC_READ | GENERIC_EXECUTE)
+            .expect("merge AppContainer ACE");
+        let acl = Command::new("icacls")
+            .arg(&directory)
+            .output()
+            .expect("read merged DACL");
+        assert!(acl.status.success(), "icacls read failed");
+        let text = String::from_utf8_lossy(&acl.stdout);
+        assert!(
+            text.contains("Authenticated Users") || text.contains("S-1-5-11"),
+            "unrelated explicit ACE was replaced: {text}"
+        );
+        let _ = std::fs::remove_dir_all(&directory);
     }
 
     #[test]

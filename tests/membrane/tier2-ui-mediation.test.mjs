@@ -45,6 +45,10 @@ function admittedPack() {
   const approved = approveTier2({
     manifestText,
     entryBytes,
+    artifacts: [
+      { path: 'native-addon.mjs', bytes: entryBytes },
+      { path: 'build/Release/fast-addon.node', bytes: new Uint8Array([1]) },
+    ],
     approvalId: 'ui-mediation-approval-1',
     existingLockfileText: null,
     platform: 'win32',
@@ -53,6 +57,10 @@ function admittedPack() {
     manifestText,
     lockfileText: approved.lockfileText,
     entryBytes,
+    artifacts: [
+      { path: 'native-addon.mjs', bytes: entryBytes },
+      { path: 'build/Release/fast-addon.node', bytes: new Uint8Array([1]) },
+    ],
     expectedTier2PolicyDigest: approved.summary.tier2PolicyDigest,
     sandboxProfile: WINDOWS_APPCONTAINER_PROFILE,
   });

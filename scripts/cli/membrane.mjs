@@ -9,26 +9,26 @@
  * validation fails.
  *
  * Usage:
- *   membrane approve --manifest <path> --entry <path> --lock <path> --approval-id <id>
- *   membrane inspect --manifest <path> --entry <path> --lock <path>
+ *   membrane approve --manifest <path> --entry <path> --lock <path> --approval-id <id> [--artifact <path>]...
+ *   membrane inspect --manifest <path> --entry <path> --lock <path> [--artifact <path>]...
  */
 
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 import { approveTier2, inspectTier2 } from '../../src/membrane/cli/approval.mjs';
 import { SchemaError } from '../../src/membrane/schema-error.mjs';
 
 const USAGE =
-  'usage: membrane approve --manifest <path> --entry <path> --lock <path> --approval-id <id>\n' +
-  '       membrane inspect --manifest <path> --entry <path> --lock <path>';
+  'usage: membrane approve --manifest <path> --entry <path> --lock <path> --approval-id <id> [--artifact <path>]...\n' +
+  '       membrane inspect --manifest <path> --entry <path> --lock <path> [--artifact <path>]...';
 
 /**
  * @param {string[]} argv
- * @returns {Map<string, string>}
+ * @returns {Map<string, string[]>}
  */
 function parseFlags(argv) {
-  /** @type {Map<string, string>} */
+  /** @type {Map<string, string[]>} */
   const flags = new Map();
   for (let index = 0; index < argv.length; index += 2) {
     const flag = argv[index];
@@ -36,22 +36,57 @@ function parseFlags(argv) {
     if (flag === undefined || value === undefined || !flag.startsWith('--')) {
       throw new Error(USAGE);
     }
-    flags.set(flag.slice(2), value);
+    const key = flag.slice(2);
+    const values = flags.get(key) ?? [];
+    values.push(value);
+    flags.set(key, values);
   }
   return flags;
 }
 
 /**
- * @param {Map<string, string>} flags
+ * @param {Map<string, string[]>} flags
  * @param {string} name
  * @returns {string}
  */
 function requireFlag(flags, name) {
-  const value = flags.get(name);
-  if (value === undefined) {
+  const values = flags.get(name);
+  if (values === undefined) {
     throw new Error(`missing required --${name}\n${USAGE}`);
   }
-  return value;
+  if (values.length !== 1) {
+    throw new Error(`--${name} must be supplied exactly once\n${USAGE}`);
+  }
+  return values[0];
+}
+
+/**
+ * Read the entry plus repeatable companion artifacts relative to the manifest
+ * root. The artifact validator enforces exact entry membership, byte caps,
+ * native payload presence, and cross-platform path safety.
+ *
+ * @param {Map<string, string[]>} flags
+ * @returns {{ manifestText: string, entryBytes: Uint8Array, artifacts: Array<{ path: string, bytes: Uint8Array }> }}
+ */
+function readClosureFlags(flags) {
+  const manifestPath = requireFlag(flags, 'manifest');
+  const entryPath = requireFlag(flags, 'entry');
+  const root = dirname(resolve(manifestPath));
+  /** @type {Array<{ path: string, bytes: Uint8Array }>} */
+  const artifacts = [];
+  for (const filePath of [entryPath, ...(flags.get('artifact') ?? [])]) {
+    const relativePath = relative(root, resolve(filePath));
+    if (relativePath.length === 0 || relativePath.startsWith('..') || isAbsolute(relativePath)) {
+      throw new Error(`artifact must be inside the manifest root: ${filePath}`);
+    }
+    const entryBytes = new Uint8Array(readFileSync(filePath));
+    artifacts.push({ path: relativePath.split(sep).join('/'), bytes: entryBytes });
+  }
+  return {
+    manifestText: readFileSync(manifestPath, 'utf8'),
+    entryBytes: new Uint8Array(readFileSync(entryPath)),
+    artifacts,
+  };
 }
 
 /**
@@ -78,14 +113,13 @@ function main() {
       const flags = parseFlags(rest);
       // Reject unknown flags instead of silently ignoring operator typos.
       for (const key of flags.keys()) {
-        if (!['manifest', 'entry', 'lock', 'approval-id'].includes(key)) {
+        if (!['manifest', 'entry', 'lock', 'approval-id', 'artifact'].includes(key)) {
           throw new Error(`unknown flag --${key}\n${USAGE}`);
         }
       }
       const lockPath = requireFlag(flags, 'lock');
       const result = approveTier2({
-        manifestText: readFileSync(requireFlag(flags, 'manifest'), 'utf8'),
-        entryBytes: new Uint8Array(readFileSync(requireFlag(flags, 'entry'))),
+        ...readClosureFlags(flags),
         approvalId: requireFlag(flags, 'approval-id'),
         existingLockfileText: existsSync(lockPath) ? readFileSync(lockPath, 'utf8') : null,
         platform: process.platform,
@@ -97,14 +131,13 @@ function main() {
     if (command === 'inspect') {
       const flags = parseFlags(rest);
       for (const key of flags.keys()) {
-        if (!['manifest', 'entry', 'lock'].includes(key)) {
+        if (!['manifest', 'entry', 'lock', 'artifact'].includes(key)) {
           throw new Error(`unknown flag --${key}\n${USAGE}`);
         }
       }
       const summary = inspectTier2({
-        manifestText: readFileSync(requireFlag(flags, 'manifest'), 'utf8'),
+        ...readClosureFlags(flags),
         lockfileText: readFileSync(requireFlag(flags, 'lock'), 'utf8'),
-        entryBytes: new Uint8Array(readFileSync(requireFlag(flags, 'entry'))),
         platform: process.platform,
       });
       process.stdout.write(`${JSON.stringify({ command, ...summary }, null, 2)}\n`);
