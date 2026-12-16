@@ -370,7 +370,7 @@ async function main() {
       'names=sorted(os.listdir("/proc/self/fd"), key=lambda s: int(s))\n' +
       'for name in names:\n' +
       '    try:\n' +
-      '        print(f"FD{name}={os.readlink(f\"/proc/self/fd/{name}\")}")\n' +
+      '        print(f"FD{name}={os.readlink(f"/proc/self/fd/{name}")}")\n' +
       '    except OSError:\n' +
       '        pass\n';
     const result = await runLinuxBwrap({
