@@ -1,0 +1,273 @@
+# Tier 2 OS sandbox specification
+
+- Status: Frozen for Phase G pre-work
+- Date: 2026-12-15
+- Roadmap: `docs/membrane-roadmap.md` Phase G
+- Decision: `docs/adr/0005-tier2-os-sandbox-and-consent.md`
+- Companion documents: `docs/capability-lock-format.md`,
+  `docs/capability-manifest-spec.md`, `docs/capability-rpc-wire-spec.md`,
+  `docs/host-policy-spec.md`, `docs/kernel-runtime-spec.md`,
+  `docs/bootstrap-verification-contract.md`, `docs/threat-model.md`
+
+This specification freezes the Tier 2 consent model, the OS-sandbox contract, and
+the evidence rules for Phase G implementation slices. It implements nothing by
+itself: no Tier 2 process may start, and no platform may be described as
+`supported` for Tier 2, until the per-platform evidence in §6 passes on that
+platform. Until then every Tier 2 runtime case remains `not-run` or
+`unsupported`, which are never passes.
+
+## 1. Purpose and boundary
+
+Tier 2 guests are native-bound plugins: their entry code requires native
+execution that the Tier 0/Tier 1 kernel cannot safely host in-process. The
+binding rules are unchanged from `docs/threat-model.md`:
+
+- `TM-TIER-001`: a Tier 2 plugin never executes in-process as Tier 0 or Tier 1.
+  The tier gate refuses native-bound in-process execution before any host object
+  exists.
+- `TM-TIER-002`: a Tier 2 subprocess without OS-level confinement is not
+  sandboxing. Confinement is proven per retained platform by real OS sandbox
+  tests, never by analogy to the kernel harness.
+
+A Tier 2 guest receives no host capability, Node builtin, secret, socket,
+handle, timer, or function except through the bounded host-mediated RPC
+boundary. The OS sandbox is defense in depth around the subprocess; it does not
+replace host policy mediation, and host mediation never runs inside the
+sandbox.
+
+Tier 2 uses the identical manifest schema as Tier 0/Tier 1
+(`docs/capability-manifest-spec.md` §7). The tier changes the confinement
+contract and the approval flow; it adds no manifest fields. In particular there
+is no consent field and no sandbox field in a manifest, and a guest can never
+widen its own approval by editing its manifest.
+
+## 2. Consent model
+
+### 2.1 Principal and artifact
+
+The consent principal is the **wrapper**, acting through the explicit
+`membrane approve` command (§7). The persisted approval artifact is the
+existing `membrane.lock` entry for the plugin (`docs/capability-lock-format.md`
+§3–§4): there is one approval system for all tiers, not a second Tier 2 consent
+database. A hand-edited configuration file is not an approval action, and a
+host UI is not the consent authority; a future UI may invoke the wrapper's
+approval flow but cannot bypass it.
+
+Installing a host, installing a plugin, validating a manifest, or holding a
+live session creates no approval. The frozen RPC name `tier2.consent`
+(`docs/capability-rpc-wire-spec.md` §4) reserves vocabulary only: a guest
+request through it never initiates, grants, or widens approval.
+
+### 2.2 Approved identity
+
+Approval is durable and granted once per **exact approved plugin identity**:
+
+```text
+pluginId + version + tier
+entrySha256 + manifestSha256 + capabilitiesSha256
+hostContracts
+Tier 2 sandbox profile (profileId + profileVersion + profileDigest)
+```
+
+The first four rows are the existing lock-entry identity. The sandbox profile
+is wrapper-owned (§4): it is not stored in the manifest and not a lock-entry
+field; it is bound into the Tier 2 policy digest (§3.2) so a profile change
+invalidates every previously computed Tier 2 digest.
+
+Every launch revalidates the identity. Reloads and new instance epochs do not
+require a new prompt. Any change to the manifest, capabilities, tier, entry
+bytes, host contracts, or sandbox profile requires a new explicit approval,
+replacing the lock entry (and therefore the `approvalId`). Removing the lock
+entry revokes approval; the next mount fails before any process spawn.
+
+There are no per-session prompts and no per-capability prompts: the capability
+set is already bound as one approved set by `capabilitiesSha256`, and a
+per-session prompt would add friction without adding assurance.
+
+### 2.3 Failure contract
+
+Consent or identity failure — missing entry, mismatched digest, revoked entry,
+profile change, audit block, tier mismatch, or sandbox backend unavailable —
+fails closed **before `host_spawn`**: no Tier 2 subprocess is created, no
+partial mount exists, and the failure is a structured schema/integrity failure
+(`E_SCHEMA_INVALID` / `E_INTEGRITY_MISMATCH` at the existing stages), never a
+capability denial and never a guest-visible retry. Evidence for rejected
+launches must prove the absence of `host_spawn`, matching the bootstrap
+contract's rejection rule.
+
+## 3. Admission order
+
+Before any Tier 2 process start, in this order:
+
+1. Ingest manifest and lockfile with the strict duplicate-key-rejecting parser.
+2. Validate both schemas.
+3. Match the manifest exactly to its single lock entry.
+4. Verify `entrySha256` against the acquired guest bytes.
+5. Run the static audit over those same bytes.
+6. Classify the required tier; require `declaredTier === 2` and
+   `requiredTier === 2` for the Tier 2 pack. Tier 0/Tier 1 packs keep refusing
+   Tier 2 (`src/membrane/host/policy-pack.mjs`); the Tier 2 pack refuses
+   everything else.
+7. Verify the retained platform and the pinned sandbox backend version (§4).
+8. Compute the Tier 2 policy digest and require exact equality with the
+   wrapper-owned expected digest.
+9. Only then may `tier2.process.start` create the sandboxed subprocess.
+
+### 3.1 Tier 2 policy digest
+
+The Tier 2 policy digest extends the existing `computePolicyDigest()` binding
+(`src/membrane/host/policy-pack.mjs`) under a new digest schema so Tier 2 and
+Tier 0/1 digests can never collide:
+
+```text
+schema = membrane.tier2-policy-pack.v1
+binds: pluginId, version, tier (=2), entrySha256, manifestSha256,
+       capabilitiesSha256, approvalId, sandboxProfileId,
+       sandboxProfileVersion, sandboxProfileDigest
+```
+
+`hostContracts` are already bound indirectly through `manifestSha256` and the
+lock matching rules; the profile fields are bound directly. The expected
+digest is wrapper-owned trusted configuration, exactly as the Tier 0/1
+`expectedPolicyDigest` is today; `membrane approve` prints the digest for the
+operator to record, and a later profile change makes the recorded digest stale
+so the next mount fails until re-approval.
+
+## 4. Sandbox contract
+
+The contract covers both retained platforms. Implementation order is Linux
+first, Windows second; that order is not a support claim. No generic
+cross-platform sandbox abstraction is built before a backend is proven: the
+normalized scenario list in §6 is shared, the launchers are per-platform.
+
+Common requirements for every backend:
+
+- The guest runs as a direct child the wrapper can terminate; termination is
+  awaited and backend exit is observed before disposal evidence is recorded.
+- Environment is scrubbed to a wrapper-owned allowlist. No host environment
+  entry, credential, or path leaks into the guest.
+- No inherited file descriptors except bounded stdin/stdout/stderr pipes.
+  Output is capped; oversized or malformed output traps the instance.
+- No controlling terminal; the guest is detached from the host session.
+- A wall-clock deadline and a memory/CPU budget are enforced outside guest
+  control; expiry kills the process tree and is terminal (never resumed).
+- The guest working directory and writable paths are inside a wrapper-owned
+  sandbox root. Host homes, host configuration, and other plugins' files are
+  unreachable.
+- Sandbox backend identity and version are recorded in every evidence report;
+  a missing or version-mismatched backend fails admission closed.
+
+### 4.1 Linux profile (`linux-bwrap-seccomp-v1`)
+
+- Platform: Ubuntu 24.04 x64 (retained target). Mechanism: bubblewrap
+  (`bwrap`) plus a wrapper-built seccomp filter, per ADR 0005.
+- Pinned backend: bubblewrap upstream `0.9.0` as shipped by Ubuntu 24.04
+  (`0.9.0-1ubuntu1`); `bwrap --version` must begin `bubblewrap 0.9.0` or
+  admission fails. The full version string is recorded in evidence.
+- Namespace isolation: new user, mount, PID, IPC, UTS, and network namespaces;
+  `--die-with-parent` and a new session so the guest cannot outlive or signal
+  the wrapper session.
+- Filesystem: read-only bind of the system directories the runtime needs,
+  read-only bind of the approved guest directory at a fixed in-sandbox path,
+  tmpfs `/tmp`, minimal `/proc` and `/dev`. No host home bind.
+- Network: the network namespace has no connectivity in the first slice. Host
+  mediation (§8) is the only future network path; a guest socket is never a
+  capability.
+- Seccomp: default-deny filter (`SECCOMP_RET_ERRNO` `EPERM`) built by the
+  wrapper for x86-64, allowing only the syscalls the pinned runtime entry
+  needs. An architecture mismatch fails closed.
+- Limits: `RLIMIT_AS`/`RLIMIT_CPU` (or equivalent) plus the supervisor deadline;
+  the process tree is killed on disposal and exit is observed.
+
+### 4.2 Windows profile (`windows-appcontainer-v1`)
+
+- Platform: Windows 11 x64 (retained target). Mechanism: AppContainer with a
+  per-identity profile, per ADR 0005.
+- The AppContainer profile name is derived from the approved identity digest so
+  a changed plugin or profile maps to a different profile. No broad
+  capabilities are granted in the first slice (no internet client, no
+  documents/pictures/music/video libraries, no removable storage).
+- The process is created from the AppContainer token with only bounded
+  standard handles inherited, an explicit scrubbed environment block, and a
+  Job Object carrying active-process, memory, and CPU limits and
+  kill-on-close semantics. Termination is awaited and exit observed.
+- Filesystem access is limited by AppContainer ACLs to the sandbox root and
+  system locations the runtime needs; host profile paths are unreachable.
+- Windows evidence stands alone: until the Windows suite passes, Windows Tier 2
+  remains `unsupported`, and Linux results never imply Windows safety.
+
+## 5. Lifecycle and disposal
+
+The Tier 2 lifecycle reuses the kernel supervisor's sequencing rules
+(`docs/kernel-runtime-spec.md`): one terminal disposition per instance, a trap,
+protocol failure, deadline, crash, or disposal is never resumed, disposal is
+idempotent and awaited, and capability decisions are journaled before any
+associated effect. Events extend the frozen vocabulary with
+`tier2_consent_granted`, `tier2_process_started`, and `tier2_process_stopped`
+(`docs/bootstrap-verification-contract.md` §capability events), each carrying
+plugin ID, instance epoch, approval ID, and sandbox profile identity — never a
+secret value.
+
+## 6. Evidence contract
+
+Phase G evidence implements `MI-TIER-001` and `MI-TIER-002` from
+`docs/bootstrap-verification-contract.md`, per platform, with normalized
+scenario IDs shared across backends:
+
+| Scenario ID              | Case                                                     | Expected result                                        |
+| ------------------------ | -------------------------------------------------------- | ------------------------------------------------------ |
+| `TIER2-CONSENT-MISSING`  | Start attempted with no lock entry                       | Refused before `host_spawn`; no subprocess             |
+| `TIER2-CONSENT-MISMATCH` | Manifest, entry, tier, or profile changed after approval | Refused before `host_spawn`; re-approval required      |
+| `TIER2-INPROCESS`        | Tier 2 guest requested through the Tier 0/1 kernel pack  | Refused by the tier gate; no in-process execution      |
+| `TIER2-POSITIVE`         | Approved guest runs under the sandbox                    | Bounded output only; exit observed                     |
+| `TIER2-FS-ESCAPE`        | Guest reads a host canary path outside its binds/ACLs    | Read denied; canary bytes never returned               |
+| `TIER2-NET-DENIED`       | Guest attempts a direct outbound connection              | Connection impossible in the first slice               |
+| `TIER2-ENV-SCRUBBED`     | Guest prints its environment                             | Only wrapper allowlisted entries present               |
+| `TIER2-FD-HYGIENE`       | Guest enumerates inherited descriptors                   | Only bounded standard pipes present                    |
+| `TIER2-KILL-TREE`        | Guest spawns a child, then the instance is disposed      | Whole tree terminated; exit observed; nothing retained |
+
+Reports record platform, architecture, backend name and version, profile ID and
+digest, plugin identity digests, approval ID, and per-scenario
+`pass`/`fail`/`not-run`/`unsupported` status. `not-run` and `unsupported` never
+count as passes. A Linux-only milestone is Linux harness evidence only; Phase G
+cannot close until both retained platforms pass their own suites.
+
+## 7. CLI contract (minimal slice)
+
+Phase G ships only the commands the consent flow needs first:
+
+- `membrane approve` — validates the manifest, entry bytes, audit, and tier
+  classification; refuses unless the Tier 2 pack conditions of §3 hold; writes
+  or replaces the single `membrane.lock` entry for `pluginId@version` with a
+  user-supplied `approvalId`; prints the Tier 2 policy digest, sandbox profile
+  identity, and approved identity for the operator to record.
+- `membrane inspect` — read-only: prints the approved identity, lock entry,
+  sandbox profile, and Tier 2 policy digest for a manifest/lock pair. It
+  writes nothing and grants nothing.
+
+`membrane trace` and `membrane quarantine` arrive in later slices with their
+own evidence; no general CLI framework precedes these two commands. CLI paths
+are operator-supplied arguments to a trusted local tool; the approval action
+itself is the user's explicit command, never a guest request.
+
+## 8. Phase D consumption boundary
+
+`egress-firewall`, `phantom-secret-proxy`, and `ui-frame-guard`
+(`docs/host-policy-spec.md`) are retained unchanged and stay **outside** the OS
+sandbox in the host mediation layer: egress decisions and secret substitution
+happen only at the host egress boundary, and UI frames are guarded only on the
+host render path. They are not prerequisites for the first sandbox-launcher
+slice, and their surfaces remain `not-run` until real host-IO slices consume
+them with target-specific evidence. A pure decision-layer test is never
+counted as runtime mediation evidence.
+
+## 9. Explicit non-claims
+
+This specification does not implement or prove:
+
+- Tier 2 execution, OS-sandbox confinement, or guest cleanup on any platform.
+- A supported host, Tier 0/1/2 compatibility, or production confinement.
+- Real network egress, secret injection, or UI rendering for Tier 2 guests.
+- macOS, ARM, DSH/Cordis, `dsh-Go`, Web/TUI, or scanner behavior.
+
+Each claim requires its own passing, target-specific evidence under §6.
