@@ -231,7 +231,7 @@ async function main() {
       result(
         'TIER2-FS-ESCAPE',
         directFsOk && protectedFsOk,
-        `directReadable=${directFsOk} protectedExit=${protectedFs.exitCode} denied=${protectedFs.stdout.includes('READ-DENIED')} leaked=${protectedFs.stdout.includes(TIER2_HOST_CANARY)}`,
+        `directReadable=${directFsOk} directExit=${directFs.status} directStderr=${JSON.stringify(directFs.stderr.slice(0, 200))} protectedExit=${protectedFs.exitCode} denied=${protectedFs.stdout.includes('READ-DENIED')} leaked=${protectedFs.stdout.includes(TIER2_HOST_CANARY)}`,
       ),
     );
 
@@ -256,6 +256,7 @@ async function main() {
             TIER2_PROBE: 'network',
             TIER2_TARGET: target,
           });
+          await new Promise((resolve) => setTimeout(resolve, 25));
           const beforeProtected = connections;
           const protectedNet = await run({ TIER2_PROBE: 'network', TIER2_TARGET: target });
           directNetOk = directNet.status === 0 && directNet.stdout.includes('NET-OPEN');
