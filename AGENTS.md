@@ -29,6 +29,7 @@ npm run kernel:parity        # compare normalized decisions/effects across both 
 npm run membrane -- approve --manifest <path> --entry <path> --lock <path> --approval-id <id>
 npm run membrane -- inspect --manifest <path> --entry <path> --lock <path>
 npm run tier2:linux          # Tier 2 bubblewrap+seccomp evidence (Ubuntu 24.04 x64 only; unsupported elsewhere)
+npm run tier2:windows        # Tier 2 AppContainer evidence (Windows 11 x64 only; unsupported elsewhere)
 cargo fmt --manifest-path runtime/wasmtime-daemon/Cargo.toml -- --check
 cargo clippy --locked --manifest-path runtime/wasmtime-daemon/Cargo.toml --all-targets -- -D warnings
 cargo test --locked --manifest-path runtime/wasmtime-daemon/Cargo.toml

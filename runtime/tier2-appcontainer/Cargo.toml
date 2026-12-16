@@ -1,0 +1,11 @@
+[package]
+name = "tono-tier2-appcontainer"
+version = "0.1.0"
+edition = "2021"
+description = "Tier 2 Windows AppContainer launcher and payload probe (Phase G)"
+license = "MIT"
+publish = false
+
+# Deliberately dependency-free: the launcher binds the OS AppContainer APIs
+# directly so the Tier 2 Windows slice adds no fetched crate to the supply
+# chain (ADR 0005). Cargo.lock therefore records only this crate.

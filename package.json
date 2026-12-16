@@ -21,7 +21,8 @@
     "kernel:wasmtime": "node scripts/kernel/wasmtime-evidence.mjs",
     "kernel:parity": "node scripts/kernel/kernel-parity.mjs",
     "membrane": "node scripts/cli/membrane.mjs",
-    "tier2:linux": "node scripts/tier2/linux-evidence.mjs"
+    "tier2:linux": "node scripts/tier2/linux-evidence.mjs",
+    "tier2:windows": "node scripts/tier2/windows-evidence.mjs"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
