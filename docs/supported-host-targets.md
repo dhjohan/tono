@@ -11,6 +11,12 @@ parity fixtures on Ubuntu 24.04 x64 and the Windows x64 CI environment under Nod
 22.19.0/24.9.0. That is kernel-harness evidence, not a host adapter and not support for any
 host package, plugin tier, guest, or launch surface.
 
+Tier 2 harness evidence (not support): the normalized `TIER2-*` scenarios pass
+for checked-in payload probes on Ubuntu 24.04 x64 under bubblewrap + seccomp
+with the supervisor recorded as uid 0 (unprivileged launch remains `not-run`
+on the retained CI kernel) and on Windows 11 x64 under AppContainer. This does
+not declare Tier 2 supported on either target; the declaration above stands.
+
 These are the only target-classification values used here:
 
 ```text
