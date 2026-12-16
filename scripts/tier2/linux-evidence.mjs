@@ -119,6 +119,11 @@ async function main() {
     nodeVersion: process.versions.node,
     sandboxProfileId: LINUX_BWRAP_PROFILE.profileId,
     sandboxProfileDigest: LINUX_BWRAP_PROFILE.profileDigest,
+    // The retained CI kernel denies unprivileged bubblewrap userns/loopback
+    // setup (measured, spec §4.1); CI runs this harness under sudo and the
+    // supervisor uid is recorded so the evidence can never be misread as
+    // unprivileged-launch proof.
+    supervisorUid: typeof process.getuid === 'function' ? process.getuid() : null,
   };
 
   if (process.platform !== 'linux' || process.arch !== 'x64') {

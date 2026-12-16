@@ -23,7 +23,13 @@ test('the Linux Tier 2 launcher pins bubblewrap and unshares every namespace cla
   assert.match(launcher, /BWRAP_PINNED_VERSION = '0\.9\.0'/);
   assert.match(launcher, /--die-with-parent/);
   assert.match(launcher, /--new-session/);
-  for (const flag of ['--unshare-user', '--unshare-pid', '--unshare-ipc', '--unshare-uts']) {
+  for (const flag of [
+    '--unshare-user',
+    '--unshare-pid',
+    '--unshare-net',
+    '--unshare-ipc',
+    '--unshare-uts',
+  ]) {
     assert.ok(launcher.includes(flag), `launcher missing ${flag}`);
   }
   assert.match(launcher, /--clearenv/);
@@ -43,8 +49,9 @@ test('the seccomp filter is default-deny and excludes namespace creation', () =>
   assert.doesNotMatch(seccomp, /^\s*41, \/\/ socket/m);
   assert.doesNotMatch(seccomp, /^\s*42, \/\/ connect/m);
   assert.doesNotMatch(seccomp, /^\s*53, \/\/ socketpair/m);
-  // And the launcher must not claim a network namespace it cannot create.
-  assert.doesNotMatch(launcher, /'--unshare-net'/);
+  // The network namespace is unshared AND sockets are seccomp-denied; the
+  // spec records the measured AppArmor constraint on the retained kernel.
+  assert.match(launcher, /'--unshare-net'/);
 });
 
 test('the Linux harness covers every normalized Tier 2 scenario and stays honest off-Linux', () => {
@@ -62,6 +69,7 @@ test('the Linux harness covers every normalized Tier 2 scenario and stays honest
     assert.ok(harness.includes(caseId), `harness missing ${caseId}`);
   }
   assert.match(harness, /status: 'unsupported'/);
+  assert.match(harness, /supervisorUid/);
   assert.match(workflow, /bubblewrap 0\.9\.0/);
-  assert.match(workflow, /tier2:linux/);
+  assert.match(workflow, /sudo -n .*linux-evidence\.mjs/);
 });

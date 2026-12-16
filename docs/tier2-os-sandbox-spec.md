@@ -164,20 +164,29 @@ Common requirements for every backend:
 - Pinned backend: bubblewrap upstream `0.9.0` as shipped by Ubuntu 24.04
   (`0.9.0-1ubuntu1`); `bwrap --version` must begin `bubblewrap 0.9.0` or
   admission fails. The full version string is recorded in evidence.
-- Namespace isolation: new user, mount, PID, IPC, and UTS namespaces;
-  `--die-with-parent` and a new session so the guest cannot outlive or signal
-  the wrapper session. (Amendment, measured on the retained Ubuntu 24.04 CI
-  kernel with `kernel.apparmor_restrict_unprivileged_userns=1`: bubblewrap's
-  loopback setup inside a new network namespace fails `RTM_NEWADDR`, so the
-  network namespace is not unshared in the first slice.)
+- Namespace isolation: new user, mount, PID, IPC, UTS, and network
+  namespaces; `--die-with-parent` and a new session so the guest cannot
+  outlive or signal the wrapper session. (Measured constraint, retained
+  Ubuntu 24.04 CI kernel with
+  `kernel.apparmor_restrict_unprivileged_userns=1`, 2026-12-16: unprivileged
+  bubblewrap user-namespace creation is denied (`setting up uid map:
+Permission denied`) except in combination with network-namespace unshare,
+  and loopback setup inside the new network namespace is then denied
+  (`RTM_NEWADDR`). Either failure aborts the launch before the guest runs —
+  fail-closed. The CI evidence job therefore executes the identical launcher
+  under `sudo` and records the supervisor uid in every report; unprivileged
+  Tier 2 launch on Ubuntu 24.04 remains `not-run` until evidenced on a
+  kernel that permits it. Guest confinement mechanisms are unaffected by
+  the supervisor's uid.)
 - Filesystem: read-only bind of the system directories the runtime needs,
   read-only bind of the approved guest directory at a fixed in-sandbox path,
   tmpfs `/tmp`, minimal `/proc` and `/dev`. No host home bind.
-- Network: socket creation is denied outright by the seccomp filter (the
-  whole socket family, including unix and abstract-namespace sockets, is
-  absent from the allowlist), so the guest has no network path in the first
-  slice. Host mediation (§8) is the only future network path; a guest socket
-  is never a capability.
+- Network: denied twice. The network namespace has no connectivity beyond
+  loopback, and socket creation is denied outright by the seccomp filter
+  (the whole socket family, including unix and abstract-namespace sockets,
+  is absent from the allowlist), so the guest has no network path in the
+  first slice. Host mediation (§8) is the only future network path; a guest
+  socket is never a capability.
 - Seccomp: default-deny filter (`SECCOMP_RET_ERRNO` `EPERM`) built by the
   wrapper for x86-64, allowing only the syscalls the pinned runtime entry
   needs. An architecture mismatch fails closed.

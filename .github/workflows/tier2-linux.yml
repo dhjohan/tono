@@ -34,26 +34,9 @@ jobs:
           sudo apt-get install -y --no-install-recommends bubblewrap
           bwrap --version
           bwrap --version | grep -qx 'bubblewrap 0.9.0'
-      - name: Diagnose bubblewrap argument bisect (temporary)
-        continue-on-error: true
-        run: |
-          set +e
-          mkdir -p /tmp/t2guest && echo hi > /tmp/t2guest/marker.txt
-          echo "== A user+net =="
-          bwrap --unshare-user --unshare-net --ro-bind /usr /usr -- /usr/bin/true; echo "exit=$?"
-          echo "== B user only =="
-          bwrap --unshare-user --ro-bind /usr /usr -- /usr/bin/true; echo "exit=$?"
-          echo "== C user+pid =="
-          bwrap --unshare-user --unshare-pid --ro-bind /usr /usr -- /usr/bin/true; echo "exit=$?"
-          echo "== D user+ipc =="
-          bwrap --unshare-user --unshare-ipc --ro-bind /usr /usr -- /usr/bin/true; echo "exit=$?"
-          echo "== E user+uts =="
-          bwrap --unshare-user --unshare-uts --ro-bind /usr /usr -- /usr/bin/true; echo "exit=$?"
-          echo "== F user+pid+net =="
-          bwrap --unshare-user --unshare-pid --unshare-net --ro-bind /usr /usr -- /usr/bin/true; echo "exit=$?"
-          echo "== G user+pid+ipc+uts+net =="
-          bwrap --unshare-user --unshare-pid --unshare-ipc --unshare-uts --unshare-net --ro-bind /usr /usr -- /usr/bin/true; echo "exit=$?"
-          echo "== H sudo full =="
-          sudo -n bwrap --unshare-user --unshare-pid --unshare-net --unshare-ipc --unshare-uts --ro-bind /usr /usr --symlink usr/lib /lib --symlink usr/lib64 /lib64 --tmpfs /etc --proc /proc --dev /dev --tmpfs /tmp --ro-bind /tmp/t2guest /guest --chdir /guest -- /usr/bin/cat /guest/marker.txt; echo "exit=$?"
+      # Measured on this kernel (spec §4.1): unprivileged bubblewrap userns
+      # creation and netns loopback setup are AppArmor-denied, so the
+      # evidence job runs the identical harness under sudo and the report
+      # records supervisorUid=0. Unprivileged launch remains not-run here.
       - name: Run Tier 2 Linux sandbox evidence
-        run: npm run tier2:linux
+        run: sudo -n "$(command -v node)" scripts/tier2/linux-evidence.mjs

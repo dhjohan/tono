@@ -59,9 +59,13 @@ wrapper-built seccomp filter:
 ```text
 bubblewrap        0.9.0 (Ubuntu 24.04 noble package 0.9.0-1ubuntu1)
 seccomp           wrapper-built x86-64 default-deny filter, fd-passed
-namespaces        user, mount, pid, ipc, uts (unshared); network denied by
-                  seccomp socket-family denial (netns loopback setup is
-                  measured-denied on the retained CI kernel, 2026-12-16)
+namespaces        user, mount, pid, ipc, uts, net (unshared), plus seccomp
+                  socket-family denial. Measured on the retained CI kernel
+                  (2026-12-16): unprivileged userns creation is denied
+                  except with netns combined, whose loopback setup is then
+                  denied; CI evidence therefore runs the identical launcher
+                  under sudo (supervisor uid recorded), unprivileged launch
+                  on Ubuntu 24.04 stays not-run
 ```
 
 `bwrap --version` must begin `bubblewrap 0.9.0`; any other version fails
