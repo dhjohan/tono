@@ -51,13 +51,13 @@ validation the host performs on `params`. Nothing here amends
 
 Closed node kinds:
 
-| Kind     | Fields                  | Rules                                                               |
-| -------- | ----------------------- | ------------------------------------------------------------------- |
-| `text`   | `text`, `style`         | `text` 1..4096 bytes, no control characters; `style` closed enum    |
-| `label`  | `labelKey`, `values`    | `labelKey` 1..64 lowercase-dot segments; `values` plain JSON record |
-| `list`   | `items`, `maxItems`     | dense array of `text` nodes; `maxItems` 1..64                       |
-| `group`  | `children`, `direction` | dense array of nodes; `direction` `row` or `column`                 |
-| `spacer` | `size`                  | integer 1..64 (declarative units)                                   |
+| Kind     | Fields                  | Rules                                                                                                           |
+| -------- | ----------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `text`   | `text`, `style`         | `text` 1..4096 bytes, no control characters; `style` closed enum                                                |
+| `label`  | `labelKey`, `values`    | `labelKey` 1..64 lowercase-dot segments; `values` plain JSON record with recursively sanitized strings and keys |
+| `list`   | `items`, `maxItems`     | dense array of `text` nodes; `maxItems` 1..64                                                                   |
+| `group`  | `children`, `direction` | dense array of nodes; `direction` `row` or `column`                                                             |
+| `spacer` | `size`                  | integer 1..64 (declarative units)                                                                               |
 
 Closed style enum:
 
@@ -65,16 +65,21 @@ Closed style enum:
 bold, dim, italic, underline, inverse, warn, ok, bad
 ```
 
-`text` may not contain C0 control characters, carriage returns, line feeds, or the escape
-character. A frame containing any of those is rejected before rendering: normalization,
-stripping, and rewriting are not permitted on the host path.
+`text` and every string or record key inside `label.values` may not contain C0/C1
+controls (including ESC, OSC, and DCS), line separators, bidi overrides/isolates, or
+invisible formatting characters. A frame containing any of those is rejected before
+rendering: normalization, stripping, and rewriting are not permitted on the host path.
 
 Slot names come from the manifest `ui` group (`statusline`, `widget`, `panel`,
 `notification`) and may not be invented by a frame.
 
 ## 4. Quotas and ordering
 
-Manifest declarations are ceilings, enforced synchronously on the host path by Phase D:
+Manifest declarations are ceilings, enforced synchronously on the host path by Phase D.
+Before the first deep clone, raw input is bounded to 32 nesting levels, 256 items per
+array, 2048 total JSON values, and 65536 aggregate UTF-8 string bytes. Exceeding a
+preflight bound is a structural validation failure, never an allocation-heavy quota
+bypass. The committed-frame quotas are:
 
 - `ui.maxFrameBytes` — committed frame payload bound (manifest grammar `1..65536`).
 - `ui.maxHz` — commits per second per slot (manifest grammar `1..10`).
