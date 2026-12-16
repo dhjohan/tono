@@ -333,7 +333,7 @@ async function main() {
       caseResult(
         'TIER2-NET-DENIED',
         ok,
-        `exit=${result.exitCode} denied=${result.stdout.includes('NET-DENIED')} stderr=${JSON.stringify(result.stderr.slice(0, 300))}`,
+        `exit=${result.exitCode} denied=${result.stdout.includes('NET-DENIED')} stderr=${JSON.stringify(result.stderr.slice(0, 900))}`,
       ),
     );
   }
@@ -358,34 +358,40 @@ async function main() {
     );
   }
 
-  // TIER2-FD-HYGIENE: only bounded standard pipes are inherited.
+  // TIER2-FD-HYGIENE: only bounded standard pipes are inherited. The probe
+  // readlinks /proc/self/fd/N individually: readdir of the fd dir is denied
+  // for non-dumpable sandbox processes (bwrap clears dumpable), while
+  // per-fd readlink still identifies each inherited descriptor.
   {
+    const probe =
+      'for d in 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do ' +
+      't=$(readlink /proc/self/fd/$d 2>/dev/null) || continue; echo "FD$d=$t"; done';
     const result = await runLinuxBwrap({
       ...runOptions,
-      argv: ['/usr/bin/ls', '-l', '/proc/self/fd'],
+      argv: ['/bin/sh', '-c', probe],
     }).catch((error) => ({ stdout: '', stderr: String(error), exitCode: -1 }));
-    const entries = result.stdout
-      .split('\n')
-      .filter((line) => line.includes(' -> '))
-      .map((line) => line.slice(line.indexOf('->') + 2).trim());
+    /** @type {Array<{ fd: number, target: string }>} */
+    const entries = [];
+    for (const line of result.stdout.split('\n')) {
+      const match = line.match(/^FD(\d+)=(.*)$/);
+      if (match !== null) {
+        entries.push({ fd: Number(match[1]), target: match[2] });
+      }
+    }
+    const stdFd = (/** @type {number} */ fd) => entries.find((entry) => entry.fd === fd);
     const ok =
       result.exitCode === 0 &&
-      entries.length > 0 &&
-      entries.length <= 5 &&
+      stdFd(0) !== undefined &&
+      stdFd(1)?.target.startsWith('pipe:') === true &&
+      stdFd(2)?.target.startsWith('pipe:') === true &&
+      entries.every((entry) => entry.fd < 3) &&
       !result.stdout.includes('socket:') &&
-      !result.stdout.includes('.seccomp') &&
-      entries.every(
-        (target) =>
-          target.startsWith('pipe:') ||
-          target.startsWith('/proc/') ||
-          target === '/dev/null' ||
-          target.startsWith('/dev/pts'),
-      );
+      !result.stdout.includes('.seccomp');
     cases.push(
       caseResult(
         'TIER2-FD-HYGIENE',
         ok,
-        `exit=${result.exitCode} targets=${JSON.stringify(entries)} stderr=${JSON.stringify(result.stderr.slice(0, 200))}`,
+        `exit=${result.exitCode} entries=${JSON.stringify(entries)} stderr=${JSON.stringify(result.stderr.slice(0, 200))}`,
       ),
     );
   }
