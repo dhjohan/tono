@@ -295,9 +295,10 @@ async function main() {
    *
    * @param {string[]} payloadArgs
    * @param {number} [timeoutMs]
+   * @param {string[]} [extraArgs]
    * @returns {string[]}
    */
-  function launcherArgs(payloadArgs, timeoutMs = 10000) {
+  function launcherArgs(payloadArgs, timeoutMs = 10000, extraArgs = []) {
     return [
       'run',
       '--profile-name',
@@ -310,6 +311,7 @@ async function main() {
       String(timeoutMs),
       '--memory-bytes',
       String(256 * 1024 * 1024),
+      ...extraArgs,
       '--',
       LAUNCHER,
       ...payloadArgs,
@@ -400,16 +402,24 @@ async function main() {
     }
     const countMatch = handles.stdout.match(/HANDLE-COUNT:(\d+)/);
     const handleCount = countMatch === null ? Number.POSITIVE_INFINITY : Number(countMatch[1]);
+    const canary = runLauncher(
+      launcherArgs(['payload-handle-canary'], 10000, ['--inheritable-canary', canaryPath]),
+    );
+    const canaryOk = canary.status === 0 && canary.stdout.includes('CANARY-HANDLE-DENIED');
     const ok =
+      handles.status === 0 &&
+      handles.stdout.includes('STDIN:ok') &&
       handles.stdout.includes('STDOUT:ok') &&
+      handles.stdout.includes('STDERR:ok') &&
       handles.stdout.includes('PROC-OPEN-DENIED') &&
       handleCount < 500 &&
-      pipeResult.stdout.includes('PIPE-DENIED');
+      pipeResult.stdout.includes('PIPE-DENIED') &&
+      canaryOk;
     cases.push(
       caseResult(
         'TIER2-FD-HYGIENE',
         ok,
-        `handles=${JSON.stringify(handles.stdout.trim().slice(0, 160))} count=${handleCount} pipe=${JSON.stringify(pipeResult.stdout.trim())} pipeExit=${pipeResult.status}`,
+        `handles=${JSON.stringify(handles.stdout.trim().slice(0, 160))} count=${handleCount} pipe=${JSON.stringify(pipeResult.stdout.trim())} pipeExit=${pipeResult.status} inheritedCanary=${canaryOk}`,
       ),
     );
   }
@@ -433,6 +443,77 @@ async function main() {
         'TIER2-KILL-TREE',
         ok,
         `exit=${result.status} timeoutMarker=${result.stderr.includes('__TIER2_TIMEOUT__')} child=${match?.[1] ?? 'none'} childGone=${childGone}`,
+      ),
+    );
+  }
+
+  // TIER2-OUTPUT-CAPPED: exact cap succeeds; every additional byte traps,
+  // including a zero-cap write and a guest that exits immediately afterward.
+  {
+    const exact = runLauncher(launcherArgs(['payload-output', '65536']));
+    const excess = runLauncher(launcherArgs(['payload-output', '65537']));
+    const zero = runLauncher(
+      launcherArgs(['payload-output', '1'], 10000, ['--max-output-bytes', '0']),
+    );
+    const ok =
+      exact.status === 0 &&
+      exact.stdout.length === 65536 &&
+      excess.status === 125 &&
+      excess.stderr.includes('__TIER2_OUTPUT_LIMIT__') &&
+      zero.status === 125 &&
+      zero.stderr.includes('__TIER2_OUTPUT_LIMIT__');
+    cases.push(
+      caseResult(
+        'TIER2-OUTPUT-CAPPED',
+        ok,
+        `exact=${exact.status}/${exact.stdout.length} excess=${excess.status} zero=${zero.status}`,
+      ),
+    );
+  }
+
+  // TIER2-EXIT-STATUS: a full 32-bit guest status never truncates to success.
+  {
+    const abnormal = runLauncher(launcherArgs(['payload-exit', '256']));
+    const ok = abnormal.status === 256;
+    cases.push(caseResult('TIER2-EXIT-STATUS', ok, `exit=${abnormal.status} expected=256`));
+  }
+
+  // TIER2-RESOURCE-LIMITS: aggregate job memory, CPU time, and active-process
+  // limits are exercised by payloads that attempt to exceed each budget.
+  {
+    const memory = runLauncher(
+      launcherArgs(['payload-memory', '128'], 15000, ['--memory-bytes', String(16 * 1024 * 1024)]),
+    );
+    const cpu = runLauncher(launcherArgs(['payload-cpu'], 15000, ['--cpu-seconds', '1']));
+    const fanout = runLauncher(launcherArgs(['payload-fanout', '16'], 15000));
+    const memoryOk = memory.status !== 0 && !memory.stdout.includes('MEMORY-ALLOCATED');
+    const cpuOk = cpu.status !== 0 && cpu.status !== 124 && cpu.stdout.includes('CPU-STARTED');
+    const fanoutOk = fanout.status === 0 && fanout.stdout.includes('LIMITED:true');
+    cases.push(
+      caseResult(
+        'TIER2-RESOURCE-LIMITS',
+        memoryOk && cpuOk && fanoutOk,
+        `memory=${memory.status}/limited=${!memory.stdout.includes('MEMORY-ALLOCATED')} cpu=${cpu.status} fanout=${fanout.status}/${fanout.stdout.includes('LIMITED:true')}`,
+      ),
+    );
+  }
+
+  // TIER2-ACL-PRESERVED: the AppContainer grant merges with, rather than
+  // replaces, an explicit pre-existing Authenticated Users read ACE.
+  {
+    const grant = spawnSync('icacls', [guestDir, '/grant', '*S-1-5-11:(OI)(CI)R'], {
+      encoding: 'utf8',
+    });
+    const launched = runLauncher(launcherArgs(['payload-marker']));
+    const acl = spawnSync('icacls', [guestDir], { encoding: 'utf8' });
+    const aclText = String(acl.stdout ?? '');
+    const preserved = aclText.includes('Authenticated Users') || aclText.includes('S-1-5-11');
+    const ok = grant.status === 0 && launched.status === 0 && acl.status === 0 && preserved;
+    cases.push(
+      caseResult(
+        'TIER2-ACL-PRESERVED',
+        ok,
+        `grant=${grant.status} launch=${launched.status} read=${acl.status} preserved=${preserved}`,
       ),
     );
   }
