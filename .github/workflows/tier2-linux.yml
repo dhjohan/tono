@@ -1,0 +1,38 @@
+name: Tier 2 Linux Sandbox
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tier2-linux-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux-bwrap:
+    name: ubuntu-24.04 / Tier 2 bubblewrap
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up exact Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22.19.0
+          cache: npm
+      - name: Install locked dependencies without lifecycle scripts
+        run: npm ci
+      - name: Install pinned bubblewrap from the Ubuntu archive
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends bubblewrap
+          bwrap --version
+          bwrap --version | grep -qx 'bubblewrap 0.9.0'
+      - name: Run Tier 2 Linux sandbox evidence
+        run: npm run tier2:linux
