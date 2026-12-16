@@ -311,18 +311,19 @@ async function main() {
 
   // TIER2-NET-DENIED: no connectivity inside the network namespace.
   {
+    // Socket creation itself may be the denied operation (seccomp), so the
+    // whole create+connect sequence is one guarded attempt per target.
     const probe =
       'import socket\n' +
       'ok=False\n' +
       'for host,port in [("127.0.0.1",9),("10.255.255.1",81)]:\n' +
-      '    s=socket.socket()\n' +
-      '    s.settimeout(2)\n' +
       '    try:\n' +
+      '        s=socket.socket()\n' +
+      '        s.settimeout(2)\n' +
       '        s.connect((host,port)); ok=True\n' +
+      '        s.close()\n' +
       '    except OSError:\n' +
       '        pass\n' +
-      '    finally:\n' +
-      '        s.close()\n' +
       'print("NET-OPEN" if ok else "NET-DENIED")\n';
     const result = await runLinuxBwrap({
       ...runOptions,
@@ -360,10 +361,18 @@ async function main() {
 
   // TIER2-FD-HYGIENE: only bounded standard pipes are inherited.
   {
+    // Per-entry failures are skipped: the directory stream's own fd is gone
+    // by readlink time, and a leaked extra fd would still resolve and fail
+    // the fd<3 assertion below. Node/libuv stdio "pipes" are socketpairs,
+    // so socket:[...] targets for fds 1/2 are the expected bounded stdio.
     const probe =
       'import os\n' +
-      'for name in sorted(os.listdir("/proc/self/fd"), key=lambda s: int(s)):\n' +
-      '    print(f"FD{name}={os.readlink(f\"/proc/self/fd/{name}\")}")\n';
+      'names=sorted(os.listdir("/proc/self/fd"), key=lambda s: int(s))\n' +
+      'for name in names:\n' +
+      '    try:\n' +
+      '        print(f"FD{name}={os.readlink(f\"/proc/self/fd/{name}\")}")\n' +
+      '    except OSError:\n' +
+      '        pass\n';
     const result = await runLinuxBwrap({
       ...runOptions,
       argv: ['/usr/bin/python3', '-c', probe],
@@ -380,10 +389,11 @@ async function main() {
     const ok =
       result.exitCode === 0 &&
       stdFd(0) !== undefined &&
-      stdFd(1)?.target.startsWith('pipe:') === true &&
-      stdFd(2)?.target.startsWith('pipe:') === true &&
+      (stdFd(1)?.target.startsWith('pipe:') === true ||
+        stdFd(1)?.target.startsWith('socket:[') === true) &&
+      (stdFd(2)?.target.startsWith('pipe:') === true ||
+        stdFd(2)?.target.startsWith('socket:[') === true) &&
       entries.every((entry) => entry.fd < 3) &&
-      !result.stdout.includes('socket:') &&
       !result.stdout.includes('.seccomp');
     cases.push(
       caseResult(
