@@ -127,9 +127,14 @@ export function buildLinuxBwrapArgs(options) {
   const args = [
     '--die-with-parent',
     '--new-session',
+    // NOTE: no --unshare-net. On the retained Ubuntu 24.04 CI kernel
+    // (kernel.apparmor_restrict_unprivileged_userns=1, measured) bubblewrap's
+    // loopback setup in a new network namespace fails RTM_NEWADDR, which
+    // would fail every launch. Networking is instead denied outright by
+    // the seccomp filter (the whole socket family, including unix-socket
+    // creation, is absent from the allowlist) — see the Tier 2 spec §4.1.
     '--unshare-user',
     '--unshare-pid',
-    '--unshare-net',
     '--unshare-ipc',
     '--unshare-uts',
     '--clearenv',

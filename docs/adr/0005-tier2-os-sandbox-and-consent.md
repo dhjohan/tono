@@ -59,7 +59,9 @@ wrapper-built seccomp filter:
 ```text
 bubblewrap        0.9.0 (Ubuntu 24.04 noble package 0.9.0-1ubuntu1)
 seccomp           wrapper-built x86-64 default-deny filter, fd-passed
-namespaces        user, mount, pid, ipc, uts, net (unshared)
+namespaces        user, mount, pid, ipc, uts (unshared); network denied by
+                  seccomp socket-family denial (netns loopback setup is
+                  measured-denied on the retained CI kernel, 2026-12-16)
 ```
 
 `bwrap --version` must begin `bubblewrap 0.9.0`; any other version fails

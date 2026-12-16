@@ -164,15 +164,20 @@ Common requirements for every backend:
 - Pinned backend: bubblewrap upstream `0.9.0` as shipped by Ubuntu 24.04
   (`0.9.0-1ubuntu1`); `bwrap --version` must begin `bubblewrap 0.9.0` or
   admission fails. The full version string is recorded in evidence.
-- Namespace isolation: new user, mount, PID, IPC, UTS, and network namespaces;
+- Namespace isolation: new user, mount, PID, IPC, and UTS namespaces;
   `--die-with-parent` and a new session so the guest cannot outlive or signal
-  the wrapper session.
+  the wrapper session. (Amendment, measured on the retained Ubuntu 24.04 CI
+  kernel with `kernel.apparmor_restrict_unprivileged_userns=1`: bubblewrap's
+  loopback setup inside a new network namespace fails `RTM_NEWADDR`, so the
+  network namespace is not unshared in the first slice.)
 - Filesystem: read-only bind of the system directories the runtime needs,
   read-only bind of the approved guest directory at a fixed in-sandbox path,
   tmpfs `/tmp`, minimal `/proc` and `/dev`. No host home bind.
-- Network: the network namespace has no connectivity in the first slice. Host
-  mediation (§8) is the only future network path; a guest socket is never a
-  capability.
+- Network: socket creation is denied outright by the seccomp filter (the
+  whole socket family, including unix and abstract-namespace sockets, is
+  absent from the allowlist), so the guest has no network path in the first
+  slice. Host mediation (§8) is the only future network path; a guest socket
+  is never a capability.
 - Seccomp: default-deny filter (`SECCOMP_RET_ERRNO` `EPERM`) built by the
   wrapper for x86-64, allowing only the syscalls the pinned runtime entry
   needs. An architecture mismatch fails closed.
@@ -187,10 +192,16 @@ Common requirements for every backend:
   a changed plugin or profile maps to a different profile. No broad
   capabilities are granted in the first slice (no internet client, no
   documents/pictures/music/video libraries, no removable storage).
-- The process is created from the AppContainer token with only bounded
-  standard handles inherited, an explicit scrubbed environment block, and a
-  Job Object carrying active-process, memory, and CPU limits and
-  kill-on-close semantics. Termination is awaited and exit observed.
+- The process is created with the container SID supplied via the
+  security-capabilities thread attribute, only bounded standard handles
+  inherited, and a Job Object carrying active-process, memory, and CPU
+  limits and kill-on-close semantics. Termination is awaited and exit
+  observed. The environment is scrubbed launcher-side (allowlisted system
+  variables only) and the child is created with a NULL environment block:
+  measured on the retained targets, an explicit block fails creation with
+  `ERROR_ENVVAR_NOT_FOUND` under the capabilities attribute, while the NULL
+  block inherits the launcher's scrubbed set with OS profile redirections
+  applied (`LOCALAPPDATA`/`TEMP`/`TMP`).
 - Filesystem access is limited by AppContainer ACLs to the sandbox root and
   system locations the runtime needs; host profile paths are unreachable.
 - Windows evidence stands alone: until the Windows suite passes, Windows Tier 2

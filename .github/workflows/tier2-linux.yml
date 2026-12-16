@@ -34,19 +34,5 @@ jobs:
           sudo apt-get install -y --no-install-recommends bubblewrap
           bwrap --version
           bwrap --version | grep -qx 'bubblewrap 0.9.0'
-      - name: Diagnose bubblewrap namespace variants (temporary)
-        continue-on-error: true
-        run: |
-          set +e
-          echo "== bwrap userns+netns =="
-          bwrap --unshare-user --unshare-net --ro-bind /usr /usr -- /usr/bin/true; echo "exit=$?"
-          echo "== bwrap netns only =="
-          bwrap --unshare-net --ro-bind /usr /usr -- /usr/bin/true; echo "exit=$?"
-          echo "== bwrap plain =="
-          bwrap --ro-bind /usr /usr -- /usr/bin/true; echo "exit=$?"
-          echo "== unshare -rn loopback =="
-          unshare -rn bash -c 'ip link set lo up && ip addr show lo'; echo "exit=$?"
-          echo "== sysctl userns =="
-          sysctl kernel.unprivileged_userns_clone kernel.apparmor_restrict_unprivileged_userns 2>&1 || true
       - name: Run Tier 2 Linux sandbox evidence
         run: npm run tier2:linux

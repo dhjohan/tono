@@ -24,11 +24,13 @@ export const SECCOMP_RET_ERRNO_EPERM = 0x00050001;
 
 /**
  * x86-64 syscall numbers the pinned runtime entry may use: process/thread
- * lifecycle, memory, fd and filesystem reads, stdio, time, signals, and
- * socket creation/connect (the network namespace denies connectivity; the
- * socket numbers exist so denial is observable as a connection failure, not
- * a killed process). Namespace creation (`unshare`, `setns`), mount, module,
- * download, and key-management syscalls are deliberately absent.
+ * lifecycle, memory, fd and filesystem reads, stdio, time, and signals.
+ * The whole socket family (41–55) is deliberately absent: creating any
+ * socket is denied with EPERM, which is the slice-1 network boundary (the
+ * retained CI kernel denies bubblewrap's loopback setup in a new network
+ * namespace; see `linux-bwrap.mjs`). Namespace creation (`unshare`,
+ * `setns`), mount, module, download, and key-management syscalls are
+ * likewise absent.
  */
 export const LINUX_X86_64_SYSCALL_ALLOWLIST = Object.freeze([
   0, // read
@@ -62,21 +64,9 @@ export const LINUX_X86_64_SYSCALL_ALLOWLIST = Object.freeze([
   34, // pause
   35, // nanosleep
   39, // getpid
-  41, // socket
-  42, // connect
-  43, // accept
-  44, // sendto
-  45, // recvfrom
-  46, // sendmsg
-  47, // recvmsg
-  48, // shutdown
-  49, // bind
-  50, // listen
-  51, // getsockname
-  52, // getpeername
-  53, // socketpair
-  54, // setsockopt
-  55, // getsockopt
+  // 41-55 (socket .. getsockopt) deliberately ABSENT: creating any socket —
+  // TCP, UDP, unix, or abstract-namespace — is denied with EPERM. This is
+  // the slice-1 network boundary (see linux-bwrap.mjs on --unshare-net).
   56, // clone
   57, // fork
   58, // vfork

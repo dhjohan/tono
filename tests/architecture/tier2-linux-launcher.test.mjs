@@ -23,13 +23,7 @@ test('the Linux Tier 2 launcher pins bubblewrap and unshares every namespace cla
   assert.match(launcher, /BWRAP_PINNED_VERSION = '0\.9\.0'/);
   assert.match(launcher, /--die-with-parent/);
   assert.match(launcher, /--new-session/);
-  for (const flag of [
-    '--unshare-user',
-    '--unshare-pid',
-    '--unshare-net',
-    '--unshare-ipc',
-    '--unshare-uts',
-  ]) {
+  for (const flag of ['--unshare-user', '--unshare-pid', '--unshare-ipc', '--unshare-uts']) {
     assert.ok(launcher.includes(flag), `launcher missing ${flag}`);
   }
   assert.match(launcher, /--clearenv/);
@@ -44,6 +38,13 @@ test('the seccomp filter is default-deny and excludes namespace creation', () =>
   // 272 = unshare, 308 = setns: namespace creation must stay denied.
   assert.doesNotMatch(seccomp, /^\s*272,/m);
   assert.doesNotMatch(seccomp, /^\s*308,/m);
+  // 41 = socket .. 55 = getsockopt: the whole socket family must stay denied
+  // (the slice-1 network boundary on the retained CI kernel).
+  assert.doesNotMatch(seccomp, /^\s*41, \/\/ socket/m);
+  assert.doesNotMatch(seccomp, /^\s*42, \/\/ connect/m);
+  assert.doesNotMatch(seccomp, /^\s*53, \/\/ socketpair/m);
+  // And the launcher must not claim a network namespace it cannot create.
+  assert.doesNotMatch(launcher, /'--unshare-net'/);
 });
 
 test('the Linux harness covers every normalized Tier 2 scenario and stays honest off-Linux', () => {
