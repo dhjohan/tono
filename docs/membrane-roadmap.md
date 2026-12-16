@@ -449,6 +449,13 @@ Gate:
 
 Purpose: finish native-bound compatibility and ship red-team automation.
 
+Contract and decision: `docs/tier2-os-sandbox-spec.md` and ADR 0005 freeze the
+wrapper-owned consent model (durable approval per exact plugin identity in
+`membrane.lock`, sandbox profile bound into the Tier 2 policy digest) and the
+per-platform sandbox order (Ubuntu 24.04 x64 bubblewrap + seccomp first,
+Windows 11 x64 AppContainer second). A Linux-only milestone is harness
+evidence only; Phase G cannot close until both retained platforms pass.
+
 Implementation slices:
 
 1. Tier 2 subprocess adapter.
