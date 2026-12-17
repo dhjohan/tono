@@ -333,12 +333,12 @@ async function main() {
     );
 
     const killed = await run({ TIER2_PROBE: 'sleep', TIER2_SLEEP_DEPTH: '2' });
-    const childMatches = [...killed.stdout.matchAll(/CHILD:(\d+) DEPTH:(\d+)/g)];
+    const childMatches = [...killed.stdout.matchAll(/(?:CHILD|GRANDCHILD):(\d+)(?: DEPTH:\d+)?/g)];
     const childPids = childMatches.map((match) => Number(match[1]));
-    const childGone = childPids.length === 3 && childPids.every(processAbsent);
+    const childGone = childPids.length === 2 && childPids.every(processAbsent);
     const killOk =
       killed.status === 'timeout' &&
-      childPids.length === 3 &&
+      childPids.length === 2 &&
       childGone &&
       killed.observedExit &&
       killed.observedTreeExit;

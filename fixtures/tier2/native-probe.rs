@@ -281,22 +281,32 @@ fn spawn_sleep_child() -> Option<std::process::Child> {
         .ok()
 }
 
+#[cfg(target_os = "linux")]
+fn spawn_grandchild_probe() -> Option<std::process::Child> {
+    std::process::Command::new("/bin/sh")
+        .args(["-c", "sleep 60 & echo GRANDCHILD:$!; wait"])
+        .spawn()
+        .ok()
+}
+
+#[cfg(target_os = "windows")]
+fn spawn_grandchild_probe() -> Option<std::process::Child> {
+    let executable = std::env::current_exe().ok()?;
+    std::process::Command::new(executable)
+        .args([
+            "--eval",
+            "const {spawn}=require('node:child_process');const child=spawn(process.execPath,['--eval','setTimeout(()=>{},60000)']);console.log('GRANDCHILD:'+child.pid);setTimeout(()=>{},60000)",
+        ])
+        .spawn()
+        .ok()
+}
+
 fn probe_sleep() -> i32 {
     let depth = environment("TIER2_SLEEP_DEPTH")
         .and_then(|value| value.parse::<u32>().ok())
         .unwrap_or(0);
     let child = if depth > 0 {
-        let executable = std::env::current_exe().ok();
-        let entry = std::env::args().last();
-        match (executable, entry) {
-            (Some(executable), Some(entry)) => std::process::Command::new(executable)
-                .args(["--preserve-symlinks", "--preserve-symlinks-main", &entry])
-                .env("TIER2_PROBE", "sleep")
-                .env("TIER2_SLEEP_DEPTH", (depth - 1).to_string())
-                .spawn()
-                .ok(),
-            _ => None,
-        }
+        spawn_grandchild_probe()
     } else {
         spawn_sleep_child()
     };
@@ -325,6 +335,7 @@ fn probe_memory() -> i32 {
     }
     println!("MEMORY-ALLOCATED:{}", chunks.len());
     std::io::stdout().flush().ok();
+    std::thread::sleep(std::time::Duration::from_secs(5));
     0
 }
 
@@ -355,6 +366,11 @@ fn probe_memory_tree() -> i32 {
     for _ in 0..128 {
         let chunk = vec![1u8; 1024 * 1024];
         chunks.push(chunk);
+    }
+    for child in &mut children {
+        if child.wait().map(|status| !status.success()).unwrap_or(true) {
+            return 4;
+        }
     }
     println!("TREE-MEMORY-SUCCEEDED:{}", chunks.len());
     std::io::stdout().flush().ok();
