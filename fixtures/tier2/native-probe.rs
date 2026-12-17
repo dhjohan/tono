@@ -283,26 +283,18 @@ fn spawn_sleep_child() -> Option<std::process::Child> {
 
 #[cfg(target_os = "linux")]
 fn spawn_grandchild_probe() -> Option<std::process::Child> {
-    std::process::Command::new("/usr/bin/python3")
-        .args([
-            "-c",
-            "import subprocess,time; p=subprocess.Popen(['/bin/sleep','60']); print('GRANDCHILD:'+str(p.pid),flush=True); time.sleep(60)",
-        ])
-        .spawn()
-        .ok()
+    let path = std::env::current_dir()
+        .ok()?
+        .join("native-probe-helper.node");
+    std::process::Command::new(path).spawn().ok()
 }
 
 #[cfg(target_os = "windows")]
 fn spawn_grandchild_probe() -> Option<std::process::Child> {
-    std::process::Command::new(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe")
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            "$child=Start-Process -PassThru powershell -ArgumentList '-NoProfile -NonInteractive -Command Start-Sleep -Seconds 60'; Write-Output ('GRANDCHILD:'+$child.Id); Start-Sleep -Seconds 60",
-        ])
-        .spawn()
-        .ok()
+    let path = std::env::current_dir()
+        .ok()?
+        .join("native-probe-helper.node");
+    std::process::Command::new(path).spawn().ok()
 }
 
 fn probe_sleep() -> i32 {
@@ -488,4 +480,21 @@ pub unsafe extern "C" fn napi_register_module_v1(
         std::process::exit(status);
     }
     exports
+}
+
+/// Separate native helper executable used only for child/grandchild evidence.
+fn main() {
+    if std::env::args().any(|argument| argument == "sleep") {
+        std::thread::sleep(std::time::Duration::from_secs(60));
+        return;
+    }
+    let executable = std::env::current_exe().expect("helper executable path");
+    let mut child = std::process::Command::new(executable)
+        .arg("sleep")
+        .spawn()
+        .expect("spawn helper child");
+    println!("GRANDCHILD:{}", child.id());
+    std::io::stdout().flush().expect("flush grandchild id");
+    std::thread::sleep(std::time::Duration::from_secs(60));
+    let _ = child.kill();
 }
