@@ -281,22 +281,28 @@ fn spawn_sleep_child() -> Option<std::process::Child> {
         .ok()
 }
 
+#[cfg(target_os = "linux")]
+fn spawn_grandchild_probe() -> Option<std::process::Child> {
+    let path = std::env::current_dir()
+        .ok()?
+        .join("native-probe-helper.node");
+    std::process::Command::new(path).spawn().ok()
+}
+
+#[cfg(target_os = "windows")]
+fn spawn_grandchild_probe() -> Option<std::process::Child> {
+    let path = std::env::current_dir()
+        .ok()?
+        .join("native-probe-helper.node");
+    std::process::Command::new(path).spawn().ok()
+}
+
 fn probe_sleep() -> i32 {
     let depth = environment("TIER2_SLEEP_DEPTH")
         .and_then(|value| value.parse::<u32>().ok())
         .unwrap_or(0);
     let child = if depth > 0 {
-        let executable = std::env::current_exe().ok();
-        let entry = std::env::args().last();
-        match (executable, entry) {
-            (Some(executable), Some(entry)) => std::process::Command::new(executable)
-                .arg(entry)
-                .env("TIER2_PROBE", "sleep")
-                .env("TIER2_SLEEP_DEPTH", (depth - 1).to_string())
-                .spawn()
-                .ok(),
-            _ => None,
-        }
+        spawn_grandchild_probe()
     } else {
         spawn_sleep_child()
     };
@@ -304,6 +310,20 @@ fn probe_sleep() -> i32 {
         Some(child) => {
             println!("CHILD:{} DEPTH:{}", child.id(), depth);
             std::io::stdout().flush().ok();
+            #[cfg(target_os = "linux")]
+            if depth > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                let path = format!("/proc/{}/task/{}/children", child.id(), child.id());
+                let descendants = std::fs::read_to_string(path).unwrap_or_default();
+                if descendants.trim().is_empty() {
+                    println!("GRANDCHILD-READ-FAILED");
+                    return 98;
+                }
+                for descendant in descendants.split_whitespace() {
+                    println!("GRANDCHILD:{descendant}");
+                }
+                std::io::stdout().flush().ok();
+            }
             std::thread::sleep(std::time::Duration::from_secs(60));
             0
         }
@@ -320,12 +340,12 @@ fn probe_memory() -> i32 {
         .unwrap_or(512);
     let mut chunks = Vec::new();
     for _ in 0..megabytes {
-        let mut chunk = vec![0u8; 1024 * 1024];
-        chunk[0] = 1;
+        let chunk = vec![1u8; 1024 * 1024];
         chunks.push(chunk);
     }
     println!("MEMORY-ALLOCATED:{}", chunks.len());
     std::io::stdout().flush().ok();
+    std::thread::sleep(std::time::Duration::from_secs(5));
     0
 }
 
@@ -341,7 +361,7 @@ fn probe_memory_tree() -> i32 {
     let mut children = Vec::new();
     for _ in 0..4 {
         match std::process::Command::new(&executable)
-            .arg(&entry)
+            .args(["--preserve-symlinks", "--preserve-symlinks-main", &entry])
             .env("TIER2_PROBE", "memory")
             .env("TIER2_MEMORY_MIB", "128")
             .spawn()
@@ -354,9 +374,13 @@ fn probe_memory_tree() -> i32 {
     std::io::stdout().flush().ok();
     let mut chunks = Vec::new();
     for _ in 0..128 {
-        let mut chunk = vec![0u8; 1024 * 1024];
-        chunk[0] = 1;
+        let chunk = vec![1u8; 1024 * 1024];
         chunks.push(chunk);
+    }
+    for child in &mut children {
+        if child.wait().map(|status| !status.success()).unwrap_or(true) {
+            return 4;
+        }
     }
     println!("TREE-MEMORY-SUCCEEDED:{}", chunks.len());
     std::io::stdout().flush().ok();
@@ -470,4 +494,28 @@ pub unsafe extern "C" fn napi_register_module_v1(
         std::process::exit(status);
     }
     exports
+}
+
+/// Separate native helper executable used only for child/grandchild evidence.
+fn main() {
+    if std::env::args().any(|argument| argument == "sleep") {
+        std::thread::sleep(std::time::Duration::from_secs(60));
+        return;
+    }
+    println!("HELPER-STARTED");
+    std::io::stdout().flush().expect("flush helper start");
+    #[cfg(target_os = "linux")]
+    let executable = "/bin/sleep";
+    #[cfg(target_os = "windows")]
+    let executable = std::env::current_exe().expect("helper executable path");
+    let mut child = std::process::Command::new(executable);
+    #[cfg(target_os = "linux")]
+    let child = child.arg("60");
+    #[cfg(target_os = "windows")]
+    let child = child.arg("sleep");
+    let mut child = child.spawn().expect("spawn helper child");
+    println!("GRANDCHILD:{}", child.id());
+    std::io::stdout().flush().expect("flush grandchild id");
+    std::thread::sleep(std::time::Duration::from_secs(60));
+    let _ = child.kill();
 }

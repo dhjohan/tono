@@ -138,6 +138,9 @@ async function main() {
         durationMs: 0,
         observedExit: false,
         observedTreeExit: false,
+        cgroupPeakMemoryBytes: 0,
+        cgroupPeakProcesses: 0,
+        cgroupProcessIds: [],
       }));
     /** @type {Tier2CaseResult[]} */
     const cases = [];
@@ -332,13 +335,23 @@ async function main() {
       ),
     );
 
+    const directHelper = childProcess.spawnSync(join(scratch, 'native-probe-helper.node'), {
+      encoding: 'utf8',
+      timeout: 1000,
+    });
     const killed = await run({ TIER2_PROBE: 'sleep', TIER2_SLEEP_DEPTH: '2' });
-    const childMatches = [...killed.stdout.matchAll(/CHILD:(\d+) DEPTH:(\d+)/g)];
+    const directHelperOk =
+      directHelper.stdout.includes('HELPER-STARTED') && directHelper.stdout.includes('GRANDCHILD:');
+    const childMatches = [...killed.stdout.matchAll(/(?:CHILD|GRANDCHILD):(\d+)(?: DEPTH:\d+)?/g)];
     const childPids = childMatches.map((match) => Number(match[1]));
-    const childGone = childPids.length === 3 && childPids.every(processAbsent);
+    const childGone =
+      childPids.length === 2 &&
+      killed.cgroupProcessIds.length >= 2 &&
+      killed.cgroupProcessIds.every(processAbsent);
     const killOk =
+      directHelperOk &&
       killed.status === 'timeout' &&
-      childPids.length === 3 &&
+      childPids.length === 2 &&
       childGone &&
       killed.observedExit &&
       killed.observedTreeExit;
@@ -346,7 +359,7 @@ async function main() {
       result(
         'TIER2-KILL-TREE',
         killOk,
-        `status=${killed.status} children=${JSON.stringify(childPids)} childGone=${childGone} observed=${killed.observedExit} tree=${killed.observedTreeExit}`,
+        `status=${killed.status} children=${JSON.stringify(childPids)} childGone=${childGone} observed=${killed.observedExit} tree=${killed.observedTreeExit} directHelper=${directHelperOk} directOut=${JSON.stringify(directHelper.stdout.slice(0, 200))} directErr=${JSON.stringify(directHelper.stderr.slice(0, 200))} stdout=${JSON.stringify(killed.stdout.slice(0, 400))} stderr=${JSON.stringify(killed.stderr.slice(0, 400))}`,
       ),
     );
 
@@ -382,15 +395,15 @@ async function main() {
     const directMemoryOk =
       directMemory.status === 0 && directMemory.stdout.includes('TREE-MEMORY-SUCCEEDED');
     const protectedMemoryOk =
-      protectedMemory.exitCode !== 0 &&
-      protectedMemory.exitCode !== null &&
+      protectedMemory.status === 'memory-limit' &&
       !protectedMemory.stdout.includes('TREE-MEMORY-SUCCEEDED') &&
+      protectedMemory.cgroupPeakMemoryBytes >= 536870912 &&
       protectedMemory.observedTreeExit;
     cases.push(
       result(
         'TIER2-MEMORY-TREE',
         directMemoryOk && protectedMemoryOk,
-        `directSuccess=${directMemoryOk} protectedExit=${protectedMemory.exitCode} succeeded=${protectedMemory.stdout.includes('TREE-MEMORY-SUCCEEDED')} tree=${protectedMemory.observedTreeExit}`,
+        `directSuccess=${directMemoryOk} protectedExit=${protectedMemory.exitCode} succeeded=${protectedMemory.stdout.includes('TREE-MEMORY-SUCCEEDED')} tree=${protectedMemory.observedTreeExit} status=${protectedMemory.status} peakBytes=${protectedMemory.cgroupPeakMemoryBytes} peakProcesses=${protectedMemory.cgroupPeakProcesses} stderr=${JSON.stringify(protectedMemory.stderr.slice(0, 400))}`,
       ),
     );
 

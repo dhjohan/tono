@@ -38,11 +38,23 @@ export function prepareNativeFixture(scratch, pluginId) {
   if (compiled.status !== 0) {
     throw new Error(`native fixture compilation failed: ${String(compiled.stderr).slice(0, 500)}`);
   }
+  const helperPath = join(scratch, 'native-probe-helper.node');
+  const helperCompiled = spawnSync(
+    rustc,
+    ['--edition', '2024', '--crate-type', 'bin', RUST_SOURCE_PATH, '-o', helperPath],
+    { encoding: 'utf8', timeout: 120000 },
+  );
+  if (helperCompiled.status !== 0) {
+    throw new Error(
+      `native helper compilation failed: ${String(helperCompiled.stderr).slice(0, 500)}`,
+    );
+  }
   const entryBytes = new Uint8Array(readFileSync(ENTRY_PATH));
   const nativeBytes = new Uint8Array(readFileSync(nativePath));
   const artifacts = [
     { path: 'native-probe.mjs', bytes: entryBytes },
     { path: 'native-probe.node', bytes: nativeBytes },
+    { path: 'native-probe-helper.node', bytes: new Uint8Array(readFileSync(helperPath)) },
     { path: 'marker.txt', bytes: new Uint8Array(Buffer.from(`${TIER2_GUEST_MARKER}\n`)) },
   ];
   const manifestText = JSON.stringify({
