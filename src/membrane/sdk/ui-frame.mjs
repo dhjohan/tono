@@ -63,6 +63,150 @@ const MAX_LIST_ITEMS = 64;
 const MAX_SPACER_SIZE = 64;
 const MAX_LABEL_KEY_LENGTH = 64;
 const MAX_GROUP_DEPTH = 8;
+const MAX_INPUT_DEPTH = 32;
+const MAX_INPUT_ARRAY_ITEMS = 256;
+const MAX_INPUT_VALUES = 2048;
+const MAX_INPUT_STRING_BYTES = 65536;
+const BIDI_OR_INVISIBLE_CODE_POINTS = new Set([
+  0x00ad, 0x034f, 0x180e, 0x200b, 0x200c, 0x200d, 0x200e, 0x200f, 0x2028, 0x2029, 0x2060, 0x2061,
+  0x2062, 0x2063, 0x2064, 0x206a, 0x206b, 0x206c, 0x206d, 0x206e, 0x206f, 0xfeff,
+]);
+
+/**
+ * @param {number} codePoint
+ * @returns {boolean}
+ */
+function isBidiControl(codePoint) {
+  return (
+    (codePoint >= 0x202a && codePoint <= 0x202e) || (codePoint >= 0x2066 && codePoint <= 0x2069)
+  );
+}
+
+/**
+ * Validate text that may reach a terminal or an interpolated label. C0/C1
+ * controls include ESC, OSC, and DCS; explicit bidi controls and invisible
+ * formatting characters are rejected rather than stripped or normalized.
+ *
+ * @param {string} text
+ * @param {string} field
+ * @param {UiFrameFail} fail
+ */
+function assertSafeUiText(text, field, fail) {
+  for (const character of text) {
+    const codePoint = character.codePointAt(0);
+    if (
+      codePoint === undefined ||
+      codePoint <= 0x1f ||
+      (codePoint >= 0x7f && codePoint <= 0x9f) ||
+      isBidiControl(codePoint) ||
+      BIDI_OR_INVISIBLE_CODE_POINTS.has(codePoint)
+    ) {
+      throw fail(
+        field,
+        'must not contain control, escape, bidi, or invisible-formatting characters',
+        text,
+      );
+    }
+  }
+}
+
+/**
+ * Recursively apply the UI text boundary to every label value and record key.
+ *
+ * @param {unknown} value
+ * @param {string} field
+ * @param {UiFrameFail} fail
+ */
+function assertSafeLabelValues(value, field, fail) {
+  if (typeof value === 'string') {
+    assertSafeUiText(value, field, fail);
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (let index = 0; index < value.length; index += 1) {
+      assertSafeLabelValues(value[index], `${field}[${index}]`, fail);
+    }
+    return;
+  }
+  if (isPlainObject(value)) {
+    for (const key of Object.keys(value)) {
+      assertSafeUiText(key, `${field} key`, fail);
+      assertSafeLabelValues(value[key], `${field}.${key}`, fail);
+    }
+  }
+}
+
+/**
+ * Bound raw input structure before the first deep clone. This traversal uses
+ * property descriptors only, never invokes accessors, and rejects oversized
+ * arrays, excessive value counts, deep nesting, and large aggregate strings.
+ * It is a resource preflight; the full closed JSON and node validators still
+ * run afterward.
+ *
+ * @param {unknown} value
+ * @param {UiFrameFail} fail
+ * @returns {void}
+ */
+function assertUiFrameInputBounded(value, fail) {
+  const budget = { values: 0, stringBytes: 0 };
+  /**
+   * @param {unknown} item
+   * @param {string} field
+   * @param {number} depth
+   */
+  function visit(item, field, depth) {
+    if (depth > MAX_INPUT_DEPTH) {
+      throw fail(field, `must nest at most ${MAX_INPUT_DEPTH} levels`, 'depth exceeded');
+    }
+    budget.values += 1;
+    if (budget.values > MAX_INPUT_VALUES) {
+      throw fail(field, `must contain at most ${MAX_INPUT_VALUES} JSON values`, 'value budget');
+    }
+    if (typeof item === 'string') {
+      budget.stringBytes += utf8ByteLength(item);
+      if (budget.stringBytes > MAX_INPUT_STRING_BYTES) {
+        throw fail(
+          field,
+          `must contain at most ${MAX_INPUT_STRING_BYTES} aggregate UTF-8 string bytes`,
+          'string budget',
+        );
+      }
+      return;
+    }
+    if (item === null || typeof item === 'boolean' || typeof item === 'number') {
+      return;
+    }
+    if (Array.isArray(item)) {
+      assertDenseCanonicalArray(item, field, fail);
+      if (item.length > MAX_INPUT_ARRAY_ITEMS) {
+        throw fail(field, `must contain at most ${MAX_INPUT_ARRAY_ITEMS} items`, item.length);
+      }
+      for (let index = 0; index < item.length; index += 1) {
+        visit(item[index], `${field}[${index}]`, depth + 1);
+      }
+      return;
+    }
+    if (!isPlainObject(item)) {
+      throw fail(field, 'must contain only plain JSON data', item);
+    }
+    for (const key of Reflect.ownKeys(item)) {
+      if (typeof key === 'symbol') {
+        throw fail(field, 'must not contain symbol-keyed properties', key);
+      }
+      const descriptor = Object.getOwnPropertyDescriptor(item, key);
+      if (
+        descriptor === undefined ||
+        descriptor.get !== undefined ||
+        descriptor.set !== undefined ||
+        !descriptor.enumerable
+      ) {
+        throw fail(field, 'must contain only enumerable data properties', key);
+      }
+      visit(descriptor.value, `${field}.${key}`, depth + 1);
+    }
+  }
+  visit(value, 'ui frame', 1);
+}
 
 /**
  * @param {Record<string, unknown>} record
@@ -245,15 +389,7 @@ function readTextNode(value, field, fail) {
   if (typeof text !== 'string' || text.length < 1 || utf8ByteLength(text) > MAX_TEXT_LENGTH) {
     throw fail(`${field}.text`, `must be a string of 1-${MAX_TEXT_LENGTH} UTF-8 bytes`, text);
   }
-  for (let index = 0; index < text.length; index += 1) {
-    if (text.charCodeAt(index) <= 0x1f) {
-      throw fail(
-        `${field}.text`,
-        'must not contain control characters, line breaks, or escape characters',
-        text,
-      );
-    }
-  }
+  assertSafeUiText(text, `${field}.text`, fail);
   /** @type {Record<string, unknown>} */
   const node = { kind: 'text', text };
   if ('style' in value) {
@@ -292,6 +428,7 @@ function readLabelNode(value, field, fail) {
   if (!isPlainObject(values)) {
     throw fail(`${field}.values`, 'must be a plain JSON record', values);
   }
+  assertSafeLabelValues(values, `${field}.values`, fail);
   return {
     kind: 'label',
     labelKey,
@@ -433,6 +570,7 @@ function hostUiFrameFail(field, expectation, _actual) {
  */
 function validateUiFrameAtStage(value, stage) {
   const fail = stage === 'ui' ? hostUiFrameFail : sdkFail;
+  assertUiFrameInputBounded(value, fail);
   /** @type {Record<string, unknown>} */
   let frame;
   try {
@@ -493,6 +631,7 @@ export function validateUiFrameForHost(value) {
  * @returns {void}
  */
 export function assertUiFrameQuotas(frame, quotas) {
+  assertUiFrameInputBounded(frame, sdkFail);
   const validatedFrame = readSdkPayloadObject(frame, 'frame');
   const validatedQuotas = readSdkPayloadObject(quotas, 'quotas');
   checkClosedKeys(validatedQuotas, QUOTA_KEYS, 'quotas', sdkFail);
