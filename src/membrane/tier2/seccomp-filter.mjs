@@ -143,6 +143,8 @@ export const LINUX_X86_64_SYSCALL_ALLOWLIST = Object.freeze([
   285, // timerfd_gettime
   290, // eventfd2 (libuv loop wakeup)
   291, // epoll_create1 (libuv loop initialization)
+  292, // dup3 (libuv descriptor setup)
+  293, // pipe2 (libuv nonblocking wakeup pipes)
   294, // inotify_init1
   302, // prlimit64
   309, // getcpu
