@@ -223,9 +223,11 @@ Permission denied`) except in combination with network-namespace unshare,
   including tmpfs; `cpu.max` applies the approved CPU fraction for the wall
   window to bound aggregate tree CPU time. Per-process `RLIMIT` values are defense in depth only.
   `/etc`, `/dev`, and `/tmp` have explicit size bounds and file writes have a
-  16 MiB ceiling. Disposal has an external abort path, a secondary close
+  16 MiB ceiling. `RLIMIT_AS` is not used because V8's virtual reservations are
+  not the physical memory being capped. Disposal has an external abort path, a secondary close
   watchdog, and cgroup-empty evidence; `clone` rejects every namespace flag and
-  `clone3` is denied because classic BPF cannot inspect its flags pointer.
+  `clone3` returns `ENOSYS` because classic BPF cannot inspect its flags pointer;
+  libc must fall back to the filtered `clone` path.
 
 ### 4.2 Windows profile (`windows-appcontainer-v2`)
 

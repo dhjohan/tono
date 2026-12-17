@@ -22,6 +22,9 @@ export const SECCOMP_RET_ALLOW = 0x7fff0000;
 /** `SECCOMP_RET_ERRNO | EPERM` — the default-deny disposition. */
 export const SECCOMP_RET_ERRNO_EPERM = 0x00050001;
 
+/** `SECCOMP_RET_ERRNO | ENOSYS` — force libc fallback to filtered clone. */
+export const SECCOMP_RET_ERRNO_ENOSYS = 0x00050026;
+
 /**
  * x86-64 syscall numbers the pinned runtime entry may use: process/thread
  * lifecycle, memory, fd and filesystem reads, stdio, time, and signals.
@@ -183,7 +186,7 @@ const SECCOMP_DATA_NR_OFFSET = 0;
 /** Offset of `arch` in `struct seccomp_data`. */
 const SECCOMP_DATA_ARCH_OFFSET = 4;
 /** Offset of the low 32 bits of argument zero in `struct seccomp_data`. */
-const SECCOMP_DATA_ARG0_LOW_OFFSET = 8;
+const SECCOMP_DATA_ARG0_LOW_OFFSET = 16;
 /** Every namespace-creation bit accepted by `clone`; any one denies the call. */
 const CLONE_NAMESPACE_FLAGS = 0x7e020000;
 const CLONE_SYSCALL = 56;
@@ -241,9 +244,9 @@ export function buildLinuxSeccompFilter(syscalls = LINUX_X86_64_SYSCALL_ALLOWLIS
   }
   const generic = unique.filter((nr) => nr !== CLONE_SYSCALL);
   const cloneAllowed = unique.includes(CLONE_SYSCALL);
-  const specialLength = cloneAllowed ? 4 : 0;
+  const specialLength = (cloneAllowed ? 4 : 0) + 1;
   const denyIndex = 3 + generic.length + specialLength;
-  const allowIndex = denyIndex + 1;
+  const allowIndex = denyIndex + 2;
   const archJump = denyIndex - 2;
   if (archJump > 255 || generic.length > 255) {
     throw new Error('seccomp allowlist too large for u8 jump offsets');
@@ -269,7 +272,11 @@ export function buildLinuxSeccompFilter(syscalls = LINUX_X86_64_SYSCALL_ALLOWLIS
     program.push(instruction(AND_WITH, 0, 0, CLONE_NAMESPACE_FLAGS));
     program.push(instruction(JUMP_IF_EQ, allowIndex - (position + 4), 0, 0));
   }
+  // clone3 always reports ENOSYS so glibc falls back to the filtered clone
+  // path; its pointer-based flags are never admitted directly.
+  program.push(instruction(JUMP_IF_EQ, 1, 0, CLONE3_SYSCALL));
   program.push(instruction(RETURN, 0, 0, SECCOMP_RET_ERRNO_EPERM));
+  program.push(instruction(RETURN, 0, 0, SECCOMP_RET_ERRNO_ENOSYS));
   program.push(instruction(RETURN, 0, 0, SECCOMP_RET_ALLOW));
 
   const bytes = Buffer.alloc(program.length * 8);
