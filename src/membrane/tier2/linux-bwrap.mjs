@@ -53,7 +53,7 @@ export const RUNTIME_MOUNT = '/runtime/node';
 
 /**
  * @typedef {Object} LinuxBwrapRunResult
- * @property {'exited' | 'timeout' | 'output-limit' | 'malformed-output' | 'disposed'} status
+ * @property {'exited' | 'timeout' | 'output-limit' | 'malformed-output' | 'disposed' | 'memory-limit'} status
  * @property {number | null} exitCode
  * @property {string | null} signal
  * @property {string} stdout
@@ -319,11 +319,13 @@ async function runLinuxBwrap(authorization, options = {}, host = {}) {
     let samplingTimer;
     const sampleCgroup = () => {
       try {
-        cgroupPeakMemoryBytes = Math.max(
-          cgroupPeakMemoryBytes,
-          linuxCgroupMemoryCurrent(cgroupPath),
-        );
+        const currentBytes = linuxCgroupMemoryCurrent(cgroupPath);
+        cgroupPeakMemoryBytes = Math.max(cgroupPeakMemoryBytes, currentBytes);
         cgroupPeakProcesses = Math.max(cgroupPeakProcesses, linuxCgroupProcessCount(cgroupPath));
+        if (currentBytes >= admitted.memoryBytes) {
+          terminate('memory-limit');
+          return;
+        }
         samplingTimer = setTimeout(sampleCgroup, 10);
       } catch {
         // The run is already completing/disposal has removed the cgroup. Any
@@ -336,6 +338,7 @@ async function runLinuxBwrap(authorization, options = {}, host = {}) {
     let outputLimitHit = false;
     let timedOut = false;
     let disposed = false;
+    let memoryLimitHit = false;
     /** @type {Error | null} */
     let backgroundError = null;
     /**
@@ -346,6 +349,8 @@ async function runLinuxBwrap(authorization, options = {}, host = {}) {
         timedOut = true;
       } else if (reason === 'disposed') {
         disposed = true;
+      } else if (reason === 'memory-limit') {
+        memoryLimitHit = true;
       }
       if (child.exitCode === null && child.signalCode === null && !child.kill('SIGKILL')) {
         backgroundError ??= new Error('failed to signal the bubblewrap supervisor');
@@ -413,11 +418,13 @@ async function runLinuxBwrap(authorization, options = {}, host = {}) {
     /** @type {LinuxBwrapRunResult['status']} */
     let status = outputLimitHit
       ? 'output-limit'
-      : timedOut
-        ? 'timeout'
-        : disposed
-          ? 'disposed'
-          : 'exited';
+      : memoryLimitHit
+        ? 'memory-limit'
+        : timedOut
+          ? 'timeout'
+          : disposed
+            ? 'disposed'
+            : 'exited';
     let stdout = '';
     let stderr = '';
     try {

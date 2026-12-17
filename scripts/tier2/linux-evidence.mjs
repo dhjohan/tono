@@ -384,7 +384,7 @@ async function main() {
     const directMemoryOk =
       directMemory.status === 0 && directMemory.stdout.includes('TREE-MEMORY-SUCCEEDED');
     const protectedMemoryOk =
-      (protectedMemory.exitCode !== 0 || protectedMemory.status === 'timeout') &&
+      protectedMemory.status === 'memory-limit' &&
       !protectedMemory.stdout.includes('TREE-MEMORY-SUCCEEDED') &&
       protectedMemory.cgroupPeakMemoryBytes >= 536870912 &&
       protectedMemory.observedTreeExit;

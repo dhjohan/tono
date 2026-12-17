@@ -488,11 +488,16 @@ fn main() {
         std::thread::sleep(std::time::Duration::from_secs(60));
         return;
     }
+    #[cfg(target_os = "linux")]
+    let executable = "/bin/sleep";
+    #[cfg(target_os = "windows")]
     let executable = std::env::current_exe().expect("helper executable path");
-    let mut child = std::process::Command::new(executable)
-        .arg("sleep")
-        .spawn()
-        .expect("spawn helper child");
+    let mut child = std::process::Command::new(executable);
+    #[cfg(target_os = "linux")]
+    let child = child.arg("60");
+    #[cfg(target_os = "windows")]
+    let child = child.arg("sleep");
+    let mut child = child.spawn().expect("spawn helper child");
     println!("GRANDCHILD:{}", child.id());
     std::io::stdout().flush().expect("flush grandchild id");
     std::thread::sleep(std::time::Duration::from_secs(60));
