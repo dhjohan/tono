@@ -287,7 +287,7 @@ fn probe_sleep() -> i32 {
         .unwrap_or(0);
     let child = if depth > 0 {
         let executable = std::env::current_exe().ok();
-        let entry = std::env::args().nth(1);
+        let entry = std::env::args().last();
         match (executable, entry) {
             (Some(executable), Some(entry)) => std::process::Command::new(executable)
                 .arg(entry)
@@ -335,7 +335,7 @@ fn probe_memory_tree() -> i32 {
         Ok(path) => path,
         Err(_) => return 98,
     };
-    let Some(entry) = std::env::args().nth(1) else {
+    let Some(entry) = std::env::args().last() else {
         return 98;
     };
     let mut children = Vec::new();
