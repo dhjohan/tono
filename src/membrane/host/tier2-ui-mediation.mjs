@@ -19,11 +19,13 @@
  *   schema failure. Neither changes quota state beyond the guard's
  *   monotonic observation watermark.
  *
- * The clock is injected (default `Date.now`); the pure guard never reads
+ * The clock is injected (default monotonic `performance.now()`); the pure guard never reads
  * time itself. No renderer lives here: committing a frame to a real host
  * surface remains a later host-adapter slice, and its evidence is `not-run`
  * until then.
  */
+
+import { performance } from 'node:perf_hooks';
 
 import { deepFreeze } from '../manifest/canonical-json.mjs';
 import { createUiFrameGuard } from '../policy/ui-frame-guard.mjs';
@@ -36,7 +38,7 @@ import { wireDenial } from '../sdk/errors.mjs';
  * @typedef {Object} Tier2UiMediatorOptions
  * @property {{ pluginId: string, capabilities: Record<string, unknown> }} pack admitted Tier 2 policy pack
  * @property {number} instanceEpoch
- * @property {() => number} [now] host clock in milliseconds (default Date.now)
+ * @property {() => number} [now] monotonic host clock in milliseconds (default performance.now)
  * @property {{ append: (record: unknown) => unknown, appendUi: (record: unknown) => unknown }} [journal] decision journal
  * @typedef {Object} Tier2UiMediationResult
  * @property {'committed' | 'dropped'} outcome
@@ -96,7 +98,7 @@ export function createTier2UiMediator(options) {
       'type mismatch',
     );
   }
-  const now = options.now ?? Date.now;
+  const now = options.now ?? (() => Math.floor(performance.now()));
   if (typeof now !== 'function') {
     throw policyFail('tier2 ui mediator now', 'must be a clock function', 'type mismatch');
   }

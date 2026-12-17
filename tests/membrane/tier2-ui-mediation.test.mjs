@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { performance } from 'node:perf_hooks';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
@@ -167,6 +168,16 @@ test('quota drops never return a renderable frame', () => {
   assert.equal(snapshot.slots[0].dropCounts.maxFrameBytes, 1);
   assert.equal(snapshot.slots[0].dropCounts.revision, 1);
   assert.equal(snapshot.slots[0].dropCounts.maxHz, 1);
+});
+
+test('the default observation clock is monotonic performance time, not wall time', (t) => {
+  t.mock.method(performance, 'now', () => 123.75);
+  t.mock.method(Date, 'now', () => {
+    throw new Error('wall clock must not be consulted');
+  });
+  const mediator = createTier2UiMediator({ pack: admittedPack(), instanceEpoch: 1 });
+  assert.equal(mediator.mediateUiFrame(frame(1)).outcome, 'committed');
+  assert.deepEqual(mediator.snapshot().slots[0].acceptedCommitTimestamps, [123]);
 });
 
 test('a pack without ui approval cannot construct the mediator', () => {

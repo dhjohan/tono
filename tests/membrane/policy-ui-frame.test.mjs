@@ -383,6 +383,111 @@ test('guard configuration and observations fail closed at policy stage', () => {
   assert.equal(uiGuard.snapshot().slots[0].lastCommittedRevision, 1);
 });
 
+test('text and recursive label values reject escapes, bidi, and invisible formatting', () => {
+  const forbidden = [
+    '\u001b',
+    '\u0090',
+    '\u009d',
+    '\u2028',
+    '\u202e',
+    '\u2067',
+    '\u200b',
+    '\u00ad',
+  ];
+  for (const character of forbidden) {
+    const uiGuard = guard();
+    const textError = captureThrow(() =>
+      uiGuard.evaluateCommit(frame(1, 'statusline', `safe${character}hidden`), { nowMs: 0 }),
+    );
+    assertUiSchemaError(textError);
+    assert.equal(JSON.stringify(textError).includes('hidden'), false);
+
+    const label = {
+      slot: 'statusline',
+      revision: 1,
+      nodes: [
+        {
+          kind: 'label',
+          labelKey: 'build.status',
+          values: { nested: [{ text: `safe${character}hidden` }] },
+        },
+      ],
+    };
+    const labelError = captureThrow(() => uiGuard.evaluateCommit(label, { nowMs: 0 }));
+    assertUiSchemaError(labelError);
+    assert.equal(JSON.stringify(labelError).includes('hidden'), false);
+
+    const keyError = captureThrow(() =>
+      uiGuard.evaluateCommit(
+        {
+          slot: 'statusline',
+          revision: 1,
+          nodes: [
+            {
+              kind: 'label',
+              labelKey: 'build.status',
+              values: { [`safe${character}hidden`]: 'value' },
+            },
+          ],
+        },
+        { nowMs: 0 },
+      ),
+    );
+    assertUiSchemaError(keyError);
+  }
+
+  const accepted = guard().evaluateCommit(
+    {
+      slot: 'statusline',
+      revision: 1,
+      nodes: [
+        {
+          kind: 'label',
+          labelKey: 'build.status',
+          values: { plain: ['text', 2, true, null] },
+        },
+      ],
+    },
+    { nowMs: 0 },
+  );
+  assert.equal(accepted.decision.decision, 'committed');
+});
+
+test('raw UI input budgets fail before cloning or invoking nested accessors', () => {
+  const uiGuard = guard();
+  let accessorCalls = 0;
+  const nodes = Array.from({ length: 257 }, () => ({ kind: 'text', text: 'x' }));
+  Object.defineProperty(nodes[256], 'text', {
+    enumerable: true,
+    get() {
+      accessorCalls += 1;
+      throw new Error('accessor must not run');
+    },
+  });
+  const oversized = captureThrow(() =>
+    uiGuard.evaluateCommit({ slot: 'statusline', revision: 1, nodes }, { nowMs: 0 }),
+  );
+  assertUiSchemaError(oversized);
+  assert.equal(accessorCalls, 0);
+
+  /** @type {Record<string, number>} */
+  const values = {};
+  for (let index = 0; index < 2049; index += 1) {
+    values[`k${index}`] = index;
+  }
+  const excessive = captureThrow(() =>
+    uiGuard.evaluateCommit(
+      {
+        slot: 'statusline',
+        revision: 1,
+        nodes: [{ kind: 'label', labelKey: 'build.status', values }],
+      },
+      { nowMs: 0 },
+    ),
+  );
+  assertUiSchemaError(excessive);
+});
+
 test('UI decision records have their own shape and share the journal decision-ID namespace', () => {
   const journal = createDecisionJournal();
   const policyDecision = createPolicyDecisionRecord('granted', 'net.egress api.example.com:443');
