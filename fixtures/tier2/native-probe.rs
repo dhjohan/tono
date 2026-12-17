@@ -284,7 +284,10 @@ fn spawn_sleep_child() -> Option<std::process::Child> {
 #[cfg(target_os = "linux")]
 fn spawn_grandchild_probe() -> Option<std::process::Child> {
     std::process::Command::new("/bin/sh")
-        .args(["-c", "sleep 60 & echo GRANDCHILD:$!; wait"])
+        .args([
+            "-c",
+            "echo SHELL-STARTED; sleep 60 & echo GRANDCHILD:$!; wait",
+        ])
         .spawn()
         .ok()
 }

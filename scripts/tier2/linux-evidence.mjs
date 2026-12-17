@@ -390,7 +390,7 @@ async function main() {
       result(
         'TIER2-MEMORY-TREE',
         directMemoryOk && protectedMemoryOk,
-        `directSuccess=${directMemoryOk} protectedExit=${protectedMemory.exitCode} succeeded=${protectedMemory.stdout.includes('TREE-MEMORY-SUCCEEDED')} tree=${protectedMemory.observedTreeExit}`,
+        `directSuccess=${directMemoryOk} protectedExit=${protectedMemory.exitCode} succeeded=${protectedMemory.stdout.includes('TREE-MEMORY-SUCCEEDED')} tree=${protectedMemory.observedTreeExit} status=${protectedMemory.status} stderr=${JSON.stringify(protectedMemory.stderr.slice(0, 400))}`,
       ),
     );
 
