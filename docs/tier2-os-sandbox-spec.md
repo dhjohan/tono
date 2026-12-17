@@ -89,10 +89,11 @@ artifactClosureSha256 (entry + every staged companion, including native .node pa
 Tier 2 sandbox profile (profileId + profileVersion + programDigest + profileDigest)
 ```
 
-The first four rows are the existing lock-entry identity. The sandbox profile
-is wrapper-owned (§4): it is not stored in the manifest and not a lock-entry
-field; it is bound into the Tier 2 policy digest (§3.2) so a profile change
-invalidates every previously computed Tier 2 digest.
+The first three rows are the existing lock-entry identity. The artifact closure
+and sandbox profile are wrapper-owned inputs to the Tier 2 policy digest (§3.1),
+not new manifest or lock-entry fields. `membrane approve` prints the resulting
+digest for the operator to retain as trusted configuration. A closure, program,
+or profile change invalidates every previously computed Tier 2 digest.
 
 Every launch revalidates the identity. Reloads and new instance epochs do not
 require a new prompt. Any change to the manifest, capabilities, tier, entry
