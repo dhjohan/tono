@@ -392,7 +392,7 @@ async function main() {
       result(
         'TIER2-KILL-TREE',
         killOk,
-        `status=${killed.status} exit=${killed.exitCode} children=${JSON.stringify(childPids)} childGone=${childGone} observed=${killed.observedExit}`,
+        `status=${killed.status} exit=${killed.exitCode} children=${JSON.stringify(childPids)} childGone=${childGone} observed=${killed.observedExit} stderr=${JSON.stringify(killed.stderr.slice(0, 400))}`,
       ),
     );
 

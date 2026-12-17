@@ -290,7 +290,7 @@ fn probe_sleep() -> i32 {
         let entry = std::env::args().last();
         match (executable, entry) {
             (Some(executable), Some(entry)) => std::process::Command::new(executable)
-                .arg(entry)
+                .args(["--preserve-symlinks", "--preserve-symlinks-main", &entry])
                 .env("TIER2_PROBE", "sleep")
                 .env("TIER2_SLEEP_DEPTH", (depth - 1).to_string())
                 .spawn()
@@ -320,8 +320,7 @@ fn probe_memory() -> i32 {
         .unwrap_or(512);
     let mut chunks = Vec::new();
     for _ in 0..megabytes {
-        let mut chunk = vec![0u8; 1024 * 1024];
-        chunk[0] = 1;
+        let chunk = vec![1u8; 1024 * 1024];
         chunks.push(chunk);
     }
     println!("MEMORY-ALLOCATED:{}", chunks.len());
@@ -341,7 +340,7 @@ fn probe_memory_tree() -> i32 {
     let mut children = Vec::new();
     for _ in 0..4 {
         match std::process::Command::new(&executable)
-            .arg(&entry)
+            .args(["--preserve-symlinks", "--preserve-symlinks-main", &entry])
             .env("TIER2_PROBE", "memory")
             .env("TIER2_MEMORY_MIB", "128")
             .spawn()
@@ -354,8 +353,7 @@ fn probe_memory_tree() -> i32 {
     std::io::stdout().flush().ok();
     let mut chunks = Vec::new();
     for _ in 0..128 {
-        let mut chunk = vec![0u8; 1024 * 1024];
-        chunk[0] = 1;
+        let chunk = vec![1u8; 1024 * 1024];
         chunks.push(chunk);
     }
     println!("TREE-MEMORY-SUCCEEDED:{}", chunks.len());
