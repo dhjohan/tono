@@ -1,6 +1,6 @@
 # ADR 0005: Tier 2 OS sandbox mechanism and consent principal
 
-- Status: Accepted for Phase G pre-work; implementation not started
+- Status: Accepted; harness implementation exists and security remediation is in progress
 - Date: 2026-12-15
 - Depends on: ADR 0002 capability membrane (decisions 4 and 10), ADR 0004 kernel
   runtime and supply chain
@@ -37,8 +37,8 @@ identity cannot become manifest fields without breaking that freeze.
 One durable approval per approved plugin identity (§2.2 of the Tier 2 spec):
 `pluginId + version + tier + entrySha256 + manifestSha256 +
 capabilitiesSha256 + hostContracts`, extended for Tier 2 by the wrapper-owned
-sandbox profile bound into a new Tier 2 policy digest
-(`membrane.tier2-policy-pack.v1`). The `membrane.lock` entry is the persisted
+artifact closure and sandbox program profile bound into the Tier 2 policy digest
+(`membrane.tier2-policy-pack.v2`). The `membrane.lock` entry is the persisted
 artifact; the operator runs `membrane approve` explicitly. No per-session
 prompts, no per-capability prompts, no host-UI authority, and no
 guest-initiated approval through `tier2.consent`. Missing, mismatched,
@@ -48,8 +48,10 @@ Rationale: this reuses the one approval system every tier already shares, so
 Tier 2 gains no second consent database to drift. Binding the sandbox profile
 into the policy digest (whose expected value is wrapper-owned trusted
 configuration, like the existing Tier 0/1 `expectedPolicyDigest`) means a
-profile change invalidates approval without touching the frozen manifest or
-lockfile schemas.
+profile or artifact-closure change invalidates approval without touching the
+frozen manifest or lockfile schemas. The closure digest covers every staged
+companion, including native `.node` payloads; the profile's program digest
+covers the exact launcher and seccomp/build inputs.
 
 ### 2. Linux first: bubblewrap + seccomp on Ubuntu 24.04 x64
 
@@ -57,7 +59,7 @@ The first implementation slice targets Ubuntu 24.04 x64 with bubblewrap and a
 wrapper-built seccomp filter:
 
 ```text
-bubblewrap        0.9.0 (Ubuntu 24.04 noble package 0.9.0-1ubuntu1)
+bubblewrap        0.9.0 (Ubuntu 24.04 noble-updates package 0.9.0-1ubuntu0.3)
 seccomp           wrapper-built x86-64 default-deny filter, fd-passed
 namespaces        user, mount, pid, ipc, uts, net (unshared), plus seccomp
                   socket-family denial. Measured on the retained CI kernel
@@ -68,7 +70,8 @@ namespaces        user, mount, pid, ipc, uts, net (unshared), plus seccomp
                   on Ubuntu 24.04 stays not-run
 ```
 
-`bwrap --version` must begin `bubblewrap 0.9.0`; any other version fails
+`bwrap --version` must equal `bubblewrap 0.9.0` and `dpkg-query` must report
+`0.9.0-1ubuntu0.3`; any other version fails
 admission closed, and a deliberate version change requires an ADR update with
 re-reviewed provenance (publisher, license, advisory state, update path), in
 line with ADR 0004's supply-chain rules. No floating `apt` install is trusted:

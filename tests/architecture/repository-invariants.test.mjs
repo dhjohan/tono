@@ -122,9 +122,10 @@ test('membrane modules use isolation primitives only at reviewed kernel boundari
   ]);
   const childProcessAllowlist = new Set([
     'src/membrane/kernel/wasmtime/backend.mjs',
-    // Tier 2 Linux bubblewrap launcher (ADR 0005): the only Tier 2 subprocess
-    // spawn path; all other membrane sources remain child_process-free.
+    // Platform-specific Tier 2 launch boundaries (ADR 0005); every spawn
+    // consumes an admitted one-use launch authorization.
     'src/membrane/tier2/linux-bwrap.mjs',
+    'src/membrane/tier2/windows-appcontainer.mjs',
   ]);
   const forbiddenImports = [
     'node:vm',

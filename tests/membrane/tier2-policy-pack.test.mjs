@@ -25,6 +25,18 @@ import { SchemaError } from '../../src/membrane/schema-error.mjs';
 const NATIVE_ENTRY = readFileSync(
   fileURLToPath(new URL('../../fixtures/membrane/audit/native-addon.mjs', import.meta.url)),
 );
+const NATIVE_PAYLOAD = new Uint8Array([0x7f, 0x45, 0x4c, 0x46, 0x00]);
+
+/**
+ * @param {Uint8Array} entryBytes
+ * @returns {import('../../src/membrane/host/tier2-artifacts.mjs').Tier2ArtifactInput[]}
+ */
+function artifactInputs(entryBytes) {
+  return [
+    { path: 'native-addon.mjs', bytes: entryBytes },
+    { path: 'build/Release/fast-addon.node', bytes: NATIVE_PAYLOAD },
+  ];
+}
 
 /**
  * @param {Uint8Array} entryBytes
@@ -66,6 +78,7 @@ function approvedFixture(platform, entryBytes = new Uint8Array(NATIVE_ENTRY), ti
   const approved = approveTier2({
     manifestText: text,
     entryBytes,
+    artifacts: artifactInputs(entryBytes),
     approvalId: 'gate-approval-1',
     existingLockfileText: null,
     platform,
@@ -79,13 +92,15 @@ test('the Tier 2 consent gate admits an approved native plugin under its profile
     manifestText: text,
     lockfileText,
     entryBytes,
+    artifacts: artifactInputs(entryBytes),
     expectedTier2PolicyDigest: approved.summary.tier2PolicyDigest,
     sandboxProfile: LINUX_BWRAP_PROFILE,
   });
   assert.equal(pack.pluginId, 'tier2-gate-fixture');
   assert.equal(pack.tier, 2);
   assert.equal(pack.tier2PolicyDigest, approved.summary.tier2PolicyDigest);
-  assert.equal(pack.sandboxProfile.profileId, 'linux-bwrap-seccomp-v1');
+  assert.equal(pack.sandboxProfile.profileId, 'linux-bwrap-seccomp-v2');
+  assert.equal(pack.artifactClosureSha256, approved.summary.artifactClosureSha256);
   assert.ok(pack.findingIds.includes('SA-NATIVE-ADDON'));
   assert.equal(Object.isFrozen(pack), true);
 });
@@ -98,13 +113,15 @@ test('missing or revoked approval refuses before any pack exists', () => {
         manifestText: text,
         lockfileText: JSON.stringify({ lockVersion: 1, entries: [] }),
         entryBytes,
+        artifacts: artifactInputs(entryBytes),
         expectedTier2PolicyDigest: approved.summary.tier2PolicyDigest,
         sandboxProfile: LINUX_BWRAP_PROFILE,
       }),
     (error) => {
       assert.ok(error instanceof SchemaError);
-      assert.equal(error.stage, 'policy');
-      assert.match(/** @type {string} */ (error.expected), /preflight/);
+      assert.equal(error.code, 'E_INTEGRITY_MISMATCH');
+      assert.equal(error.stage, 'lockfile');
+      assert.match(/** @type {string} */ (error.expected), /exactly one lock entry/);
       return true;
     },
   );
@@ -119,36 +136,21 @@ test('a changed sandbox profile invalidates the previously approved digest', () 
         manifestText: text,
         lockfileText,
         entryBytes,
+        artifacts: artifactInputs(entryBytes),
         expectedTier2PolicyDigest: approved.summary.tier2PolicyDigest,
         sandboxProfile: WINDOWS_APPCONTAINER_PROFILE,
       }),
     /must equal the wrapper-owned Tier 2 policy digest/,
   );
 
-  // A caller-invented profile is refused even with a self-consistent digest.
+  // A caller-invented profile or program digest is refused even when copied
+  // from a real profile; only the exact pinned record canonicalizes to itself.
   const forged = {
-    profileId: 'linux-bwrap-seccomp-v1',
+    ...LINUX_BWRAP_PROFILE,
     profileVersion: 99,
-    platform: 'linux',
-    mechanism: 'bubblewrap+seccomp',
-    backendPin: 'bubblewrap 0.9.0 (ubuntu 24.04 noble 0.9.0-1ubuntu1)',
+    profileDigest: '0'.repeat(64),
   };
-  const forgedDigest = createHash('sha256')
-    .update(
-      JSON.stringify({
-        backendPin: forged.backendPin,
-        mechanism: forged.mechanism,
-        platform: forged.platform,
-        profileId: forged.profileId,
-        profileVersion: forged.profileVersion,
-        schema: 'membrane.tier2-sandbox-profile.v1',
-      }),
-    )
-    .digest('hex');
-  assert.throws(
-    () => assertKnownSandboxProfile({ ...forged, profileDigest: forgedDigest }),
-    /pinned wrapper-owned sandbox profile|self-consistent/,
-  );
+  assert.throws(() => assertKnownSandboxProfile(forged), /pinned wrapper-owned sandbox profile/);
   // The pinned constants themselves canonicalize to themselves.
   assert.equal(assertKnownSandboxProfile(LINUX_BWRAP_PROFILE), LINUX_BWRAP_PROFILE);
   assert.equal(
@@ -158,13 +160,14 @@ test('a changed sandbox profile invalidates the previously approved digest', () 
 });
 
 test('digest mismatch and malformed gate inputs refuse closed', () => {
-  const { manifestText: text, entryBytes, lockfileText } = approvedFixture('win32');
+  const { manifestText: text, entryBytes, lockfileText, approved } = approvedFixture('win32');
   assert.throws(
     () =>
       createTier2PolicyPack({
         manifestText: text,
         lockfileText,
         entryBytes,
+        artifacts: artifactInputs(entryBytes),
         expectedTier2PolicyDigest: 'a'.repeat(64),
         sandboxProfile: WINDOWS_APPCONTAINER_PROFILE,
       }),
@@ -176,6 +179,7 @@ test('digest mismatch and malformed gate inputs refuse closed', () => {
         manifestText: text,
         lockfileText,
         entryBytes,
+        artifacts: artifactInputs(entryBytes),
         expectedTier2PolicyDigest: 'not-a-digest',
         sandboxProfile: WINDOWS_APPCONTAINER_PROFILE,
       }),
@@ -186,11 +190,12 @@ test('digest mismatch and malformed gate inputs refuse closed', () => {
       createTier2PolicyPack({
         manifestText: text,
         lockfileText,
-        entryBytes: new Uint8Array(0),
-        expectedTier2PolicyDigest: 'a'.repeat(64),
+        entryBytes,
+        artifacts: [],
+        expectedTier2PolicyDigest: approved.summary.tier2PolicyDigest,
         sandboxProfile: WINDOWS_APPCONTAINER_PROFILE,
       }),
-    /between 1 and/,
+    /non-empty artifact array/,
   );
 });
 
@@ -206,6 +211,7 @@ test('the Tier 2 gate refuses Tier 0/1 declarations but admits declared Tier 2 p
         manifestText: weakText,
         lockfileText: JSON.stringify({ lockVersion: 1, entries: [] }),
         entryBytes,
+        artifacts: artifactInputs(entryBytes),
         expectedTier2PolicyDigest: 'a'.repeat(64),
         sandboxProfile: LINUX_BWRAP_PROFILE,
       }),
@@ -239,6 +245,7 @@ test('the Tier 2 gate refuses Tier 0/1 declarations but admits declared Tier 2 p
     manifestSha256: computeManifestDigest(tier1Manifest),
     capabilitiesSha256: computeCapabilitiesDigest(tier1Manifest.capabilities),
     approvalId: 'tier1-must-refuse',
+    artifactClosureSha256: '0'.repeat(64),
     sandboxProfile: LINUX_BWRAP_PROFILE,
   });
   assert.throws(
@@ -247,6 +254,7 @@ test('the Tier 2 gate refuses Tier 0/1 declarations but admits declared Tier 2 p
         manifestText: tier1Text,
         lockfileText: tier1LockText,
         entryBytes: pureBytes,
+        artifacts: artifactInputs(pureBytes),
         expectedTier2PolicyDigest: tier1Digest,
         sandboxProfile: LINUX_BWRAP_PROFILE,
       }),
@@ -263,6 +271,7 @@ test('the Tier 2 gate refuses Tier 0/1 declarations but admits declared Tier 2 p
     manifestText: declared.manifestText,
     lockfileText: declared.lockfileText,
     entryBytes: pureBytes,
+    artifacts: artifactInputs(pureBytes),
     expectedTier2PolicyDigest: declared.approved.summary.tier2PolicyDigest,
     sandboxProfile: LINUX_BWRAP_PROFILE,
   });
@@ -278,14 +287,21 @@ test('loadTier2PolicyPack reads wrapper-owned absolute paths exactly once', () =
     const manifestPath = join(directory, 'membrane.manifest.json');
     const lockPath = join(directory, 'membrane.lock');
     const entryPath = join(directory, 'native-addon.mjs');
+    const nativePath = join(directory, 'fast-addon.node');
+    const artifactPaths = [
+      { path: 'native-addon.mjs', filePath: entryPath },
+      { path: 'build/Release/fast-addon.node', filePath: nativePath },
+    ];
     writeFileSync(manifestPath, text);
     writeFileSync(lockPath, lockfileText);
     writeFileSync(entryPath, entryBytes);
+    writeFileSync(nativePath, NATIVE_PAYLOAD);
 
     const pack = loadTier2PolicyPack({
       manifestPath,
       lockPath,
       entryPath,
+      artifactPaths,
       expectedTier2PolicyDigest: approved.summary.tier2PolicyDigest,
       sandboxProfile: LINUX_BWRAP_PROFILE,
     });
@@ -298,6 +314,7 @@ test('loadTier2PolicyPack reads wrapper-owned absolute paths exactly once', () =
           manifestPath: 'membrane.manifest.json',
           lockPath,
           entryPath,
+          artifactPaths,
           expectedTier2PolicyDigest: approved.summary.tier2PolicyDigest,
           sandboxProfile: LINUX_BWRAP_PROFILE,
         }),
@@ -310,6 +327,7 @@ test('loadTier2PolicyPack reads wrapper-owned absolute paths exactly once', () =
           manifestPath: join(directory, 'missing.json'),
           lockPath,
           entryPath,
+          artifactPaths,
           expectedTier2PolicyDigest: approved.summary.tier2PolicyDigest,
           sandboxProfile: LINUX_BWRAP_PROFILE,
         }),
@@ -324,6 +342,7 @@ test('loadTier2PolicyPack reads wrapper-owned absolute paths exactly once', () =
       manifestSha256: pack.manifestSha256,
       capabilitiesSha256: pack.capabilitiesSha256,
       approvalId: 'gate-approval-1',
+      artifactClosureSha256: pack.artifactClosureSha256,
       sandboxProfile: WINDOWS_APPCONTAINER_PROFILE,
     });
     assert.throws(
@@ -332,6 +351,7 @@ test('loadTier2PolicyPack reads wrapper-owned absolute paths exactly once', () =
           manifestPath,
           lockPath,
           entryPath,
+          artifactPaths,
           expectedTier2PolicyDigest: otherPlatformDigest,
           sandboxProfile: LINUX_BWRAP_PROFILE,
         }),
