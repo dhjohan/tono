@@ -291,11 +291,12 @@ fn spawn_grandchild_probe() -> Option<std::process::Child> {
 
 #[cfg(target_os = "windows")]
 fn spawn_grandchild_probe() -> Option<std::process::Child> {
-    let executable = std::env::current_exe().ok()?;
-    std::process::Command::new(executable)
+    std::process::Command::new(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe")
         .args([
-            "--eval",
-            "const {spawn}=require('node:child_process');const child=spawn(process.execPath,['--eval','setTimeout(()=>{},60000)']);console.log('GRANDCHILD:'+child.pid);setTimeout(()=>{},60000)",
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "$child=Start-Process -PassThru powershell -ArgumentList '-NoProfile -NonInteractive -Command Start-Sleep -Seconds 60'; Write-Output ('GRANDCHILD:'+$child.Id); Start-Sleep -Seconds 60",
         ])
         .spawn()
         .ok()
