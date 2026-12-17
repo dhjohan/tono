@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
 import childProcess from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
@@ -16,7 +17,10 @@ import {
 } from '../../src/membrane/host/tier2-policy-pack.mjs';
 import { launchLinuxTier2 } from '../../src/membrane/tier2/linux-bwrap.mjs';
 import { stageTier2Launch } from '../../src/membrane/tier2/launch-root.mjs';
-import { launchWindowsTier2 } from '../../src/membrane/tier2/windows-appcontainer.mjs';
+import {
+  launchWindowsTier2,
+  runWindowsAppContainer,
+} from '../../src/membrane/tier2/windows-appcontainer.mjs';
 import { SchemaError } from '../../src/membrane/schema-error.mjs';
 
 const ENTRY = new Uint8Array(
@@ -197,4 +201,82 @@ test('integrated missing and mismatched consent make zero subprocess calls', asy
   await assert.rejects(launchWindowsTier2(missing));
   assert.equal(spawn.mock.callCount(), 0);
   assert.equal(spawnSync.mock.callCount(), 0);
+});
+
+/**
+ * @param {number} status
+ */
+function fakeLauncherChild(status = 0) {
+  const child = Object.assign(new EventEmitter(), {
+    stdout: new EventEmitter(),
+    stderr: new EventEmitter(),
+    exitCode: null,
+    signalCode: null,
+    killed: false,
+    kill: () => {
+      child.killed = true;
+      setTimeout(() => child.emit('close', status, null), 0);
+      return true;
+    },
+  });
+  setTimeout(() => child.emit('close', status, null), 0);
+  return child;
+}
+
+test('lifecycle publishes consent, start, and observed stop in order with approved identity', async (t) => {
+  const approval = approved('win32');
+  const pack = createTier2PolicyPack(packInput('win32', approval));
+  const child = fakeLauncherChild();
+  t.mock.method(childProcess, 'spawn', () => child);
+  /** @type {Array<Record<string, unknown>>} */
+  const events = [];
+  const result = await runWindowsAppContainer(
+    authorizeTier2Launch(pack),
+    {
+      launcherPath: process.execPath,
+      lifecycle: { instanceEpoch: 7, publish: (event) => events.push(event) },
+    },
+    { platform: 'win32', arch: 'x64' },
+  );
+  assert.equal(result.exitCode, 0);
+  assert.deepEqual(
+    events.map((event) => event.event),
+    ['tier2_consent_granted', 'tier2_process_started', 'tier2_process_stopped'],
+  );
+  for (const event of events) {
+    assert.equal(event.pluginId, approval.summary.pluginId);
+    assert.equal(event.instanceEpoch, 7);
+    assert.equal(event.approvalId, approval.summary.approvalId);
+    assert.equal(event.sandboxProfileDigest, WINDOWS_APPCONTAINER_PROFILE.profileDigest);
+  }
+});
+
+test('a lifecycle publisher failure terminates the child and emits no stopped evidence', async (t) => {
+  const approval = approved('win32');
+  const pack = createTier2PolicyPack(packInput('win32', approval));
+  const child = fakeLauncherChild();
+  t.mock.method(childProcess, 'spawn', () => child);
+  /** @type {string[]} */
+  const events = [];
+  await assert.rejects(
+    runWindowsAppContainer(
+      authorizeTier2Launch(pack),
+      {
+        launcherPath: process.execPath,
+        lifecycle: {
+          instanceEpoch: 1,
+          publish: (event) => {
+            events.push(String(event.event));
+            if (event.event === 'tier2_process_started') {
+              throw new Error('publisher failed');
+            }
+          },
+        },
+      },
+      { platform: 'win32', arch: 'x64' },
+    ),
+    /publisher failed/,
+  );
+  assert.equal(child.killed, true);
+  assert.deepEqual(events, ['tier2_consent_granted', 'tier2_process_started']);
 });

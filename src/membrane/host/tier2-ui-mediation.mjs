@@ -29,7 +29,9 @@ import { performance } from 'node:perf_hooks';
 
 import { deepFreeze } from '../manifest/canonical-json.mjs';
 import { createUiFrameGuard } from '../policy/ui-frame-guard.mjs';
+import { POLICY_STAGE } from '../policy/decision.mjs';
 import { policyFail } from '../schema-error.mjs';
+import { wireDenial } from '../sdk/errors.mjs';
 
 /**
  * @typedef {import('../policy/ui-frame-guard.mjs').UiFrameGuard} UiFrameGuard
@@ -37,6 +39,7 @@ import { policyFail } from '../schema-error.mjs';
  * @property {{ pluginId: string, capabilities: Record<string, unknown> }} pack admitted Tier 2 policy pack
  * @property {number} instanceEpoch
  * @property {() => number} [now] monotonic host clock in milliseconds (default performance.now)
+ * @property {{ append: (record: unknown) => unknown, appendUi: (record: unknown) => unknown }} [journal] decision journal
  * @typedef {Object} Tier2UiMediationResult
  * @property {'committed' | 'dropped'} outcome
  * @property {import('../policy/decision.mjs').PolicyDecisionRecord | import('../policy/ui-decision.mjs').UiFrameDecisionRecord} decision
@@ -85,6 +88,16 @@ export function createTier2UiMediator(options) {
       'missing ui capabilities',
     );
   }
+  if (
+    options.journal !== undefined &&
+    (typeof options.journal.append !== 'function' || typeof options.journal.appendUi !== 'function')
+  ) {
+    throw policyFail(
+      'tier2 ui mediator journal',
+      'must provide append() and appendUi()',
+      'type mismatch',
+    );
+  }
   const now = options.now ?? (() => Math.floor(performance.now()));
   if (typeof now !== 'function') {
     throw policyFail('tier2 ui mediator now', 'must be a clock function', 'type mismatch');
@@ -112,7 +125,18 @@ export function createTier2UiMediator(options) {
         'invalid clock',
       );
     }
-    const evaluated = guard.assertCommit(frameInput, { nowMs });
+    const evaluated = guard.evaluateCommit(frameInput, { nowMs });
+    if (evaluated.denial !== null) {
+      options.journal?.append(evaluated.decision);
+      throw wireDenial(
+        evaluated.denial.code,
+        evaluated.denial.field,
+        evaluated.denial.expectation,
+        evaluated.denial.actual,
+        POLICY_STAGE,
+      );
+    }
+    options.journal?.appendUi(evaluated.decision);
     /** @type {Tier2UiMediationResult} */
     const result = {
       outcome: evaluated.frame !== null ? 'committed' : 'dropped',
