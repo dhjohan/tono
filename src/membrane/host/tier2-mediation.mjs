@@ -64,6 +64,7 @@ import { wireDenial } from '../sdk/errors.mjs';
  * @property {Tier2SecretResolver} resolveSecret host-held secret resolver (sync)
  * @property {Tier2EgressResolver} [resolveHost]
  * @property {Tier2EgressTransport} [transport]
+ * @property {{ append: (record: unknown) => unknown }} [journal] policy decision journal
  * @property {number} [timeoutMs] total DNS plus request/response deadline
  * @property {number} [maxResponseBytes]
  * @typedef {Object} Tier2EgressRequestInput
@@ -441,6 +442,9 @@ export function createTier2EgressMediator(options) {
     ),
   });
   const resolveHost = options.resolveHost ?? defaultResolveHost;
+  if (options.journal !== undefined && typeof options.journal.append !== 'function') {
+    throw policyFail('tier2 egress mediator journal', 'must provide append()', 'type mismatch');
+  }
   const timeoutMs = readBoundedOption(
     options.timeoutMs,
     DEFAULT_TIMEOUT_MS,
@@ -534,7 +538,8 @@ export function createTier2EgressMediator(options) {
     const port = Number(permit.target.slice(separator + 1));
 
     // 2. One resolution, authorized as a whole (rebinding denies here). The
-    // outer total-deadline race also covers a resolver that never settles.
+    // granted target decision is durable before the DNS effect.
+    options.journal?.append(targetEvaluation.decision);
     const addresses = await resolveHost(host);
     throwIfDeadlineExceeded(signal);
     const resolvedEvaluation = firewall.assertResolvedAllowed(permit, addresses);
@@ -542,6 +547,7 @@ export function createTier2EgressMediator(options) {
 
     // 3. Secret planning; protected and wrapper-owned headers deny before any
     // resolver callback runs. Resolved values stay scoped to this operation.
+    options.journal?.append(resolvedEvaluation.decision);
     const secretEvaluation = proxy.assertEgressHeaders(host, requestInput.headers ?? {});
     const plan = secretEvaluation.plan;
     if (plan === null) {
@@ -557,6 +563,7 @@ export function createTier2EgressMediator(options) {
     if (reservedGuestHeader !== null) {
       throw reservedHeaderDenial(reservedGuestHeader);
     }
+    options.journal?.append(secretEvaluation.decision);
     /** @type {Record<string, string>} */
     const wireHeaders = { ...plan.guestHeaders };
     /** @type {string[]} */
