@@ -33,9 +33,10 @@ jobs:
       - name: Install pinned bubblewrap from the Ubuntu archive
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends bubblewrap
+          sudo apt-get install -y --no-install-recommends bubblewrap=0.9.0-1ubuntu0.3
           bwrap --version
           bwrap --version | grep -qx 'bubblewrap 0.9.0'
+          dpkg-query -W -f='${Package}=${Version}=${Architecture}\n' bubblewrap | grep -qx 'bubblewrap=0.9.0-1ubuntu0.3=amd64'
       # Measured on this kernel (spec §4.1): unprivileged bubblewrap userns
       # creation and netns loopback setup are AppArmor-denied, so the
       # evidence job runs the identical harness under sudo and the report

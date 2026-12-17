@@ -28,7 +28,7 @@ test('Tier 2 spec freezes the wrapper consent principal and approved identity', 
 test('Tier 2 spec pins both sandbox profiles and the Linux-first order', () => {
   assert.match(spec, /linux-bwrap-seccomp-v2/);
   assert.match(spec, /bubblewrap 0\.9\.0/);
-  assert.match(spec, /0\.9\.0-1ubuntu1/);
+  assert.match(spec, /0\.9\.0-1ubuntu0\.3/);
   assert.match(spec, /seccomp/);
   assert.match(spec, /windows-appcontainer-v2/);
   assert.match(spec, /AppContainer/);

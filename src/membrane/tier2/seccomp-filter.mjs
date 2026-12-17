@@ -153,7 +153,7 @@ export const LINUX_X86_64_SYSCALL_ALLOWLIST = Object.freeze([
   332, // statx
   334, // rseq
   434, // pidfd_open
-  435, // clone3
+  // 435 = clone3 deliberately ABSENT: classic BPF cannot inspect its flags pointer
   436, // close_range
   437, // openat2
   439, // faccessat2 (glibc access fallback chain)
@@ -166,16 +166,26 @@ const BPF_JMP = 0x05;
 const BPF_JEQ = 0x10;
 const BPF_K = 0x00;
 const BPF_RET = 0x06;
+const BPF_ALU = 0x04;
+const BPF_AND = 0x50;
 
 const LOAD_ARCH = BPF_LD | BPF_W | BPF_ABS;
 const LOAD_NR = BPF_LD | BPF_W | BPF_ABS;
+const LOAD_ARG0_LOW = BPF_LD | BPF_W | BPF_ABS;
 const JUMP_IF_EQ = BPF_JMP | BPF_JEQ | BPF_K;
+const AND_WITH = BPF_ALU | BPF_AND | BPF_K;
 const RETURN = BPF_RET | BPF_K;
 
 /** Offset of `nr` in `struct seccomp_data`. */
 const SECCOMP_DATA_NR_OFFSET = 0;
 /** Offset of `arch` in `struct seccomp_data`. */
 const SECCOMP_DATA_ARCH_OFFSET = 4;
+/** Offset of the low 32 bits of argument zero in `struct seccomp_data`. */
+const SECCOMP_DATA_ARG0_LOW_OFFSET = 8;
+/** Every namespace-creation bit accepted by `clone`; any one denies the call. */
+const CLONE_NAMESPACE_FLAGS = 0x7e020000;
+const CLONE_SYSCALL = 56;
+const CLONE3_SYSCALL = 435;
 
 /**
  * One classic-BPF instruction (`struct sock_filter`, 8 bytes little-endian).
@@ -223,11 +233,17 @@ export function buildLinuxSeccompFilter(syscalls = LINUX_X86_64_SYSCALL_ALLOWLIS
     if (!Number.isInteger(nr) || nr < 0 || nr > 4096) {
       throw new Error(`invalid syscall number for seccomp allowlist: ${nr}`);
     }
+    if (nr === CLONE3_SYSCALL) {
+      throw new Error('clone3 cannot be allowlisted because classic BPF cannot inspect its flags');
+    }
   }
-  const denyIndex = 3 + unique.length;
+  const generic = unique.filter((nr) => nr !== CLONE_SYSCALL);
+  const cloneAllowed = unique.includes(CLONE_SYSCALL);
+  const specialLength = cloneAllowed ? 4 : 0;
+  const denyIndex = 3 + generic.length + specialLength;
   const allowIndex = denyIndex + 1;
   const archJump = denyIndex - 2;
-  if (archJump > 255 || unique.length > 255) {
+  if (archJump > 255 || generic.length > 255) {
     throw new Error('seccomp allowlist too large for u8 jump offsets');
   }
 
@@ -237,11 +253,20 @@ export function buildLinuxSeccompFilter(syscalls = LINUX_X86_64_SYSCALL_ALLOWLIS
     instruction(JUMP_IF_EQ, 0, archJump, AUDIT_ARCH_X86_64),
     instruction(LOAD_NR, 0, 0, SECCOMP_DATA_NR_OFFSET),
   ];
-  unique.forEach((nr, index) => {
+  generic.forEach((nr, index) => {
     const position = 3 + index;
     const jumpToAllow = allowIndex - (position + 1);
     program.push(instruction(JUMP_IF_EQ, jumpToAllow, 0, nr));
   });
+  if (cloneAllowed) {
+    const position = 3 + generic.length;
+    // `clone` is allowed only when no namespace-creation flag is set. Other
+    // thread/process flags remain available to the pinned runtime.
+    program.push(instruction(JUMP_IF_EQ, 0, 3, CLONE_SYSCALL));
+    program.push(instruction(LOAD_ARG0_LOW, 0, 0, SECCOMP_DATA_ARG0_LOW_OFFSET));
+    program.push(instruction(AND_WITH, 0, 0, CLONE_NAMESPACE_FLAGS));
+    program.push(instruction(JUMP_IF_EQ, allowIndex - (position + 4), 0, 0));
+  }
   program.push(instruction(RETURN, 0, 0, SECCOMP_RET_ERRNO_EPERM));
   program.push(instruction(RETURN, 0, 0, SECCOMP_RET_ALLOW));
 

@@ -19,9 +19,11 @@ import {
   createTier2PolicyPack,
 } from '../host/tier2-policy-pack.mjs';
 import { canonicalTier2Runtime, readTier2Environment, stageTier2Launch } from './launch-root.mjs';
+import { createLinuxCgroup, disposeLinuxCgroup, killLinuxCgroup } from './linux-cgroup.mjs';
 import { buildLinuxSeccompFilter } from './seccomp-filter.mjs';
 
 export const BWRAP_PINNED_VERSION = '0.9.0';
+export const BWRAP_PINNED_PACKAGE_REVISION = '0.9.0-1ubuntu0.3';
 const SECCOMP_FD = 3;
 const MAX_OUTPUT_BYTES = 65536;
 export const GUEST_MOUNT = '/guest';
@@ -30,6 +32,7 @@ export const RUNTIME_MOUNT = '/runtime/node';
 /**
  * @typedef {Object} LinuxBwrapRunOptions
  * @property {Record<string, string>} [environment] explicit wrapper allowlisted env
+ * @property {AbortSignal} [signal] wrapper-initiated terminal disposal
  */
 
 /**
@@ -44,13 +47,14 @@ export const RUNTIME_MOUNT = '/runtime/node';
 
 /**
  * @typedef {Object} LinuxBwrapRunResult
- * @property {'exited' | 'timeout' | 'output-limit' | 'malformed-output'} status
+ * @property {'exited' | 'timeout' | 'output-limit' | 'malformed-output' | 'disposed'} status
  * @property {number | null} exitCode
  * @property {string | null} signal
  * @property {string} stdout
  * @property {string} stderr
  * @property {number} durationMs
  * @property {boolean} observedExit
+ * @property {boolean} observedTreeExit
  */
 
 /**
@@ -65,6 +69,33 @@ export function readBwrapVersion() {
     return null;
   }
   return String(result.stdout).trim();
+}
+
+/**
+ * @returns {string | null}
+ */
+export function readBwrapPackageRevision() {
+  const result = childProcess.spawnSync(
+    '/usr/bin/dpkg-query',
+    ['-W', '-f=${Version}', 'bubblewrap'],
+    { encoding: 'utf8', timeout: 5000 },
+  );
+  if (result.error !== undefined || result.status !== 0) {
+    return null;
+  }
+  return String(result.stdout).trim();
+}
+
+/**
+ * @param {string | null} revision
+ */
+export function assertPinnedBwrapPackageRevision(revision) {
+  if (revision !== BWRAP_PINNED_PACKAGE_REVISION) {
+    throw new Error(
+      `bubblewrap package ${BWRAP_PINNED_PACKAGE_REVISION} is required; found: ${revision ?? 'unavailable'}`,
+    );
+  }
+  return revision;
 }
 
 /**
@@ -91,6 +122,7 @@ function wrapWithLimits(options) {
     `--cpu=${options.cpuSeconds}`,
     '--nofile=1024',
     '--nproc=64',
+    '--fsize=16777216',
     '--',
     ...options.argv,
   ];
@@ -136,6 +168,8 @@ export function buildLinuxBwrapArgs(options) {
     '--symlink',
     'usr/sbin',
     '/sbin',
+    '--size',
+    '1048576',
     '--tmpfs',
     '/etc',
     '--ro-bind-try',
@@ -146,8 +180,12 @@ export function buildLinuxBwrapArgs(options) {
     '/etc/alternatives',
     '--proc',
     '/proc',
+    '--size',
+    '1048576',
     '--dev',
     '/dev',
+    '--size',
+    String(Math.min(options.memoryBytes, 64 * 1024 * 1024)),
     '--tmpfs',
     '/tmp',
     '--ro-bind',
@@ -175,6 +213,25 @@ function decodeOutput(bytes) {
 }
 
 /**
+ * Build a trusted shell attachment that writes its own pid before `exec`, so
+ * the sandbox and every descendant are in the cgroup before guest code starts.
+ *
+ * @param {string} cgroupPath
+ * @param {string[]} bwrapArgs
+ * @returns {string[]}
+ */
+export function buildLinuxCgroupShellArgs(cgroupPath, bwrapArgs) {
+  return [
+    '-c',
+    'printf "%s\\n" "$$" > "$1/cgroup.procs" || exit 126\nshift\nexec "$@"',
+    'tier2-cgroup',
+    cgroupPath,
+    'bwrap',
+    ...bwrapArgs,
+  ];
+}
+
+/**
  * Run one authorized artifact closure under bubblewrap + seccomp.
  *
  * @param {unknown} authorization
@@ -192,27 +249,38 @@ async function runLinuxBwrap(authorization, options = {}, host = {}) {
     );
   }
   assertPinnedBwrapVersion(readBwrapVersion());
+  assertPinnedBwrapPackageRevision(readBwrapPackageRevision());
   const runtimePath = canonicalTier2Runtime(process.execPath);
   const environment = readTier2Environment(options.environment);
   const staged = stageTier2Launch(authorization, 'linux');
   const filterDir = mkdtempSync(join(tmpdir(), 'tono-tier2-seccomp-'));
   const filterPath = join(filterDir, 'seccomp.bpf');
   let filterFd = -1;
+  /** @type {ReturnType<typeof createLinuxCgroup> | null} */
+  let cgroup = null;
   const startedAt = Date.now();
   try {
     writeFileSync(filterPath, buildLinuxSeccompFilter(), { flag: 'wx', mode: 0o600 });
     filterFd = openSync(filterPath, 'r');
+    if (options.signal?.aborted === true) {
+      throw new Error('Tier 2 launch disposed before host_spawn');
+    }
+    cgroup = createLinuxCgroup(admitted.memoryBytes, admitted.cpuSeconds, admitted.timeoutMs);
+    const cgroupPath = cgroup.path;
     const entryArgument = `${GUEST_MOUNT}/${admitted.entryPath}`;
     const child = childProcess.spawn(
-      'bwrap',
-      buildLinuxBwrapArgs({
-        guestDir: staged.guestDir,
-        runtimePath,
-        argv: [RUNTIME_MOUNT, entryArgument],
-        environment,
-        memoryBytes: admitted.memoryBytes,
-        cpuSeconds: admitted.cpuSeconds,
-      }),
+      '/bin/sh',
+      buildLinuxCgroupShellArgs(
+        cgroupPath,
+        buildLinuxBwrapArgs({
+          guestDir: staged.guestDir,
+          runtimePath,
+          argv: [RUNTIME_MOUNT, entryArgument],
+          environment,
+          memoryBytes: admitted.memoryBytes,
+          cpuSeconds: admitted.cpuSeconds,
+        }),
+      ),
       {
         stdio: ['ignore', 'pipe', 'pipe', filterFd],
         env: {},
@@ -229,10 +297,30 @@ async function runLinuxBwrap(authorization, options = {}, host = {}) {
     let outputBytes = 0;
     let outputLimitHit = false;
     let timedOut = false;
-    const timer = setTimeout(() => {
-      timedOut = true;
-      child.kill('SIGKILL');
-    }, admitted.timeoutMs);
+    let disposed = false;
+    /** @type {Error | null} */
+    let backgroundError = null;
+    /**
+     * @param {string} reason
+     */
+    function terminate(reason) {
+      if (reason === 'timeout') {
+        timedOut = true;
+      } else if (reason === 'disposed') {
+        disposed = true;
+      }
+      if (child.exitCode === null && child.signalCode === null && !child.kill('SIGKILL')) {
+        backgroundError ??= new Error('failed to signal the bubblewrap supervisor');
+      }
+      try {
+        killLinuxCgroup(cgroupPath);
+      } catch (error) {
+        backgroundError ??= error instanceof Error ? error : new Error(String(error));
+      }
+    }
+    const timer = setTimeout(() => terminate('timeout'), admitted.timeoutMs);
+    const onAbort = () => terminate('disposed');
+    options.signal?.addEventListener('abort', onAbort, { once: true });
 
     /**
      * @param {Buffer} chunk
@@ -247,7 +335,7 @@ async function runLinuxBwrap(authorization, options = {}, host = {}) {
         }
         if (!outputLimitHit) {
           outputLimitHit = true;
-          child.kill('SIGKILL');
+          terminate('output-limit');
         }
         return;
       }
@@ -256,13 +344,39 @@ async function runLinuxBwrap(authorization, options = {}, host = {}) {
     child.stdout?.on('data', (/** @type {Buffer} */ chunk) => collect(chunk, stdoutChunks));
     child.stderr?.on('data', (/** @type {Buffer} */ chunk) => collect(chunk, stderrChunks));
 
-    const completion = await new Promise((resolve, reject) => {
+    /** @type {Promise<{ code: number | null, signal: string | null }>} */
+    const completionPromise = new Promise((resolve, reject) => {
       child.once('error', reject);
       child.once('close', (code, signal) => resolve({ code, signal }));
-    }).finally(() => clearTimeout(timer));
+    });
+    /** @type {NodeJS.Timeout | undefined} */
+    let watchdog;
+    const watchdogFailure = new Promise((_, reject) => {
+      watchdog = setTimeout(() => {
+        backgroundError ??= new Error('secondary bubblewrap close deadline expired');
+        terminate('disposed');
+        reject(backgroundError);
+      }, admitted.timeoutMs + 5000);
+    });
+    const completion = await Promise.race([completionPromise, watchdogFailure]).finally(() => {
+      clearTimeout(timer);
+      if (watchdog !== undefined) {
+        clearTimeout(watchdog);
+      }
+      options.signal?.removeEventListener('abort', onAbort);
+    });
+    if (backgroundError !== null) {
+      throw backgroundError;
+    }
 
     /** @type {LinuxBwrapRunResult['status']} */
-    let status = outputLimitHit ? 'output-limit' : timedOut ? 'timeout' : 'exited';
+    let status = outputLimitHit
+      ? 'output-limit'
+      : timedOut
+        ? 'timeout'
+        : disposed
+          ? 'disposed'
+          : 'exited';
     let stdout = '';
     let stderr = '';
     try {
@@ -270,8 +384,10 @@ async function runLinuxBwrap(authorization, options = {}, host = {}) {
       stderr = decodeOutput(Buffer.concat(stderrChunks));
     } catch {
       status = 'malformed-output';
-      child.kill('SIGKILL');
+      terminate('disposed');
     }
+    await disposeLinuxCgroup(cgroupPath);
+    cgroup = null;
     return {
       status,
       exitCode: /** @type {number | null} */ (completion.code),
@@ -280,13 +396,20 @@ async function runLinuxBwrap(authorization, options = {}, host = {}) {
       stderr,
       durationMs: Date.now() - startedAt,
       observedExit: true,
+      observedTreeExit: true,
     };
   } finally {
-    if (filterFd >= 0) {
-      closeSync(filterFd);
+    try {
+      if (cgroup !== null) {
+        await disposeLinuxCgroup(cgroup.path);
+      }
+    } finally {
+      if (filterFd >= 0) {
+        closeSync(filterFd);
+      }
+      rmSync(filterDir, { recursive: true, force: true });
+      staged.cleanup();
     }
-    rmSync(filterDir, { recursive: true, force: true });
-    staged.cleanup();
   }
 }
 

@@ -128,10 +128,11 @@ export const LINUX_BWRAP_PROFILE = buildSandboxProfile(
     profileVersion: 2,
     platform: 'linux',
     mechanism: 'bubblewrap+seccomp',
-    backendPin: 'bubblewrap 0.9.0 (ubuntu 24.04 noble 0.9.0-1ubuntu1)',
+    backendPin: 'bubblewrap 0.9.0 (ubuntu 24.04 noble-updates 0.9.0-1ubuntu0.3)',
   },
   [
     'src/membrane/tier2/linux-bwrap.mjs',
+    'src/membrane/tier2/linux-cgroup.mjs',
     'src/membrane/tier2/seccomp-filter.mjs',
     'src/membrane/tier2/launch-root.mjs',
   ],
