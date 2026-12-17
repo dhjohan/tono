@@ -475,16 +475,19 @@ Gate:
 - Unsaved traces use the same strict evidence statuses.
 - `not-run` and `unsupported` never count as passes.
 
-Status (2026-12-16): slices 1–3 are implemented as harness evidence — Tier 2
-subprocess launchers with per-platform OS sandboxes (Linux bubblewrap +
-seccomp, Windows AppContainer), the wrapper consent gate and minimal
-`membrane approve`/`inspect` CLI, and host mediation consumption of the
-Phase D egress/secret/UI modules. Both retained platforms pass the normalized
-`TIER2-*` scenarios for checked-in payload probes; Linux evidence runs under
-`sudo` with `supervisorUid: 0` recorded because the retained CI kernel denies
-unprivileged bubblewrap user-namespace/loopback setup (unprivileged Linux
-launch remains `not-run`, so the gate's "every retained target" clause is met
-only in that recorded, qualified form). Remaining Phase G work: full
+Status (2026-12-17): the reviewed remediation of slices 1–3 is complete as
+harness evidence — Tier 2 subprocess launchers with per-platform OS sandboxes
+(Linux bubblewrap + seccomp + cgroup v2, Windows AppContainer + Job Object),
+the closure-bound wrapper consent gate and minimal `membrane approve`/`inspect`
+CLI, and host mediation consumption of the Phase D egress/secret/UI modules.
+All 14 Linux cases pass on Ubuntu 24.04 x64 and all 12 Windows cases pass on
+Windows 11 x64 for checked-in native/helper payload probes. Every launch
+requires a one-use authorization, exact approved artifact staging in a fresh
+wrapper-owned root, and the approved limits. Linux evidence runs under `sudo`
+with `supervisorUid: 0` recorded because the retained CI kernel denies
+unprivileged bubblewrap user-namespace/loopback setup; unprivileged Linux
+launch remains `not-run`, and root/unprivileged equivalence is not claimed.
+These target-specific suites do not complete Phase G. Remaining work: full
 adversarial matrix expansion beyond the harness scenarios, `membrane trace` /
 `membrane quarantine`, real public egress and renderer evidence, and Tier 2
 guest compatibility evidence. No support or production claim follows.

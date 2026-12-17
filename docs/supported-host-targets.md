@@ -11,10 +11,17 @@ parity fixtures on Ubuntu 24.04 x64 and the Windows x64 CI environment under Nod
 22.19.0/24.9.0. That is kernel-harness evidence, not a host adapter and not support for any
 host package, plugin tier, guest, or launch surface.
 
-Tier 2 harness evidence (not support): the normalized `TIER2-*` scenarios pass
-for checked-in payload probes on Ubuntu 24.04 x64 under bubblewrap + seccomp
-with the supervisor recorded as uid 0 (unprivileged launch remains `not-run`
-on the retained CI kernel) and on Windows 11 x64 under AppContainer. This does
+Tier 2 harness evidence (not support): all 14 target-specific `TIER2-*` cases
+pass for checked-in native/helper payload probes on Ubuntu 24.04 x64 under
+bubblewrap + seccomp + cgroup v2 with the supervisor recorded as uid 0, and all
+12 Windows cases pass on Windows 11 x64 under AppContainer + Job Objects.
+Consent is bound to the exact artifact closure and launcher profile, with fresh
+approved staging and limits on every launch. Unprivileged Linux launch remains
+`not-run` on the retained CI kernel; root/unprivileged equivalence is not
+claimed. The suites have different target-specific cases, and an absent case is
+not a pass.
+
+The passing target-specific checked-in payload harness evidence explicitly does
 not declare Tier 2 supported on either target; the declaration above stands.
 
 These are the only target-classification values used here:
@@ -79,6 +86,8 @@ pi rejection before host spawn
 pi RPC lifecycle invariants
 QuickJS kernel-harness CPU, memory, crash disposal, and parity fixtures
 Wasmtime kernel-harness CPU, memory, crash disposal, and parity fixtures
+Tier 2 Linux closure/consent, sandbox, output, resource, and tree-disposal fixtures (14 cases)
+Tier 2 Windows closure/consent, sandbox, output, resource, exit-status, and tree-disposal fixtures (12 cases)
 ```
 
 The pi lifecycle matrix covers:
