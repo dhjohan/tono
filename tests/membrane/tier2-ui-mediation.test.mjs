@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
 import { approveTier2 } from '../../src/membrane/cli/approval.mjs';
+import { createDecisionJournal } from '../../src/membrane/policy/decision-journal.mjs';
 import {
   WINDOWS_APPCONTAINER_PROFILE,
   createTier2PolicyPack,
@@ -76,10 +77,12 @@ function frame(revision, slot = 'statusline', text = 'build ok') {
 }
 
 test('mediation commits approved frames and returns only the validated frame', () => {
+  const journal = createDecisionJournal();
   const mediator = createTier2UiMediator({
     pack: admittedPack(),
     instanceEpoch: 1,
     now: () => 1000,
+    journal,
   });
   const result = mediator.mediateUiFrame(frame(1));
   assert.equal(result.outcome, 'committed');
@@ -90,13 +93,19 @@ test('mediation commits approved frames and returns only the validated frame', (
   });
   assert.equal(result.trace?.event, 'ui_frame_commit');
   assert.equal(Object.isFrozen(result.frame), true);
+  assert.deepEqual(
+    journal.snapshot().map((record) => record.decisionId),
+    [result.decision.decisionId],
+  );
 });
 
 test('unapproved slots deny durably and structurally invalid frames fail at stage ui', () => {
+  const journal = createDecisionJournal();
   const mediator = createTier2UiMediator({
     pack: admittedPack(),
     instanceEpoch: 1,
     now: () => 1000,
+    journal,
   });
   assert.throws(
     () => mediator.mediateUiFrame(frame(1, 'widget')),
@@ -115,6 +124,10 @@ test('unapproved slots deny durably and structurally invalid frames fail at stag
       assert.equal(error.stage, 'ui');
       return true;
     },
+  );
+  assert.deepEqual(
+    journal.snapshot().map((record) => record.decision),
+    ['denied'],
   );
 });
 

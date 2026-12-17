@@ -171,20 +171,30 @@ test('mediation authorizes, pins, substitutes the secret once, and returns no se
   const pack = admittedPack();
   /** @type {Array<{ pinnedAddress: string, port: number, host: string, headers: Record<string, string> }>} */
   const transportCalls = [];
+  /** @type {string[]} */
+  const operations = [];
   let resolvedHosts = 0;
   const mediator = createTier2EgressMediator({
     pack,
     instanceEpoch: 3,
+    journal: {
+      append: (record) => {
+        operations.push(`journal:${/** @type {{ decisionId: string }} */ (record).decisionId}`);
+      },
+    },
     resolveSecret: (ref) => {
+      operations.push('resolve-secret');
       assert.equal(ref, 'EXAMPLE_TOKEN');
       return 'Bearer test-secret-value';
     },
     resolveHost: async (host) => {
+      operations.push('resolve-host');
       resolvedHosts += 1;
       assert.equal(host, 'api.example.com');
       return [PUBLIC_IP];
     },
     transport: async (request) => {
+      operations.push('transport');
       transportCalls.push(request);
       return {
         statusCode: 200,
@@ -215,6 +225,14 @@ test('mediation authorizes, pins, substitutes the secret once, and returns no se
   assert.equal(result.decisionIds.length, 3);
   assert.equal(result.guestVisibleHeaders.Authorization, '$SECRET:EXAMPLE_TOKEN');
   assert.equal(result.guestVisibleHeaders['x-trace'], 'abc');
+  assert.deepEqual(operations, [
+    `journal:${result.decisionIds[0]}`,
+    'resolve-host',
+    `journal:${result.decisionIds[1]}`,
+    `journal:${result.decisionIds[2]}`,
+    'resolve-secret',
+    'transport',
+  ]);
   // No secret material anywhere in the host-visible result.
   assert.equal(JSON.stringify(result).includes('test-secret-value'), false);
 });
