@@ -310,6 +310,20 @@ fn probe_sleep() -> i32 {
         Some(child) => {
             println!("CHILD:{} DEPTH:{}", child.id(), depth);
             std::io::stdout().flush().ok();
+            #[cfg(target_os = "linux")]
+            if depth > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                let path = format!("/proc/{}/task/{}/children", child.id(), child.id());
+                let descendants = std::fs::read_to_string(path).unwrap_or_default();
+                if descendants.trim().is_empty() {
+                    println!("GRANDCHILD-READ-FAILED");
+                    return 98;
+                }
+                for descendant in descendants.split_whitespace() {
+                    println!("GRANDCHILD:{descendant}");
+                }
+                std::io::stdout().flush().ok();
+            }
             std::thread::sleep(std::time::Duration::from_secs(60));
             0
         }
