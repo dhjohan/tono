@@ -488,6 +488,8 @@ fn main() {
         std::thread::sleep(std::time::Duration::from_secs(60));
         return;
     }
+    println!("HELPER-STARTED");
+    std::io::stdout().flush().expect("flush helper start");
     #[cfg(target_os = "linux")]
     let executable = "/bin/sleep";
     #[cfg(target_os = "windows")]

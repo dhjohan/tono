@@ -334,11 +334,18 @@ async function main() {
       ),
     );
 
+    const directHelper = childProcess.spawnSync(join(scratch, 'native-probe-helper.node'), {
+      encoding: 'utf8',
+      timeout: 1000,
+    });
     const killed = await run({ TIER2_PROBE: 'sleep', TIER2_SLEEP_DEPTH: '2' });
+    const directHelperOk =
+      directHelper.stdout.includes('HELPER-STARTED') && directHelper.stdout.includes('GRANDCHILD:');
     const childMatches = [...killed.stdout.matchAll(/(?:CHILD|GRANDCHILD):(\d+)(?: DEPTH:\d+)?/g)];
     const childPids = childMatches.map((match) => Number(match[1]));
     const childGone = childPids.length === 2 && childPids.every(processAbsent);
     const killOk =
+      directHelperOk &&
       killed.status === 'timeout' &&
       childPids.length === 2 &&
       childGone &&
@@ -348,7 +355,7 @@ async function main() {
       result(
         'TIER2-KILL-TREE',
         killOk,
-        `status=${killed.status} children=${JSON.stringify(childPids)} childGone=${childGone} observed=${killed.observedExit} tree=${killed.observedTreeExit} stdout=${JSON.stringify(killed.stdout.slice(0, 400))} stderr=${JSON.stringify(killed.stderr.slice(0, 400))}`,
+        `status=${killed.status} children=${JSON.stringify(childPids)} childGone=${childGone} observed=${killed.observedExit} tree=${killed.observedTreeExit} directHelper=${directHelperOk} directOut=${JSON.stringify(directHelper.stdout.slice(0, 200))} directErr=${JSON.stringify(directHelper.stderr.slice(0, 200))} stdout=${JSON.stringify(killed.stdout.slice(0, 400))} stderr=${JSON.stringify(killed.stderr.slice(0, 400))}`,
       ),
     );
 
