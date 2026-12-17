@@ -99,6 +99,13 @@ export function linuxCgroupProcessCount(path) {
 /**
  * @param {string} path
  */
+export function linuxCgroupMemoryCurrent(path) {
+  return Number(read(join(path, 'memory.current')));
+}
+
+/**
+ * @param {string} path
+ */
 export function killLinuxCgroup(path) {
   writeFileSync(join(path, 'cgroup.kill'), '1');
 }

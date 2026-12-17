@@ -19,7 +19,13 @@ import {
   createTier2PolicyPack,
 } from '../host/tier2-policy-pack.mjs';
 import { canonicalTier2Runtime, readTier2Environment, stageTier2Launch } from './launch-root.mjs';
-import { createLinuxCgroup, disposeLinuxCgroup, killLinuxCgroup } from './linux-cgroup.mjs';
+import {
+  createLinuxCgroup,
+  disposeLinuxCgroup,
+  killLinuxCgroup,
+  linuxCgroupMemoryCurrent,
+  linuxCgroupProcessCount,
+} from './linux-cgroup.mjs';
 import { buildLinuxSeccompFilter } from './seccomp-filter.mjs';
 
 export const BWRAP_PINNED_VERSION = '0.9.0';
@@ -55,6 +61,8 @@ export const RUNTIME_MOUNT = '/runtime/node';
  * @property {number} durationMs
  * @property {boolean} observedExit
  * @property {boolean} observedTreeExit
+ * @property {number} cgroupPeakMemoryBytes
+ * @property {number} cgroupPeakProcesses
  */
 
 /**
@@ -305,6 +313,25 @@ async function runLinuxBwrap(authorization, options = {}, host = {}) {
     const stdoutChunks = [];
     /** @type {Buffer[]} */
     const stderrChunks = [];
+    let cgroupPeakMemoryBytes = 0;
+    let cgroupPeakProcesses = 0;
+    /** @type {NodeJS.Timeout | undefined} */
+    let samplingTimer;
+    const sampleCgroup = () => {
+      try {
+        cgroupPeakMemoryBytes = Math.max(
+          cgroupPeakMemoryBytes,
+          linuxCgroupMemoryCurrent(cgroupPath),
+        );
+        cgroupPeakProcesses = Math.max(cgroupPeakProcesses, linuxCgroupProcessCount(cgroupPath));
+        samplingTimer = setTimeout(sampleCgroup, 10);
+      } catch {
+        // The run is already completing/disposal has removed the cgroup. Any
+        // other read failure is fatal below and cannot be reported as evidence.
+        backgroundError ??= new Error('cgroup resource observation failed');
+      }
+    };
+    sampleCgroup();
     let outputBytes = 0;
     let outputLimitHit = false;
     let timedOut = false;
@@ -375,6 +402,9 @@ async function runLinuxBwrap(authorization, options = {}, host = {}) {
         clearTimeout(watchdog);
       }
       options.signal?.removeEventListener('abort', onAbort);
+      if (samplingTimer !== undefined) {
+        clearTimeout(samplingTimer);
+      }
     });
     if (backgroundError !== null) {
       throw backgroundError;
@@ -408,6 +438,8 @@ async function runLinuxBwrap(authorization, options = {}, host = {}) {
       durationMs: Date.now() - startedAt,
       observedExit: true,
       observedTreeExit: true,
+      cgroupPeakMemoryBytes,
+      cgroupPeakProcesses,
     };
   } finally {
     try {

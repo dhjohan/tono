@@ -283,10 +283,10 @@ fn spawn_sleep_child() -> Option<std::process::Child> {
 
 #[cfg(target_os = "linux")]
 fn spawn_grandchild_probe() -> Option<std::process::Child> {
-    std::process::Command::new("/bin/sh")
+    std::process::Command::new("/usr/bin/python3")
         .args([
             "-c",
-            "echo SHELL-STARTED; sleep 60 & echo GRANDCHILD:$!; wait",
+            "import subprocess,time; p=subprocess.Popen(['/bin/sleep','60']); print('GRANDCHILD:'+str(p.pid),flush=True); time.sleep(60)",
         ])
         .spawn()
         .ok()
