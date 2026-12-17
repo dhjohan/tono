@@ -5,6 +5,7 @@ import {
   AUDIT_ARCH_X86_64,
   SECCOMP_RET_ALLOW,
   SECCOMP_RET_ERRNO_EPERM,
+  SECCOMP_RET_ERRNO_ENOSYS,
   buildLinuxSeccompFilter,
 } from '../../src/membrane/tier2/seccomp-filter.mjs';
 
@@ -66,11 +67,12 @@ test('clone rejects every namespace flag while ordinary process and thread clone
 
 test('clone3, socket creation, other architectures, and custom clone3 allowlists deny', () => {
   const filter = buildLinuxSeccompFilter();
-  assert.equal(evaluate(filter, 435), SECCOMP_RET_ERRNO_EPERM);
+  assert.equal(evaluate(filter, 435), SECCOMP_RET_ERRNO_ENOSYS);
   assert.equal(evaluate(filter, 41), SECCOMP_RET_ERRNO_EPERM);
   assert.equal(evaluate(filter, 290), SECCOMP_RET_ALLOW);
   assert.equal(evaluate(filter, 291), SECCOMP_RET_ALLOW);
   assert.equal(evaluate(filter, 56, 0, 0), SECCOMP_RET_ERRNO_EPERM);
   assert.throws(() => buildLinuxSeccompFilter([435]), /clone3 cannot be allowlisted/);
   assert.equal(evaluate(buildLinuxSeccompFilter([]), 56), SECCOMP_RET_ERRNO_EPERM);
+  assert.equal(evaluate(buildLinuxSeccompFilter([]), 435), SECCOMP_RET_ERRNO_ENOSYS);
 });

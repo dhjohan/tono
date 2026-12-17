@@ -118,7 +118,6 @@ export function assertPinnedBwrapVersion(versionString) {
 function wrapWithLimits(options) {
   return [
     '/usr/bin/prlimit',
-    `--as=${options.memoryBytes}`,
     `--cpu=${options.cpuSeconds}`,
     '--nofile=1024',
     '--nproc=64',
