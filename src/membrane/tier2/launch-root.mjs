@@ -62,7 +62,10 @@ export function stageTier2Launch(authorization, platform) {
       const segments = relativePath.split('/');
       const destination = join(guestDir, ...segments);
       mkdirSync(dirname(destination), { recursive: true, mode: 0o700 });
-      writeFileSync(destination, bytes, { flag: 'wx', mode: 0o600 });
+      writeFileSync(destination, bytes, {
+        flag: 'wx',
+        mode: relativePath.endsWith('.node') ? 0o700 : 0o600,
+      });
     }
     const relativeEntryPath = consumed.authorization.entryPath;
     const entryPath = join(guestDir, ...relativeEntryPath.split('/'));

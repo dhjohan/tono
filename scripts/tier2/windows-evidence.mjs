@@ -378,21 +378,21 @@ async function main() {
     );
 
     const killed = await run({ TIER2_PROBE: 'sleep', TIER2_SLEEP_DEPTH: '2' });
-    const childMatches = [...killed.stdout.matchAll(/CHILD:(\d+) DEPTH:(\d+)/g)];
+    const childMatches = [...killed.stdout.matchAll(/(?:CHILD|GRANDCHILD):(\d+)(?: DEPTH:\d+)?/g)];
     const childPids = childMatches.map((match) => Number(match[1]));
     const childGone =
-      childPids.length === 3 && childPids.every((pid) => !windowsProcessPresent(pid));
+      childPids.length === 2 && childPids.every((pid) => !windowsProcessPresent(pid));
     const killOk =
       killed.status === 'timeout' &&
       killed.exitCode === 124 &&
-      childPids.length === 3 &&
+      childPids.length === 2 &&
       childGone &&
       killed.observedExit;
     cases.push(
       result(
         'TIER2-KILL-TREE',
         killOk,
-        `status=${killed.status} exit=${killed.exitCode} children=${JSON.stringify(childPids)} childGone=${childGone} observed=${killed.observedExit} stderr=${JSON.stringify(killed.stderr.slice(0, 400))}`,
+        `status=${killed.status} exit=${killed.exitCode} children=${JSON.stringify(childPids)} childGone=${childGone} observed=${killed.observedExit} stdout=${JSON.stringify(killed.stdout.slice(0, 400))} stderr=${JSON.stringify(killed.stderr.slice(0, 400))}`,
       ),
     );
 

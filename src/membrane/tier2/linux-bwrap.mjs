@@ -19,7 +19,13 @@ import {
   createTier2PolicyPack,
 } from '../host/tier2-policy-pack.mjs';
 import { canonicalTier2Runtime, readTier2Environment, stageTier2Launch } from './launch-root.mjs';
-import { createLinuxCgroup, disposeLinuxCgroup, killLinuxCgroup } from './linux-cgroup.mjs';
+import {
+  createLinuxCgroup,
+  disposeLinuxCgroup,
+  killLinuxCgroup,
+  linuxCgroupMemoryCurrent,
+  linuxCgroupProcessIds,
+} from './linux-cgroup.mjs';
 import { buildLinuxSeccompFilter } from './seccomp-filter.mjs';
 
 export const BWRAP_PINNED_VERSION = '0.9.0';
@@ -47,7 +53,7 @@ export const RUNTIME_MOUNT = '/runtime/node';
 
 /**
  * @typedef {Object} LinuxBwrapRunResult
- * @property {'exited' | 'timeout' | 'output-limit' | 'malformed-output' | 'disposed'} status
+ * @property {'exited' | 'timeout' | 'output-limit' | 'malformed-output' | 'disposed' | 'memory-limit'} status
  * @property {number | null} exitCode
  * @property {string | null} signal
  * @property {string} stdout
@@ -55,6 +61,9 @@ export const RUNTIME_MOUNT = '/runtime/node';
  * @property {number} durationMs
  * @property {boolean} observedExit
  * @property {boolean} observedTreeExit
+ * @property {number} cgroupPeakMemoryBytes
+ * @property {number} cgroupPeakProcesses
+ * @property {number[]} cgroupProcessIds
  */
 
 /**
@@ -305,10 +314,38 @@ async function runLinuxBwrap(authorization, options = {}, host = {}) {
     const stdoutChunks = [];
     /** @type {Buffer[]} */
     const stderrChunks = [];
+    let cgroupPeakMemoryBytes = 0;
+    let cgroupPeakProcesses = 0;
+    /** @type {Set<number>} */
+    const cgroupProcessIds = new Set();
+    /** @type {NodeJS.Timeout | undefined} */
+    let samplingTimer;
+    const sampleCgroup = () => {
+      try {
+        const currentBytes = linuxCgroupMemoryCurrent(cgroupPath);
+        cgroupPeakMemoryBytes = Math.max(cgroupPeakMemoryBytes, currentBytes);
+        const processIds = linuxCgroupProcessIds(cgroupPath);
+        for (const processId of processIds) {
+          cgroupProcessIds.add(processId);
+        }
+        cgroupPeakProcesses = Math.max(cgroupPeakProcesses, processIds.length);
+        if (currentBytes >= admitted.memoryBytes) {
+          terminate('memory-limit');
+          return;
+        }
+        samplingTimer = setTimeout(sampleCgroup, 10);
+      } catch {
+        // The run is already completing/disposal has removed the cgroup. Any
+        // other read failure is fatal below and cannot be reported as evidence.
+        backgroundError ??= new Error('cgroup resource observation failed');
+      }
+    };
+    sampleCgroup();
     let outputBytes = 0;
     let outputLimitHit = false;
     let timedOut = false;
     let disposed = false;
+    let memoryLimitHit = false;
     /** @type {Error | null} */
     let backgroundError = null;
     /**
@@ -319,6 +356,8 @@ async function runLinuxBwrap(authorization, options = {}, host = {}) {
         timedOut = true;
       } else if (reason === 'disposed') {
         disposed = true;
+      } else if (reason === 'memory-limit') {
+        memoryLimitHit = true;
       }
       if (child.exitCode === null && child.signalCode === null && !child.kill('SIGKILL')) {
         backgroundError ??= new Error('failed to signal the bubblewrap supervisor');
@@ -375,6 +414,9 @@ async function runLinuxBwrap(authorization, options = {}, host = {}) {
         clearTimeout(watchdog);
       }
       options.signal?.removeEventListener('abort', onAbort);
+      if (samplingTimer !== undefined) {
+        clearTimeout(samplingTimer);
+      }
     });
     if (backgroundError !== null) {
       throw backgroundError;
@@ -383,11 +425,13 @@ async function runLinuxBwrap(authorization, options = {}, host = {}) {
     /** @type {LinuxBwrapRunResult['status']} */
     let status = outputLimitHit
       ? 'output-limit'
-      : timedOut
-        ? 'timeout'
-        : disposed
-          ? 'disposed'
-          : 'exited';
+      : memoryLimitHit
+        ? 'memory-limit'
+        : timedOut
+          ? 'timeout'
+          : disposed
+            ? 'disposed'
+            : 'exited';
     let stdout = '';
     let stderr = '';
     try {
@@ -408,6 +452,9 @@ async function runLinuxBwrap(authorization, options = {}, host = {}) {
       durationMs: Date.now() - startedAt,
       observedExit: true,
       observedTreeExit: true,
+      cgroupPeakMemoryBytes,
+      cgroupPeakProcesses,
+      cgroupProcessIds: [...cgroupProcessIds],
     };
   } finally {
     try {
