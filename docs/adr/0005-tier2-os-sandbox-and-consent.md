@@ -59,7 +59,7 @@ The first implementation slice targets Ubuntu 24.04 x64 with bubblewrap and a
 wrapper-built seccomp filter:
 
 ```text
-bubblewrap        0.9.0 (Ubuntu 24.04 noble package 0.9.0-1ubuntu1)
+bubblewrap        0.9.0 (Ubuntu 24.04 noble-updates package 0.9.0-1ubuntu0.3)
 seccomp           wrapper-built x86-64 default-deny filter, fd-passed
 namespaces        user, mount, pid, ipc, uts, net (unshared), plus seccomp
                   socket-family denial. Measured on the retained CI kernel
@@ -70,7 +70,8 @@ namespaces        user, mount, pid, ipc, uts, net (unshared), plus seccomp
                   on Ubuntu 24.04 stays not-run
 ```
 
-`bwrap --version` must begin `bubblewrap 0.9.0`; any other version fails
+`bwrap --version` must equal `bubblewrap 0.9.0` and `dpkg-query` must report
+`0.9.0-1ubuntu0.3`; any other version fails
 admission closed, and a deliberate version change requires an ADR update with
 re-reviewed provenance (publisher, license, advisory state, update path), in
 line with ADR 0004's supply-chain rules. No floating `apt` install is trusted:

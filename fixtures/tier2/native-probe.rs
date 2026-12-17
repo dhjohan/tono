@@ -282,9 +282,27 @@ fn spawn_sleep_child() -> Option<std::process::Child> {
 }
 
 fn probe_sleep() -> i32 {
-    match spawn_sleep_child() {
+    let depth = environment("TIER2_SLEEP_DEPTH")
+        .and_then(|value| value.parse::<u32>().ok())
+        .unwrap_or(0);
+    let child = if depth > 0 {
+        let executable = std::env::current_exe().ok();
+        let entry = std::env::args().nth(1);
+        match (executable, entry) {
+            (Some(executable), Some(entry)) => std::process::Command::new(executable)
+                .arg(entry)
+                .env("TIER2_PROBE", "sleep")
+                .env("TIER2_SLEEP_DEPTH", (depth - 1).to_string())
+                .spawn()
+                .ok(),
+            _ => None,
+        }
+    } else {
+        spawn_sleep_child()
+    };
+    match child {
         Some(child) => {
-            println!("CHILD:{}", child.id());
+            println!("CHILD:{} DEPTH:{}", child.id(), depth);
             std::io::stdout().flush().ok();
             std::thread::sleep(std::time::Duration::from_secs(60));
             0
@@ -307,6 +325,40 @@ fn probe_memory() -> i32 {
         chunks.push(chunk);
     }
     println!("MEMORY-ALLOCATED:{}", chunks.len());
+    std::io::stdout().flush().ok();
+    0
+}
+
+#[cfg(target_os = "linux")]
+fn probe_memory_tree() -> i32 {
+    let executable = match std::env::current_exe() {
+        Ok(path) => path,
+        Err(_) => return 98,
+    };
+    let Some(entry) = std::env::args().nth(1) else {
+        return 98;
+    };
+    let mut children = Vec::new();
+    for _ in 0..4 {
+        match std::process::Command::new(&executable)
+            .arg(&entry)
+            .env("TIER2_PROBE", "memory")
+            .env("TIER2_MEMORY_MIB", "128")
+            .spawn()
+        {
+            Ok(child) => children.push(child),
+            Err(_) => return 98,
+        }
+    }
+    println!("TREE-MEMORY-STARTED:{}", children.len());
+    std::io::stdout().flush().ok();
+    let mut chunks = Vec::new();
+    for _ in 0..128 {
+        let mut chunk = vec![0u8; 1024 * 1024];
+        chunk[0] = 1;
+        chunks.push(chunk);
+    }
+    println!("TREE-MEMORY-SUCCEEDED:{}", chunks.len());
     std::io::stdout().flush().ok();
     0
 }
@@ -389,6 +441,8 @@ fn run_probe() -> i32 {
         Some("pipe") => probe_pipe(),
         Some("sleep") => probe_sleep(),
         Some("memory") => probe_memory(),
+        #[cfg(target_os = "linux")]
+        Some("memory-tree") => probe_memory_tree(),
         Some("cpu") => probe_cpu(),
         Some("fanout") => probe_fanout(),
         Some("output") => probe_output(),

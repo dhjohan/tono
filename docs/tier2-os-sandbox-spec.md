@@ -190,7 +190,8 @@ Common requirements for every backend:
 - Platform: Ubuntu 24.04 x64 (retained target). Mechanism: bubblewrap
   (`bwrap`) plus a wrapper-built seccomp filter, per ADR 0005.
 - Pinned backend: bubblewrap upstream `0.9.0` as shipped by Ubuntu 24.04
-  (`0.9.0-1ubuntu1`); `bwrap --version` must begin `bubblewrap 0.9.0` or
+  (`0.9.0-1ubuntu0.3`); `bwrap --version` must equal `bubblewrap 0.9.0` and the
+  installed package revision must equal `0.9.0-1ubuntu0.3` or
   admission fails. The full version string is recorded in evidence.
 - Namespace isolation: new user, mount, PID, IPC, UTS, and network
   namespaces; `--die-with-parent` and a new session so the guest cannot
@@ -218,8 +219,13 @@ Permission denied`) except in combination with network-namespace unshare,
 - Seccomp: default-deny filter (`SECCOMP_RET_ERRNO` `EPERM`) built by the
   wrapper for x86-64, allowing only the syscalls the pinned runtime entry
   needs. An architecture mismatch fails closed.
-- Limits: `RLIMIT_AS`/`RLIMIT_CPU` (or equivalent) plus the supervisor deadline;
-  the process tree is killed on disposal and exit is observed.
+- Limits: cgroup v2 `memory.max` provides the hard tree-wide memory budget,
+  including tmpfs; `cpu.max` applies the approved CPU fraction for the wall
+  window to bound aggregate tree CPU time. Per-process `RLIMIT` values are defense in depth only.
+  `/etc`, `/dev`, and `/tmp` have explicit size bounds and file writes have a
+  16 MiB ceiling. Disposal has an external abort path, a secondary close
+  watchdog, and cgroup-empty evidence; `clone` rejects every namespace flag and
+  `clone3` is denied because classic BPF cannot inspect its flags pointer.
 
 ### 4.2 Windows profile (`windows-appcontainer-v2`)
 

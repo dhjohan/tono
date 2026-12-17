@@ -377,21 +377,22 @@ async function main() {
       ),
     );
 
-    const killed = await run({ TIER2_PROBE: 'sleep' });
-    const childMatch = killed.stdout.match(/CHILD:(\d+)/);
-    const childPid = childMatch === null ? null : Number(childMatch[1]);
-    const childGone = childPid !== null && !windowsProcessPresent(childPid);
+    const killed = await run({ TIER2_PROBE: 'sleep', TIER2_SLEEP_DEPTH: '2' });
+    const childMatches = [...killed.stdout.matchAll(/CHILD:(\d+) DEPTH:(\d+)/g)];
+    const childPids = childMatches.map((match) => Number(match[1]));
+    const childGone =
+      childPids.length === 3 && childPids.every((pid) => !windowsProcessPresent(pid));
     const killOk =
       killed.status === 'timeout' &&
       killed.exitCode === 124 &&
-      childPid !== null &&
+      childPids.length === 3 &&
       childGone &&
       killed.observedExit;
     cases.push(
       result(
         'TIER2-KILL-TREE',
         killOk,
-        `status=${killed.status} exit=${killed.exitCode} child=${childPid ?? 'none'} childGone=${childGone} observed=${killed.observedExit}`,
+        `status=${killed.status} exit=${killed.exitCode} children=${JSON.stringify(childPids)} childGone=${childGone} observed=${killed.observedExit}`,
       ),
     );
 

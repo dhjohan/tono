@@ -11,8 +11,10 @@ import { fileURLToPath } from 'node:url';
 import { computePolicyDigest, createPolicyPack } from '../../src/membrane/host/policy-pack.mjs';
 import { LINUX_BWRAP_PROFILE } from '../../src/membrane/host/tier2-policy-pack.mjs';
 import {
+  assertPinnedBwrapPackageRevision,
   assertPinnedBwrapVersion,
   launchLinuxTier2,
+  readBwrapPackageRevision,
   readBwrapVersion,
 } from '../../src/membrane/tier2/linux-bwrap.mjs';
 import { SchemaError } from '../../src/membrane/schema-error.mjs';
@@ -85,7 +87,8 @@ async function main() {
     architecture: process.arch,
     osRelease: release(),
     nodeVersion: process.versions.node,
-    backendName: 'bubblewrap+seccomp',
+    backendName: 'bubblewrap+seccomp+cgroup-v2',
+    cgroupBackend: 'v2 memory.max plus approved-fraction cpu.max',
     sandboxProfileId: LINUX_BWRAP_PROFILE.profileId,
     sandboxProfileVersion: LINUX_BWRAP_PROFILE.profileVersion,
     sandboxProfileDigest: LINUX_BWRAP_PROFILE.profileDigest,
@@ -100,8 +103,10 @@ async function main() {
     };
   }
   let bwrapVersion;
+  let bwrapPackageRevision;
   try {
     bwrapVersion = assertPinnedBwrapVersion(readBwrapVersion());
+    bwrapPackageRevision = assertPinnedBwrapPackageRevision(readBwrapPackageRevision());
   } catch {
     return {
       report: { ...baseReport, status: 'unsupported', bwrapVersion: readBwrapVersion(), cases: [] },
@@ -120,8 +125,11 @@ async function main() {
     const packInput = (
       /** @type {{ lockfileText?: string, artifacts?: typeof fixture.artifacts }} */ overrides = {},
     ) => nativePackInput(fixture, approved, LINUX_BWRAP_PROFILE, overrides);
-    const run = (/** @type {Record<string, string>} */ environment) =>
-      launchLinuxTier2(packInput(), { environment }).catch((error) => ({
+    const run = (
+      /** @type {Record<string, string>} */ environment,
+      /** @type {AbortSignal | undefined} */ signal = undefined,
+    ) =>
+      launchLinuxTier2(packInput(), { environment, signal }).catch((error) => ({
         status: 'error',
         exitCode: -1,
         signal: null,
@@ -129,6 +137,7 @@ async function main() {
         stderr: String(error),
         durationMs: 0,
         observedExit: false,
+        observedTreeExit: false,
       }));
     /** @type {Tier2CaseResult[]} */
     const cases = [];
@@ -206,6 +215,7 @@ async function main() {
       positive.status === 'exited' &&
       positive.exitCode === 0 &&
       positive.observedExit &&
+      positive.observedTreeExit &&
       positive.stdout.includes('NATIVE-ADDON-RAN') &&
       positive.stdout.includes(TIER2_GUEST_MARKER);
     cases.push(
@@ -322,17 +332,21 @@ async function main() {
       ),
     );
 
-    const killed = await run({ TIER2_PROBE: 'sleep' });
-    const childMatch = killed.stdout.match(/CHILD:(\d+)/);
-    const childPid = childMatch === null ? null : Number(childMatch[1]);
-    const childGone = childPid !== null && processAbsent(childPid);
+    const killed = await run({ TIER2_PROBE: 'sleep', TIER2_SLEEP_DEPTH: '2' });
+    const childMatches = [...killed.stdout.matchAll(/CHILD:(\d+) DEPTH:(\d+)/g)];
+    const childPids = childMatches.map((match) => Number(match[1]));
+    const childGone = childPids.length === 3 && childPids.every(processAbsent);
     const killOk =
-      killed.status === 'timeout' && childPid !== null && childGone && killed.observedExit;
+      killed.status === 'timeout' &&
+      childPids.length === 3 &&
+      childGone &&
+      killed.observedExit &&
+      killed.observedTreeExit;
     cases.push(
       result(
         'TIER2-KILL-TREE',
         killOk,
-        `status=${killed.status} child=${childPid ?? 'none'} childGone=${childGone} observed=${killed.observedExit}`,
+        `status=${killed.status} children=${JSON.stringify(childPids)} childGone=${childGone} observed=${killed.observedExit} tree=${killed.observedTreeExit}`,
       ),
     );
 
@@ -361,12 +375,60 @@ async function main() {
       ),
     );
 
-    const allPass = cases.length === 11 && cases.every((entry) => entry.status === 'pass');
+    const directMemory = runDirectNativeFixture(fixture, scratch, {
+      TIER2_PROBE: 'memory-tree',
+    });
+    const protectedMemory = await run({ TIER2_PROBE: 'memory-tree' });
+    const directMemoryOk =
+      directMemory.status === 0 && directMemory.stdout.includes('TREE-MEMORY-SUCCEEDED');
+    const protectedMemoryOk =
+      protectedMemory.exitCode !== 0 &&
+      protectedMemory.exitCode !== null &&
+      !protectedMemory.stdout.includes('TREE-MEMORY-SUCCEEDED') &&
+      protectedMemory.observedTreeExit;
+    cases.push(
+      result(
+        'TIER2-MEMORY-TREE',
+        directMemoryOk && protectedMemoryOk,
+        `directSuccess=${directMemoryOk} protectedExit=${protectedMemory.exitCode} succeeded=${protectedMemory.stdout.includes('TREE-MEMORY-SUCCEEDED')} tree=${protectedMemory.observedTreeExit}`,
+      ),
+    );
+
+    const cpu = await run({ TIER2_PROBE: 'cpu' });
+    const cpuOk =
+      cpu.exitCode !== 0 &&
+      cpu.exitCode !== null &&
+      cpu.stdout.includes('CPU-STARTED') &&
+      cpu.observedTreeExit;
+    cases.push(
+      result(
+        'TIER2-CPU-BUDGET',
+        cpuOk,
+        `status=${cpu.status} exit=${cpu.exitCode} started=${cpu.stdout.includes('CPU-STARTED')} tree=${cpu.observedTreeExit}`,
+      ),
+    );
+
+    const controller = new globalThis.AbortController();
+    const disposalTimer = setTimeout(() => controller.abort(), 100);
+    const disposed = await run({ TIER2_PROBE: 'sleep' }, controller.signal);
+    clearTimeout(disposalTimer);
+    const disposedOk =
+      disposed.status === 'disposed' && disposed.observedExit && disposed.observedTreeExit;
+    cases.push(
+      result(
+        'TIER2-DISPOSE-SIGNAL',
+        disposedOk,
+        `status=${disposed.status} observed=${disposed.observedExit} tree=${disposed.observedTreeExit}`,
+      ),
+    );
+
+    const allPass = cases.length === 14 && cases.every((entry) => entry.status === 'pass');
     return {
       report: {
         ...baseReport,
         status: allPass ? 'pass' : 'fail',
         bwrapVersion,
+        bwrapPackageRevision,
         rustVersion: fixture.rustVersion,
         pluginId: approved.summary.pluginId,
         pluginVersion: approved.summary.version,
