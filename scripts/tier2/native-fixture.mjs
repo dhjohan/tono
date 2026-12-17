@@ -56,8 +56,8 @@ export function prepareNativeFixture(scratch, pluginId) {
     capabilities: {
       tools: { register: ['native_echo'], allowOverrideBuiltins: false },
       limits: {
-        memoryBytes: 268435456,
-        initTimeoutMs: 10000,
+        memoryBytes: 536870912,
+        initTimeoutMs: 2000,
         callTimeoutMs: 10000,
         fuelPerCall: 50000000,
         maxInflightHostCalls: 4,

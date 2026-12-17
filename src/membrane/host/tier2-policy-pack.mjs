@@ -584,11 +584,14 @@ export function authorizeTier2Launch(pack) {
   }
   const memoryBytes = limits.memoryBytes;
   const timeoutMs = limits.callTimeoutMs;
+  const initTimeoutMs = limits.initTimeoutMs;
   if (
     typeof memoryBytes !== 'number' ||
     typeof timeoutMs !== 'number' ||
+    typeof initTimeoutMs !== 'number' ||
     !Number.isInteger(memoryBytes) ||
-    !Number.isInteger(timeoutMs)
+    !Number.isInteger(timeoutMs) ||
+    !Number.isInteger(initTimeoutMs)
   ) {
     throw policyFail('tier2 launch limits', 'must contain approved integer budgets', limits);
   }
@@ -603,7 +606,7 @@ export function authorizeTier2Launch(pack) {
       artifacts: pack.artifacts,
       memoryBytes,
       timeoutMs,
-      cpuSeconds: Math.max(1, Math.ceil(timeoutMs / 1000)),
+      cpuSeconds: Math.max(1, Math.ceil(initTimeoutMs / 1000)),
       sandboxProfile: pack.sandboxProfile,
       tier2PolicyDigest: pack.tier2PolicyDigest,
     })

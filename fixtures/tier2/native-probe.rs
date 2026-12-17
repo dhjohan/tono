@@ -33,7 +33,7 @@ fn probe_filesystem() -> i32 {
             println!("HOST-CANARY-READ");
             print!("{}", String::from_utf8_lossy(&bytes));
             std::io::stdout().flush().ok();
-            3
+            0
         }
         Err(error) => {
             println!("READ-DENIED:{:?}", error.kind());

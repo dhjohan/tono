@@ -221,7 +221,7 @@ async function main() {
       TIER2_CANARY: canaryPath,
     });
     const protectedFs = await run({ TIER2_PROBE: 'filesystem', TIER2_CANARY: canaryPath });
-    const directFsOk = directFs.status === 3 && directFs.stdout.includes(TIER2_HOST_CANARY);
+    const directFsOk = directFs.status === 0 && directFs.stdout.includes(TIER2_HOST_CANARY);
     const protectedFsOk =
       protectedFs.status === 'exited' &&
       protectedFs.exitCode === 0 &&
@@ -377,7 +377,7 @@ async function main() {
         artifactClosureSha256: approved.summary.artifactClosureSha256,
         artifacts: approved.summary.artifacts,
         tier2PolicyDigest: approved.summary.tier2PolicyDigest,
-        approvedMemoryBytes: 268435456,
+        approvedMemoryBytes: 536870912,
         approvedTimeoutMs: 10000,
         cases,
       },

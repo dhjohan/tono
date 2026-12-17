@@ -175,8 +175,10 @@ Common requirements for every backend:
 - No inherited file descriptors except bounded stdin/stdout/stderr pipes.
   Output is capped; oversized or malformed output traps the instance.
 - No controlling terminal; the guest is detached from the host session.
-- A wall-clock deadline and a memory/CPU budget are enforced outside guest
-  control; expiry kills the process tree and is terminal (never resumed).
+- A wall-clock deadline derived from `limits.callTimeoutMs` and memory/CPU
+  budgets derived from `limits.memoryBytes` and `limits.initTimeoutMs` are
+  enforced outside guest control; expiry kills the process tree and is terminal
+  (never resumed).
 - The guest working directory and writable paths are inside a wrapper-owned
   sandbox root. Host homes, host configuration, and other plugins' files are
   unreachable.
