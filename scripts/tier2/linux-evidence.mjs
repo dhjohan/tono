@@ -140,6 +140,7 @@ async function main() {
         observedTreeExit: false,
         cgroupPeakMemoryBytes: 0,
         cgroupPeakProcesses: 0,
+        cgroupProcessIds: [],
       }));
     /** @type {Tier2CaseResult[]} */
     const cases = [];
@@ -343,7 +344,10 @@ async function main() {
       directHelper.stdout.includes('HELPER-STARTED') && directHelper.stdout.includes('GRANDCHILD:');
     const childMatches = [...killed.stdout.matchAll(/(?:CHILD|GRANDCHILD):(\d+)(?: DEPTH:\d+)?/g)];
     const childPids = childMatches.map((match) => Number(match[1]));
-    const childGone = childPids.length === 2 && childPids.every(processAbsent);
+    const childGone =
+      childPids.length === 2 &&
+      killed.cgroupProcessIds.length >= 2 &&
+      killed.cgroupProcessIds.every(processAbsent);
     const killOk =
       directHelperOk &&
       killed.status === 'timeout' &&

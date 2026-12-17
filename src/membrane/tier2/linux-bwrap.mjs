@@ -24,7 +24,7 @@ import {
   disposeLinuxCgroup,
   killLinuxCgroup,
   linuxCgroupMemoryCurrent,
-  linuxCgroupProcessCount,
+  linuxCgroupProcessIds,
 } from './linux-cgroup.mjs';
 import { buildLinuxSeccompFilter } from './seccomp-filter.mjs';
 
@@ -63,6 +63,7 @@ export const RUNTIME_MOUNT = '/runtime/node';
  * @property {boolean} observedTreeExit
  * @property {number} cgroupPeakMemoryBytes
  * @property {number} cgroupPeakProcesses
+ * @property {number[]} cgroupProcessIds
  */
 
 /**
@@ -315,13 +316,19 @@ async function runLinuxBwrap(authorization, options = {}, host = {}) {
     const stderrChunks = [];
     let cgroupPeakMemoryBytes = 0;
     let cgroupPeakProcesses = 0;
+    /** @type {Set<number>} */
+    const cgroupProcessIds = new Set();
     /** @type {NodeJS.Timeout | undefined} */
     let samplingTimer;
     const sampleCgroup = () => {
       try {
         const currentBytes = linuxCgroupMemoryCurrent(cgroupPath);
         cgroupPeakMemoryBytes = Math.max(cgroupPeakMemoryBytes, currentBytes);
-        cgroupPeakProcesses = Math.max(cgroupPeakProcesses, linuxCgroupProcessCount(cgroupPath));
+        const processIds = linuxCgroupProcessIds(cgroupPath);
+        for (const processId of processIds) {
+          cgroupProcessIds.add(processId);
+        }
+        cgroupPeakProcesses = Math.max(cgroupPeakProcesses, processIds.length);
         if (currentBytes >= admitted.memoryBytes) {
           terminate('memory-limit');
           return;
@@ -447,6 +454,7 @@ async function runLinuxBwrap(authorization, options = {}, host = {}) {
       observedTreeExit: true,
       cgroupPeakMemoryBytes,
       cgroupPeakProcesses,
+      cgroupProcessIds: [...cgroupProcessIds],
     };
   } finally {
     try {
