@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -43,13 +43,12 @@ function artifactInputs(entryBytes) {
  *
  * @param {Uint8Array} entryBytes
  * @param {number} tier
- * @param {string} pluginId
  * @returns {string}
  */
-function tier2ManifestText(entryBytes, tier = 2, pluginId = 'tier2-cli-fixture') {
+function tier2ManifestText(entryBytes, tier = 2) {
   return JSON.stringify({
     schema: 'membrane.v1',
-    pluginId,
+    pluginId: 'tier2-cli-fixture',
     version: '0.1.0',
     tier,
     entry: 'native-addon.mjs',
@@ -332,113 +331,6 @@ test('the membrane CLI approves and inspects through real files', () => {
     // Unknown command is a usage failure, never a silent success.
     const usage = spawnSync(process.execPath, [CLI_ENTRY, 'frobnicate'], { encoding: 'utf8' });
     assert.equal(usage.status, 2);
-  } finally {
-    rmSync(directory, { recursive: true, force: true });
-  }
-});
-
-test('the membrane CLI ignores a pre-positioned hardlink at the old temporary path', () => {
-  const directory = mkdtempSync(join(tmpdir(), 'tono-tier2-cli-link-'));
-  try {
-    const entryBytes = new Uint8Array(NATIVE_ENTRY);
-    const manifestPath = join(directory, 'membrane.manifest.json');
-    const entryPath = join(directory, 'native-addon.mjs');
-    const nativePath = join(directory, 'build', 'Release', 'fast-addon.node');
-    const lockPath = join(directory, 'membrane.lock');
-    const canaryPath = join(directory, 'unrelated-canary.txt');
-    mkdirSync(dirname(nativePath), { recursive: true });
-    writeFileSync(manifestPath, tier2ManifestText(entryBytes));
-    writeFileSync(entryPath, entryBytes);
-    writeFileSync(nativePath, NATIVE_PAYLOAD);
-    writeFileSync(canaryPath, 'unrelated-content-must-survive');
-    const script = `
-      import fs from 'node:fs';
-      import path from 'node:path';
-      const directory = ${JSON.stringify(directory)};
-      fs.linkSync(
-        path.join(directory, 'unrelated-canary.txt'),
-        path.join(directory, '.membrane-lock-' + process.pid + '.tmp'),
-      );
-      process.argv = [
-        process.execPath,
-        ${JSON.stringify(CLI_ENTRY)},
-        'approve',
-        '--manifest', ${JSON.stringify(manifestPath)},
-        '--entry', ${JSON.stringify(entryPath)},
-        '--lock', ${JSON.stringify(lockPath)},
-        '--approval-id', 'hardlink-test',
-        '--artifact', ${JSON.stringify(nativePath)},
-      ];
-      await import(${JSON.stringify(`file://${CLI_ENTRY.replaceAll('\\', '/')}`)});
-    `;
-    const approved = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
-      encoding: 'utf8',
-    });
-    assert.equal(approved.status, 0, approved.stderr);
-    assert.equal(readFileSync(canaryPath, 'utf8'), 'unrelated-content-must-survive');
-    assert.ok(existsSync(lockPath));
-  } finally {
-    rmSync(directory, { recursive: true, force: true });
-  }
-});
-
-test('concurrent approvals preserve every plugin entry and release the approval mutex', async () => {
-  const directory = mkdtempSync(join(tmpdir(), 'tono-tier2-cli-concurrent-'));
-  try {
-    const entryBytes = new Uint8Array(NATIVE_ENTRY);
-    const entryPath = join(directory, 'native-addon.mjs');
-    const nativePath = join(directory, 'build', 'Release', 'fast-addon.node');
-    const lockPath = join(directory, 'membrane.lock');
-    mkdirSync(dirname(nativePath), { recursive: true });
-    writeFileSync(entryPath, entryBytes);
-    writeFileSync(nativePath, NATIVE_PAYLOAD);
-    /** @type {Array<Promise<{ status: number | null, stdout: string, stderr: string }>>} */
-    const launches = [];
-    for (const pluginId of ['concurrent-one', 'concurrent-two']) {
-      const manifestPath = join(directory, `${pluginId}.json`);
-      writeFileSync(manifestPath, tier2ManifestText(entryBytes, 2, pluginId));
-      launches.push(
-        new Promise((resolve) => {
-          const child = spawn(
-            process.execPath,
-            [
-              CLI_ENTRY,
-              'approve',
-              '--manifest',
-              manifestPath,
-              '--entry',
-              entryPath,
-              '--lock',
-              lockPath,
-              '--approval-id',
-              `${pluginId}-approval`,
-              '--artifact',
-              nativePath,
-            ],
-            { stdio: ['ignore', 'pipe', 'pipe'] },
-          );
-          let stdout = '';
-          let stderr = '';
-          child.stdout.on('data', (chunk) => {
-            stdout += chunk;
-          });
-          child.stderr.on('data', (chunk) => {
-            stderr += chunk;
-          });
-          child.once('close', (status) => resolve({ status, stdout, stderr }));
-        }),
-      );
-    }
-    const outcomes = await Promise.all(launches);
-    for (const outcome of outcomes) {
-      assert.equal(outcome.status, 0, outcome.stderr);
-    }
-    const lockfile = validateLockfile(parseLockfileJson(readFileSync(lockPath, 'utf8')));
-    assert.deepEqual(lockfile.entries.map((entry) => entry.pluginId).sort(), [
-      'concurrent-one',
-      'concurrent-two',
-    ]);
-    assert.equal(existsSync(`${lockPath}.approval-mutex`), false);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

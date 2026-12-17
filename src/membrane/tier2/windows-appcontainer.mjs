@@ -17,7 +17,6 @@ import {
   authorizeTier2Launch,
   createTier2PolicyPack,
 } from '../host/tier2-policy-pack.mjs';
-import { createTier2Lifecycle } from '../host/tier2-lifecycle.mjs';
 import { canonicalTier2Runtime, readTier2Environment, stageTier2Launch } from './launch-root.mjs';
 
 const DEFAULT_LAUNCHER = fileURLToPath(
@@ -58,14 +57,12 @@ function canonicalLauncher(executable) {
  * Run one authorized artifact closure under AppContainer.
  *
  * @param {unknown} authorization
- * @param {{ launcherPath?: string, environment?: Record<string, string>, inheritableCanaryPath?: string, lifecycle?: import('../host/tier2-lifecycle.mjs').Tier2LifecycleOptions }} [options]
+ * @param {{ launcherPath?: string, environment?: Record<string, string>, inheritableCanaryPath?: string }} [options]
  * @param {{ platform?: string, arch?: string }} [host]
  * @returns {Promise<WindowsTier2RunResult>}
  */
 export async function runWindowsAppContainer(authorization, options = {}, host = {}) {
   const admitted = assertTier2LaunchAuthorization(authorization, 'win32');
-  const lifecycle = createTier2Lifecycle(options.lifecycle);
-  lifecycle?.consentGranted(admitted);
   const platform = host.platform ?? process.platform;
   const arch = host.arch ?? process.arch;
   if (platform !== 'win32' || arch !== 'x64') {
@@ -111,74 +108,55 @@ export async function runWindowsAppContainer(authorization, options = {}, host =
       staged.entryPath,
     );
 
-    const child = childProcess.spawn(launcherPath, args, {
-      stdio: ['ignore', 'pipe', 'pipe'],
-      env: {},
-      shell: false,
-      windowsHide: true,
-    });
-    let observed = false;
-    try {
-      lifecycle?.processStarted(admitted);
-      const result = await new Promise((resolve, reject) => {
-        /** @type {Buffer[]} */
-        const stdoutChunks = [];
-        /** @type {Buffer[]} */
-        const stderrChunks = [];
-        let retainedBytes = 0;
-        /**
-         * @param {Buffer} chunk
-         * @param {Buffer[]} chunks
-         */
-        function collect(chunk, chunks) {
-          retainedBytes += chunk.length;
-          if (retainedBytes <= MAX_OUTPUT_BYTES * 2) {
-            chunks.push(chunk);
-          } else {
-            child.kill();
-          }
+    return await new Promise((resolve, reject) => {
+      const child = childProcess.spawn(launcherPath, args, {
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: {},
+        shell: false,
+        windowsHide: true,
+      });
+      /** @type {Buffer[]} */
+      const stdoutChunks = [];
+      /** @type {Buffer[]} */
+      const stderrChunks = [];
+      let retainedBytes = 0;
+      /**
+       * @param {Buffer} chunk
+       * @param {Buffer[]} chunks
+       */
+      function collect(chunk, chunks) {
+        retainedBytes += chunk.length;
+        if (retainedBytes <= MAX_OUTPUT_BYTES * 2) {
+          chunks.push(chunk);
+        } else {
+          child.kill();
         }
-        child.stdout?.on('data', (/** @type {Buffer} */ chunk) => collect(chunk, stdoutChunks));
-        child.stderr?.on('data', (/** @type {Buffer} */ chunk) => collect(chunk, stderrChunks));
-        child.once('error', reject);
-        child.once('close', (exitCode, signal) => {
-          observed = true;
-          /** @type {WindowsTier2RunResult['status']} */
-          let status = exitCode === 124 ? 'timeout' : exitCode === 125 ? 'output-limit' : 'exited';
-          let stdout = '';
-          let stderr = '';
-          try {
-            stdout = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(stdoutChunks));
-            stderr = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(stderrChunks));
-          } catch {
-            status = 'malformed-output';
-          }
-          resolve({
-            status,
-            exitCode,
-            signal,
-            stdout,
-            stderr,
-            durationMs: Date.now() - startedAt,
-            observedExit: true,
-          });
+      }
+      child.stdout?.on('data', (/** @type {Buffer} */ chunk) => collect(chunk, stdoutChunks));
+      child.stderr?.on('data', (/** @type {Buffer} */ chunk) => collect(chunk, stderrChunks));
+      child.once('error', reject);
+      child.once('close', (exitCode, signal) => {
+        /** @type {WindowsTier2RunResult['status']} */
+        let status = exitCode === 124 ? 'timeout' : exitCode === 125 ? 'output-limit' : 'exited';
+        let stdout = '';
+        let stderr = '';
+        try {
+          stdout = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(stdoutChunks));
+          stderr = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(stderrChunks));
+        } catch {
+          status = 'malformed-output';
+        }
+        resolve({
+          status,
+          exitCode,
+          signal,
+          stdout,
+          stderr,
+          durationMs: Date.now() - startedAt,
+          observedExit: true,
         });
       });
-      lifecycle?.processStopped(admitted, result.status);
-      return result;
-    } catch (error) {
-      if (!observed) {
-        child.kill();
-        await new Promise((resolve) => {
-          const timer = setTimeout(resolve, 5000);
-          child.once('close', () => {
-            clearTimeout(timer);
-            resolve(undefined);
-          });
-        });
-      }
-      throw error;
-    }
+    });
   } finally {
     staged.cleanup();
   }
@@ -189,7 +167,7 @@ export async function runWindowsAppContainer(authorization, options = {}, host =
  * throw before the launcher path is resolved or any subprocess is spawned.
  *
  * @param {Parameters<typeof createTier2PolicyPack>[0]} packInput
- * @param {{ launcherPath?: string, environment?: Record<string, string>, inheritableCanaryPath?: string, lifecycle?: import('../host/tier2-lifecycle.mjs').Tier2LifecycleOptions }} [options]
+ * @param {{ launcherPath?: string, environment?: Record<string, string>, inheritableCanaryPath?: string }} [options]
  * @param {{ platform?: string, arch?: string }} [host]
  * @returns {Promise<WindowsTier2RunResult>}
  */

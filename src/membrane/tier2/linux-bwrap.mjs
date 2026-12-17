@@ -18,7 +18,6 @@ import {
   authorizeTier2Launch,
   createTier2PolicyPack,
 } from '../host/tier2-policy-pack.mjs';
-import { createTier2Lifecycle } from '../host/tier2-lifecycle.mjs';
 import { canonicalTier2Runtime, readTier2Environment, stageTier2Launch } from './launch-root.mjs';
 import {
   createLinuxCgroup,
@@ -40,7 +39,6 @@ export const RUNTIME_MOUNT = '/runtime/node';
  * @typedef {Object} LinuxBwrapRunOptions
  * @property {Record<string, string>} [environment] explicit wrapper allowlisted env
  * @property {AbortSignal} [signal] wrapper-initiated terminal disposal
- * @property {import('../host/tier2-lifecycle.mjs').Tier2LifecycleOptions} [lifecycle]
  */
 
 /**
@@ -263,8 +261,6 @@ export function buildLinuxCgroupShellArgs(cgroupPath, bwrapArgs) {
  */
 async function runLinuxBwrap(authorization, options = {}, host = {}) {
   const admitted = assertTier2LaunchAuthorization(authorization, 'linux');
-  const lifecycle = createTier2Lifecycle(options.lifecycle);
-  lifecycle?.consentGranted(admitted);
   const platform = host.platform ?? process.platform;
   const arch = host.arch ?? process.arch;
   if (platform !== 'linux' || arch !== 'x64') {
@@ -412,7 +408,6 @@ async function runLinuxBwrap(authorization, options = {}, host = {}) {
         reject(backgroundError);
       }, admitted.timeoutMs + 5000);
     });
-    lifecycle?.processStarted(admitted);
     const completion = await Promise.race([completionPromise, watchdogFailure]).finally(() => {
       clearTimeout(timer);
       if (watchdog !== undefined) {
@@ -448,7 +443,6 @@ async function runLinuxBwrap(authorization, options = {}, host = {}) {
     }
     await disposeLinuxCgroup(cgroupPath);
     cgroup = null;
-    lifecycle?.processStopped(admitted, status);
     return {
       status,
       exitCode: /** @type {number | null} */ (completion.code),

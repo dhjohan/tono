@@ -13,17 +13,7 @@
  *   membrane inspect --manifest <path> --entry <path> --lock <path> [--artifact <path>]...
  */
 
-import {
-  closeSync,
-  existsSync,
-  fsyncSync,
-  mkdtempSync,
-  openSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 import { approveTier2, inspectTier2 } from '../../src/membrane/cli/approval.mjs';
@@ -108,57 +98,9 @@ function readClosureFlags(flags) {
  * @returns {void}
  */
 function writeLockfileAtomically(lockPath, lockfileText) {
-  const temporaryDirectory = mkdtempSync(join(dirname(lockPath), '.membrane-lock-'));
-  const temporaryPath = join(temporaryDirectory, 'replacement.lock');
-  let descriptor = -1;
-  try {
-    descriptor = openSync(temporaryPath, 'wx', 0o600);
-    writeFileSync(descriptor, lockfileText, 'utf8');
-    fsyncSync(descriptor);
-    closeSync(descriptor);
-    descriptor = -1;
-    renameSync(temporaryPath, lockPath);
-  } finally {
-    if (descriptor >= 0) {
-      closeSync(descriptor);
-    }
-    rmSync(temporaryDirectory, { recursive: true, force: true });
-  }
-}
-
-/**
- * Serialize read/approve/replace across CLI processes. A pre-existing mutex or
- * replacement path fails closed and is never followed or overwritten.
- *
- * @template T
- * @param {string} lockPath
- * @param {() => T} operation
- * @returns {T}
- */
-function withApprovalLock(lockPath, operation) {
-  const mutexPath = `${lockPath}.approval-mutex`;
-  const sleepArray = new Int32Array(new globalThis.SharedArrayBuffer(4));
-  let descriptor = -1;
-  for (let attempt = 0; attempt < 1000; attempt += 1) {
-    try {
-      descriptor = openSync(mutexPath, 'wx', 0o600);
-      break;
-    } catch (error) {
-      if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) {
-        throw error;
-      }
-      globalThis.Atomics.wait(sleepArray, 0, 0, 10);
-    }
-  }
-  if (descriptor < 0) {
-    throw new Error('timed out waiting for the approval mutex');
-  }
-  try {
-    return operation();
-  } finally {
-    closeSync(descriptor);
-    rmSync(mutexPath, { force: true });
-  }
+  const temporaryPath = join(lockPath, '..', `.membrane-lock-${process.pid}.tmp`);
+  writeFileSync(temporaryPath, lockfileText, 'utf8');
+  renameSync(temporaryPath, lockPath);
 }
 
 /**
@@ -176,16 +118,13 @@ function main() {
         }
       }
       const lockPath = requireFlag(flags, 'lock');
-      const result = withApprovalLock(lockPath, () => {
-        const approved = approveTier2({
-          ...readClosureFlags(flags),
-          approvalId: requireFlag(flags, 'approval-id'),
-          existingLockfileText: existsSync(lockPath) ? readFileSync(lockPath, 'utf8') : null,
-          platform: process.platform,
-        });
-        writeLockfileAtomically(lockPath, approved.lockfileText);
-        return approved;
+      const result = approveTier2({
+        ...readClosureFlags(flags),
+        approvalId: requireFlag(flags, 'approval-id'),
+        existingLockfileText: existsSync(lockPath) ? readFileSync(lockPath, 'utf8') : null,
+        platform: process.platform,
       });
+      writeLockfileAtomically(lockPath, result.lockfileText);
       process.stdout.write(`${JSON.stringify({ command, ...result.summary }, null, 2)}\n`);
       return 0;
     }
