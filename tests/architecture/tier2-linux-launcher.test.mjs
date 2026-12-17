@@ -39,6 +39,7 @@ test('the Linux Tier 2 launcher pins bubblewrap and unshares every namespace cla
 
 test('the seccomp filter is default-deny and excludes namespace creation', () => {
   assert.match(seccomp, /SECCOMP_RET_ERRNO_EPERM = 0x00050001/);
+  assert.match(seccomp, /SECCOMP_DATA_ARG0_LOW_OFFSET = 16/);
   assert.match(seccomp, /SECCOMP_RET_ALLOW = 0x7fff0000/);
   assert.match(seccomp, /AUDIT_ARCH_X86_64 = 0xc000003e/);
   // 272 = unshare, 308 = setns: namespace creation must stay denied.

@@ -186,7 +186,7 @@ const SECCOMP_DATA_NR_OFFSET = 0;
 /** Offset of `arch` in `struct seccomp_data`. */
 const SECCOMP_DATA_ARCH_OFFSET = 4;
 /** Offset of the low 32 bits of argument zero in `struct seccomp_data`. */
-const SECCOMP_DATA_ARG0_LOW_OFFSET = 8;
+const SECCOMP_DATA_ARG0_LOW_OFFSET = 16;
 /** Every namespace-creation bit accepted by `clone`; any one denies the call. */
 const CLONE_NAMESPACE_FLAGS = 0x7e020000;
 const CLONE_SYSCALL = 56;
