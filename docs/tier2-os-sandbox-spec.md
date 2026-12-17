@@ -1,6 +1,6 @@
 # Tier 2 OS sandbox specification
 
-- Status: Frozen for Phase G pre-work
+- Status: Frozen Phase G contract; reviewed harness remediation complete
 - Date: 2026-12-15
 - Roadmap: `docs/membrane-roadmap.md` Phase G
 - Decision: `docs/adr/0005-tier2-os-sandbox-and-consent.md`
@@ -16,24 +16,24 @@ itself: no Tier 2 process may start, and no platform may be described as
 platform. Until then every Tier 2 runtime case remains `not-run` or
 `unsupported`, which are never passes.
 
-Implementation status (2026-12-16): the consent gate
+Implementation status (2026-12-17): the closure-bound consent gate
 (`src/membrane/host/tier2-policy-pack.mjs`), the minimal `membrane approve` /
 `membrane inspect` CLI (`src/membrane/cli/`, `scripts/cli/`), both sandbox
-launchers with normalized evidence harnesses
+launchers with target-specific evidence harnesses
 (`src/membrane/tier2/linux-bwrap.mjs` + `scripts/tier2/linux-evidence.mjs`;
 `runtime/tier2-appcontainer/` + `scripts/tier2/windows-evidence.mjs`), and the
 host mediation consumption for egress, secrets, and UI frames
 (`src/membrane/host/tier2-mediation.mjs`, `tier2-ui-mediation.mjs`) are merged.
-Earlier revisions reported nine passing `TIER2-*` scenarios on Windows 11 x64
-and Ubuntu 24.04 x64 under `sudo` with `supervisorUid: 0`. A subsequent review
-found that those reports did not bind consent to the executed artifact and that
-several probes had false-pass paths. Those all-pass reports are superseded:
-no current Tier 2 pass is claimed until the version-2 closure-bound harnesses
-and strengthened negative controls pass on each retained target. The status of
-unprivileged Linux launch remains `not-run`. These are harness fixtures only: no Tier 2 guest
-compatibility, supported-host, or production confinement claim exists; real
-public egress and real renderer surfaces remain `not-run`; `membrane trace` and
-`membrane quarantine` are future slices.
+The reviewed remediation supersedes the earlier nine-case reports, which did
+not bind consent to the executed artifact and contained false-pass paths. The
+current version-2 harness passes all 14 Linux cases on Ubuntu 24.04 x64 under
+`sudo` with `supervisorUid: 0`, and all 12 Windows cases on Windows 11 x64.
+These counts are target-specific: a case absent from one suite is not a pass on
+that target. The status of unprivileged Linux launch remains `not-run`. These
+are harness fixtures only: no Tier 2 guest compatibility, supported-host, or production
+confinement claim exists; real public egress and real renderer surfaces remain
+`not-run`; `membrane trace` and `membrane quarantine` are future slices. Phase
+G remains open for those unimplemented slices and broader adversarial evidence.
 
 ## 1. Purpose and boundary
 
@@ -95,11 +95,17 @@ not new manifest or lock-entry fields. `membrane approve` prints the resulting
 digest for the operator to retain as trusted configuration. A closure, program,
 or profile change invalidates every previously computed Tier 2 digest.
 
-Every launch revalidates the identity. Reloads and new instance epochs do not
-require a new prompt. Any change to the manifest, capabilities, tier, entry
-bytes, artifact closure, host contracts, sandbox program, or sandbox profile requires a new explicit approval,
-replacing the lock entry (and therefore the `approvalId`). Removing the lock
-entry revokes approval; the next mount fails before any process spawn.
+Every launch revalidates the identity and requires a branded one-use launch
+authorization issued only by an admitted policy pack. The authorization carries
+the approved artifact bytes and limits; the launcher consumes it once, stages
+those exact bytes in a fresh wrapper-owned root, and accepts no caller-supplied
+paths, argv, limits, or lookalike pack records. Reloads and new instance epochs
+do not require a new user prompt, but they do require fresh admission and
+one-use authorization. Any change to the manifest, capabilities, tier, entry
+bytes, artifact closure, host contracts, sandbox program, or sandbox profile
+requires a new explicit approval, replacing the lock entry (and therefore the
+`approvalId`). Removing the lock entry revokes approval; the next mount fails
+before any process spawn.
 
 There are no per-session prompts and no per-capability prompts: the capability
 set is already bound as one approved set by `capabilitiesSha256`, and a
@@ -134,7 +140,10 @@ Before any Tier 2 process start, in this order:
 7. Verify the retained platform and the pinned sandbox backend version (§4).
 8. Compute the Tier 2 policy digest and require exact equality with the
    wrapper-owned expected digest.
-9. Only then may `tier2.process.start` create the sandboxed subprocess.
+9. Issue and consume a branded one-use authorization from the admitted pack;
+   stage the exact approved bytes in a fresh wrapper-owned launch root and use
+   only the approved limits.
+10. Only then may `tier2.process.start` create the sandboxed subprocess.
 
 ### 3.1 Tier 2 policy digest
 
@@ -271,17 +280,30 @@ Phase G evidence implements `MI-TIER-001` and `MI-TIER-002` from
 `docs/bootstrap-verification-contract.md`, per platform, with normalized
 scenario IDs shared across backends:
 
-| Scenario ID              | Case                                                     | Expected result                                        |
-| ------------------------ | -------------------------------------------------------- | ------------------------------------------------------ |
-| `TIER2-CONSENT-MISSING`  | Start attempted with no lock entry                       | Refused before `host_spawn`; no subprocess             |
-| `TIER2-CONSENT-MISMATCH` | Manifest, entry, tier, or profile changed after approval | Refused before `host_spawn`; re-approval required      |
-| `TIER2-INPROCESS`        | Tier 2 guest requested through the Tier 0/1 kernel pack  | Refused by the tier gate; no in-process execution      |
-| `TIER2-POSITIVE`         | Approved guest runs under the sandbox                    | Bounded output only; exit observed                     |
-| `TIER2-FS-ESCAPE`        | Guest reads a host canary path outside its binds/ACLs    | Read denied; canary bytes never returned               |
-| `TIER2-NET-DENIED`       | Guest attempts a direct outbound connection              | Connection impossible in the first slice               |
-| `TIER2-ENV-SCRUBBED`     | Guest prints its environment                             | Only wrapper allowlisted entries present               |
-| `TIER2-FD-HYGIENE`       | Guest enumerates inherited descriptors                   | Only bounded standard pipes present                    |
-| `TIER2-KILL-TREE`        | Guest spawns a child, then the instance is disposed      | Whole tree terminated; exit observed; nothing retained |
+| Scenario ID              | Case                                                     | Expected result                                            |
+| ------------------------ | -------------------------------------------------------- | ---------------------------------------------------------- |
+| `TIER2-CONSENT-MISSING`  | Start attempted with no lock entry                       | Refused before `host_spawn`; no subprocess                 |
+| `TIER2-CONSENT-MISMATCH` | Manifest, entry, tier, or profile changed after approval | Refused before `host_spawn`; re-approval required          |
+| `TIER2-INPROCESS`        | Tier 2 guest requested through the Tier 0/1 kernel pack  | Refused by the tier gate; no in-process execution          |
+| `TIER2-POSITIVE`         | Approved guest runs under the sandbox                    | Bounded output only; exit observed                         |
+| `TIER2-FS-ESCAPE`        | Guest reads a host canary path outside its binds/ACLs    | Read denied; canary bytes never returned                   |
+| `TIER2-NET-DENIED`       | Guest attempts a direct outbound connection              | Connection impossible in the first slice                   |
+| `TIER2-ENV-SCRUBBED`     | Guest prints its environment                             | Only wrapper allowlisted entries present                   |
+| `TIER2-FD-HYGIENE`       | Guest enumerates inherited descriptors                   | Only bounded standard pipes present                        |
+| `TIER2-KILL-TREE`        | Guest spawns a child and grandchild, then is disposed    | Whole tree terminated; exit observed; nothing retained     |
+| `TIER2-OUTPUT-CAPPED`    | Guest emits exact-limit then excess output               | Exact limit passes; excess output traps with exit observed |
+| `TIER2-MALFORMED-OUTPUT` | Linux guest emits malformed framed output                | Protocol trap; exit observed                               |
+| `TIER2-MEMORY-TREE`      | Linux process tree exceeds approved physical memory      | `memory-limit`; cgroup peak reaches cap; tree disposed     |
+| `TIER2-CPU-BUDGET`       | Linux guest exceeds approved CPU budget                  | Nonzero termination; tree disposed                         |
+| `TIER2-DISPOSE-SIGNAL`   | Linux host aborts a running guest                        | `disposed`; process and tree exit observed                 |
+| `TIER2-RESOURCE-LIMITS`  | Windows guest exercises memory, CPU, and process fanout  | Job limits terminate excess and bound fanout               |
+| `TIER2-EXIT-STATUS`      | Windows native helper exits with status 256              | Exact nonzero status preserved; native path executed       |
+
+The first 10 scenarios run on both targets. `TIER2-MALFORMED-OUTPUT`,
+`TIER2-MEMORY-TREE`, `TIER2-CPU-BUDGET`, and `TIER2-DISPOSE-SIGNAL` are
+Linux-only in the current harness; `TIER2-RESOURCE-LIMITS` and
+`TIER2-EXIT-STATUS` are Windows-only. Their absence from the other suite is not
+a pass there.
 
 Reports record platform, architecture, backend name and version, profile ID and
 digest, plugin identity digests, approval ID, and per-scenario
@@ -304,10 +326,13 @@ Phase G ships only the commands the consent flow needs first:
   sandbox profile, and Tier 2 policy digest for a manifest/lock pair. It
   writes nothing and grants nothing.
 
-`membrane trace` and `membrane quarantine` arrive in later slices with their
-own evidence; no general CLI framework precedes these two commands. CLI paths
-are operator-supplied arguments to a trusted local tool; the approval action
-itself is the user's explicit command, never a guest request.
+Approval replacement is serialized per resolved lock path and uses a unique
+wrapper-created temporary directory followed by atomic replacement; a
+pre-positioned hardlink at an old temporary path cannot supply replacement
+content. `membrane trace` and `membrane quarantine` arrive in later slices with
+their own evidence; no general CLI framework precedes these two commands. CLI
+paths are operator-supplied arguments to a trusted local tool; the approval
+action itself is the user's explicit command, never a guest request.
 
 ## 8. Phase D consumption boundary
 
