@@ -24,6 +24,7 @@ import {
   createLinuxCgroup,
   disposeLinuxCgroup,
   killLinuxCgroup,
+  linuxCgroupCpuStat,
   linuxCgroupMemoryCurrent,
   linuxCgroupProcessIds,
 } from './linux-cgroup.mjs';
@@ -75,6 +76,7 @@ export const RUNTIME_MOUNT = '/runtime/node';
  * @property {number} cgroupPeakMemoryBytes
  * @property {number} cgroupPeakProcesses
  * @property {number[]} cgroupProcessIds
+ * @property {import('./linux-cgroup.mjs').LinuxCgroupCpuStat | null} cgroupCpuStat
  */
 
 /**
@@ -485,6 +487,14 @@ async function runLinuxBwrap(authorization, options = {}, host = {}) {
       status = 'malformed-output';
       terminate('disposed');
     }
+    let cgroupCpuStat = null;
+    try {
+      cgroupCpuStat = linuxCgroupCpuStat(cgroupPath);
+    } catch {
+      // CpuStat is evidence, not a control; a read failure is reported as
+      // absent rather than invented, and the evidence harness fails closed.
+      cgroupCpuStat = null;
+    }
     await disposeLinuxCgroup(cgroupPath);
     cgroup = null;
     lifecycle?.processStopped(admitted, status);
@@ -500,6 +510,7 @@ async function runLinuxBwrap(authorization, options = {}, host = {}) {
       cgroupPeakMemoryBytes,
       cgroupPeakProcesses,
       cgroupProcessIds: [...cgroupProcessIds],
+      cgroupCpuStat,
     };
   } finally {
     try {

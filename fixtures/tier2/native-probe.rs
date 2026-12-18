@@ -433,15 +433,51 @@ fn probe_output() -> i32 {
         .and_then(|value| value.parse::<usize>().ok())
         .unwrap_or(0);
     let chunk = [b'x'; 8192];
-    let mut remaining = count;
-    while remaining > 0 {
-        let length = remaining.min(chunk.len());
-        if std::io::stdout().write_all(&chunk[..length]).is_err() {
-            return 0;
+    let stream = environment("TIER2_OUTPUT_STREAM").unwrap_or_else(|| "stdout".to_owned());
+    match stream.as_str() {
+        "stdout" => {
+            let mut remaining = count;
+            while remaining > 0 {
+                let length = remaining.min(chunk.len());
+                if std::io::stdout().write_all(&chunk[..length]).is_err() {
+                    return 0;
+                }
+                remaining -= length;
+            }
+            std::io::stdout().flush().ok();
         }
-        remaining -= length;
+        "stderr" => {
+            let mut remaining = count;
+            while remaining > 0 {
+                let length = remaining.min(chunk.len());
+                if std::io::stderr().write_all(&chunk[..length]).is_err() {
+                    return 0;
+                }
+                remaining -= length;
+            }
+            std::io::stderr().flush().ok();
+        }
+        "both" => {
+            let mut remaining = count;
+            let mut use_stdout = true;
+            while remaining > 0 {
+                let length = remaining.min(chunk.len());
+                let result = if use_stdout {
+                    std::io::stdout().write_all(&chunk[..length])
+                } else {
+                    std::io::stderr().write_all(&chunk[..length])
+                };
+                if result.is_err() {
+                    return 0;
+                }
+                remaining -= length;
+                use_stdout = !use_stdout;
+            }
+            std::io::stdout().flush().ok();
+            std::io::stderr().flush().ok();
+        }
+        _ => return 98,
     }
-    std::io::stdout().flush().ok();
     0
 }
 
@@ -456,6 +492,24 @@ fn probe_exit_status() -> i32 {
 fn probe_malformed_output() -> i32 {
     std::io::stdout().write_all(&[0xf0, 0x28, 0x8c, 0x28]).ok();
     std::io::stdout().flush().ok();
+    0
+}
+
+#[cfg(target_os = "linux")]
+fn probe_seccomp() -> i32 {
+    let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+    let mode = status
+        .lines()
+        .find(|line| line.starts_with("Seccomp:"))
+        .and_then(|line| line.split_whitespace().nth(1))
+        .unwrap_or("missing")
+        .to_owned();
+    let target: std::net::SocketAddr = "127.0.0.1:9".parse().expect("literal address");
+    let denial = match std::net::TcpStream::connect_timeout(&target, std::time::Duration::from_millis(50)) {
+        Ok(_) => "CONNECTED".to_owned(),
+        Err(error) => format!("{:?}", error.kind()),
+    };
+    println!("SECCOMP-MODE:{mode} DENY:{denial}");
     0
 }
 
@@ -477,6 +531,8 @@ fn run_probe() -> i32 {
         Some("output") => probe_output(),
         Some("exit-status") => probe_exit_status(),
         Some("malformed-output") => probe_malformed_output(),
+        #[cfg(target_os = "linux")]
+        Some("seccomp") => probe_seccomp(),
         _ => {
             println!("NATIVE-PROBE-FAILED:unknown-probe");
             98

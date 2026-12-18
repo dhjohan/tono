@@ -66,6 +66,7 @@ test('the Linux harness covers every normalized Tier 2 scenario and stays honest
     'TIER2-ENV-SCRUBBED',
     'TIER2-FD-HYGIENE',
     'TIER2-KILL-TREE',
+    'TIER2-SECCOMP-ACTIVE',
   ]) {
     assert.ok(harness.includes(caseId), `harness missing ${caseId}`);
   }

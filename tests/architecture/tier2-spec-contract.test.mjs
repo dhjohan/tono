@@ -54,6 +54,7 @@ test('Tier 2 evidence cases stay bound to the frozen MI-TIER cases', () => {
     'TIER2-ENV-SCRUBBED',
     'TIER2-FD-HYGIENE',
     'TIER2-KILL-TREE',
+    'TIER2-SECCOMP-ACTIVE',
   ]) {
     assert.ok(spec.includes(scenarioId), `Tier 2 spec missing ${scenarioId}`);
   }
