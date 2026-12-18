@@ -371,39 +371,52 @@ async function main() {
     // Exact-allowlist: mirrors SYSTEM_ENV_KEYS in the Rust launcher plus the
     // wrapper-owned redirects and the single harness-provided TIER2_PROBE.
     // Anything else present in the guest environment fails the case.
-    const allowedEnvironmentKeys = new Set([
-      'ALLUSERSPROFILE',
-      'CommonProgramFiles',
-      'CommonProgramFiles(x86)',
-      'CommonProgramW6432',
-      'ComSpec',
-      'NUMBER_OF_PROCESSORS',
-      'OS',
-      'PATHEXT',
-      'PROCESSOR_ARCHITECTURE',
-      'PROCESSOR_IDENTIFIER',
-      'PROCESSOR_LEVEL',
-      'PROCESSOR_REVISION',
-      'ProgramData',
-      'ProgramFiles',
-      'ProgramFiles(x86)',
-      'ProgramW6432',
-      'PATH',
-      'SystemDrive',
-      'SystemRoot',
-      'TEMP',
-      'TMP',
-      'windir',
-      'USERPROFILE',
-      'APPDATA',
-      'LOCALAPPDATA',
-      'PUBLIC',
-      'TIER2_PROBE',
-    ]);
-    const foreignEnvironmentKeys = keys.filter((key) => !allowedEnvironmentKeys.has(key));
+    // Windows environment variable names are case-insensitive (the Rust
+    // launcher uses eq_ignore_ascii_case), and the guest reports the names
+    // with whatever casing the host environment block carries, so the
+    // comparison is normalized to upper case on both sides.
+    const allowedEnvironmentKeys = new Set(
+      [
+        'ALLUSERSPROFILE',
+        'CommonProgramFiles',
+        'CommonProgramFiles(x86)',
+        'CommonProgramW6432',
+        'ComSpec',
+        'NUMBER_OF_PROCESSORS',
+        'OS',
+        'PATHEXT',
+        'PROCESSOR_ARCHITECTURE',
+        'PROCESSOR_IDENTIFIER',
+        'PROCESSOR_LEVEL',
+        'PROCESSOR_REVISION',
+        'ProgramData',
+        'ProgramFiles',
+        'ProgramFiles(x86)',
+        'ProgramW6432',
+        'PATH',
+        'SystemDrive',
+        'SystemRoot',
+        'TEMP',
+        'TMP',
+        'windir',
+        'USERPROFILE',
+        'APPDATA',
+        'LOCALAPPDATA',
+        'PUBLIC',
+        'TIER2_PROBE',
+      ].map((key) => key.toUpperCase()),
+    );
+    const foreignEnvironmentKeys = keys.filter(
+      (key) => !allowedEnvironmentKeys.has(key.toUpperCase()),
+    );
+    const sandboxRedirectKeys = new Set(
+      ['USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'PUBLIC', 'TEMP', 'TMP'].map((key) =>
+        key.toUpperCase(),
+      ),
+    );
     const sandboxPathValuesSafe = lines.every((line) => {
       const key = line.slice(0, line.indexOf('='));
-      if (!['USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'PUBLIC', 'TEMP', 'TMP'].includes(key)) {
+      if (!sandboxRedirectKeys.has(key.toUpperCase())) {
         return true;
       }
       const value = line.slice(line.indexOf('=') + 1);
@@ -413,7 +426,7 @@ async function main() {
       environment.status === 'exited' &&
       environment.exitCode === 0 &&
       lines.length > 0 &&
-      keys.includes('TIER2_PROBE') &&
+      keys.some((key) => key.toUpperCase() === 'TIER2_PROBE') &&
       foreignEnvironmentKeys.length === 0 &&
       !environment.stdout.includes(TIER2_HOST_CANARY) &&
       sandboxPathValuesSafe;

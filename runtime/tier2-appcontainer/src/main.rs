@@ -1552,6 +1552,39 @@ enum Observation {
     OutputLimit,
 }
 
+/// Forced exit code when the run did not close naturally.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum ForcedExit {
+    None,
+    OutputLimit,
+    Timeout,
+}
+
+/// Derive the reported disposition and forced exit code from the monitor's
+/// observation and the output collector's final state. The byte cap can trip
+/// after the monitor loop returns: a guest that exits just before the cap is
+/// observed leaves `output.exceeded` set only by the post-exit drain. The
+/// disposition and the exit code therefore come from one shared predicate and
+/// can never disagree about how the run closed. Output-limit takes precedence
+/// over timeout, matching the legacy exit-code contract (125 before 124).
+///
+/// Callers must not invoke this while the monitor itself failed: an `Err`
+/// observation aborts the run before any control evidence is written.
+fn close_disposition(
+    observation: &Result<Observation, String>,
+    output_exceeded: bool,
+) -> (&'static str, ForcedExit) {
+    let output_limit_hit = output_exceeded || matches!(observation, Ok(Observation::OutputLimit));
+    let timed_out = matches!(observation, Ok(Observation::TimedOut));
+    if output_limit_hit {
+        ("output-limit", ForcedExit::OutputLimit)
+    } else if timed_out {
+        ("timeout", ForcedExit::Timeout)
+    } else {
+        ("natural", ForcedExit::None)
+    }
+}
+
 fn monitor_process(
     process: Handle,
     stdout: Handle,
@@ -1844,20 +1877,20 @@ fn run_confined(cfg: &RunConfig, paths: &ResolvedPaths, sid: *mut c_void) -> Res
         return Err(errors.join("; "));
     }
     let accounting = accounting.map_err(|error| error.clone())?;
-    let disposition = match observation {
-        Ok(Observation::OutputLimit) => "output-limit",
-        Ok(Observation::TimedOut) => "timeout",
-        _ => "natural",
-    };
-    let final_exit: u32 = if output.exceeded || matches!(observation, Ok(Observation::OutputLimit))
-    {
-        eprintln!("__TIER2_OUTPUT_LIMIT__");
-        125
-    } else if matches!(observation, Ok(Observation::TimedOut)) {
-        eprintln!("__TIER2_TIMEOUT__");
-        124
-    } else {
-        exit_status.ok_or_else(|| "missing guest exit status".to_owned())?
+    // Disposition and exit code derive from one shared predicate (see
+    // close_disposition): the control evidence and the process exit can never
+    // disagree about how the run closed.
+    let (disposition, forced_exit) = close_disposition(&observation, output.exceeded);
+    let final_exit: u32 = match forced_exit {
+        ForcedExit::OutputLimit => {
+            eprintln!("__TIER2_OUTPUT_LIMIT__");
+            125
+        }
+        ForcedExit::Timeout => {
+            eprintln!("__TIER2_TIMEOUT__");
+            124
+        }
+        ForcedExit::None => exit_status.ok_or_else(|| "missing guest exit status".to_owned())?,
     };
     write_control_file(
         cfg.control_file.as_deref().map(std::path::Path::new),
@@ -2634,6 +2667,35 @@ mod tests {
     }
 
     #[test]
+    fn close_disposition_locksteps_output_cap_and_observation() {
+        // Cap tripped during monitoring: the observation already reports it.
+        assert_eq!(
+            close_disposition(&Ok(Observation::OutputLimit), false),
+            ("output-limit", ForcedExit::OutputLimit)
+        );
+        // Cap tripped only in the post-exit drain: the disposition must still
+        // report output-limit and force 125, never disagree with the exit code.
+        // This is the regression the TIER2-OUTPUT-CAPPED case caught.
+        assert_eq!(
+            close_disposition(&Ok(Observation::NaturalExit), true),
+            ("output-limit", ForcedExit::OutputLimit)
+        );
+        // Output-limit takes precedence over timeout (legacy 125 before 124).
+        assert_eq!(
+            close_disposition(&Ok(Observation::TimedOut), true),
+            ("output-limit", ForcedExit::OutputLimit)
+        );
+        assert_eq!(
+            close_disposition(&Ok(Observation::TimedOut), false),
+            ("timeout", ForcedExit::Timeout)
+        );
+        assert_eq!(
+            close_disposition(&Ok(Observation::NaturalExit), false),
+            ("natural", ForcedExit::None)
+        );
+    }
+
+    #[test]
     fn control_file_validation_rejects_bad_paths() {
         assert!(validate_control_file("").is_err());
         assert!(validate_control_file("relative\\path.json").is_err());
@@ -2664,7 +2726,8 @@ mod tests {
             "{\"disposition\":\"natural\",\"exitCode\":7,\"peakJobMemoryBytes\":2,\"peakProcessMemoryBytes\":1,\"totalUserTime100ns\":3,\"totalKernelTime100ns\":4,\"totalProcesses\":5,\"totalTerminatedProcesses\":6,\"profileDeleted\":true}\n"
         );
         assert!(
-            write_control_file(Some(Path::new(&validated)), "natural", 7, &accounting, true).is_err(),
+            write_control_file(Some(Path::new(&validated)), "natural", 7, &accounting, true)
+                .is_err(),
             "control file must not be rewritten once created"
         );
         let _ = std::fs::remove_dir_all(&dir);
