@@ -381,6 +381,7 @@ async function main() {
     // libuv implements pipes as Unix socketpairs, so the standard streams are
     // `socket:[...]` — sockets are only permitted on fds 0-2; anywhere else a
     // socket would indicate a live channel out of the sandbox.
+    /** @param {{ fd: number, target: string }} entry */
     const containedTarget = (entry) => {
       const { fd, target } = entry;
       if (/^(pipe|anon_inode):\[/.test(target)) {
