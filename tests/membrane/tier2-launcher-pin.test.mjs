@@ -20,56 +20,76 @@ import {
 } from '../../src/membrane/tier2/launcher-pin.mjs';
 import { runWindowsAppContainer } from '../../src/membrane/tier2/windows-appcontainer.mjs';
 
+/**
+ * Stage a throwaway launcher binary and a matching v2 pin file. Returns paths
+ * for the mocked spawn; the fake exe is never executed.
+ */
 function fixture() {
   const dir = mkdtempSync(join(tmpdir(), 'tono-tier2-pin-test-'));
   const exe = join(dir, 'launcher.exe');
   const bytes = Buffer.from('pinned-launcher-bytes');
   writeFileSync(exe, bytes);
-  const digest = createHash('sha256').update(bytes).digest('hex');
   const pinPath = join(dir, 'pin.json');
   const pin = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     algorithm: 'sha256',
-    build: {
-      package: 'tono-tier2-appcontainer',
-      profile: 'dev',
-      rustToolchain: '1.100.1',
-      rustflags: ['-C', 'link-args=/Brepro'],
-      target: 'x86_64-pc-windows-msvc',
-    },
-    sha256: digest,
+    accepted: [
+      {
+        sha256: createHash('sha256').update(bytes).digest('hex'),
+        environment: 'test fixture',
+      },
+    ],
   };
   writeFileSync(pinPath, JSON.stringify(pin));
   return { exe, pin, pinPath, bytes };
 }
 
-test('readLauncherPin returns the pinned digest for a valid pin file', () => {
+test('readLauncherPin returns the pinned digests for a valid pin file', () => {
   const { pin, pinPath } = fixture();
   const parsed = readLauncherPin(pinPath);
-  assert.equal(parsed.sha256, pin.sha256);
-  assert.equal(parsed.build.rustToolchain, '1.100.1');
+  assert.equal(parsed.accepted.length, 1);
+  assert.equal(parsed.accepted[0].sha256, pin.accepted[0].sha256);
+  assert.equal(parsed.accepted[0].environment, 'test fixture');
 });
 
 test('readLauncherPin rejects malformed pins', () => {
   const dir = mkdtempSync(join(tmpdir(), 'tono-tier2-pin-bad-'));
+  const validEntry = { sha256: 'a'.repeat(64), environment: 'test fixture' };
   const cases = [
     ['not json', 'not json'],
     ['array', '[]'],
     [
-      'wrong schema',
-      JSON.stringify({ schemaVersion: 2, algorithm: 'sha256', sha256: 'a'.repeat(64), build: {} }),
+      'old schema',
+      JSON.stringify({ schemaVersion: 1, algorithm: 'sha256', sha256: 'a'.repeat(64) }),
     ],
     [
       'wrong algorithm',
-      JSON.stringify({ schemaVersion: 1, algorithm: 'sha1', sha256: 'a'.repeat(64), build: {} }),
+      JSON.stringify({ schemaVersion: 2, algorithm: 'sha1', accepted: [validEntry] }),
     ],
+    ['empty accepted set', JSON.stringify({ schemaVersion: 2, algorithm: 'sha256', accepted: [] })],
     [
       'short digest',
-      JSON.stringify({ schemaVersion: 1, algorithm: 'sha256', sha256: 'abcd', build: {} }),
+      JSON.stringify({
+        schemaVersion: 2,
+        algorithm: 'sha256',
+        accepted: [{ sha256: 'abcd', environment: 'test fixture' }],
+      }),
     ],
     [
-      'missing build',
-      JSON.stringify({ schemaVersion: 1, algorithm: 'sha256', sha256: 'a'.repeat(64) }),
+      'missing environment',
+      JSON.stringify({
+        schemaVersion: 2,
+        algorithm: 'sha256',
+        accepted: [{ sha256: 'a'.repeat(64) }],
+      }),
+    ],
+    [
+      'duplicate digests',
+      JSON.stringify({
+        schemaVersion: 2,
+        algorithm: 'sha256',
+        accepted: [validEntry, { ...validEntry, environment: 'second fixture' }],
+      }),
     ],
   ];
   for (const [name, contents] of cases) {
@@ -81,7 +101,23 @@ test('readLauncherPin rejects malformed pins', () => {
 
 test('verifyLauncherExecutable accepts the matching binary and returns the digest', () => {
   const { exe, pin, pinPath } = fixture();
-  assert.equal(verifyLauncherExecutable(exe, pinPath), pin.sha256);
+  assert.equal(verifyLauncherExecutable(exe, pinPath), pin.accepted[0].sha256);
+});
+
+test('verifyLauncherExecutable accepts any audited build in the pin', () => {
+  const { pinPath } = fixture();
+  const current = JSON.parse(readFileSync(pinPath, 'utf8'));
+  const other = createHash('sha256').update(Buffer.from('other audited build')).digest('hex');
+  writeFileSync(
+    pinPath,
+    JSON.stringify({
+      ...current,
+      accepted: [...current.accepted, { sha256: other, environment: 'second audited build' }],
+    }),
+  );
+  const otherExe = join(mkdtempSync(join(tmpdir(), 'tono-tier2-pin-other-')), 'other.exe');
+  writeFileSync(otherExe, Buffer.from('other audited build'));
+  assert.equal(verifyLauncherExecutable(otherExe, pinPath), other);
 });
 
 test('verifyLauncherExecutable rejects a tampered binary before spawn', () => {

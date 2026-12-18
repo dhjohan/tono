@@ -76,16 +76,11 @@ function fakeLauncherPin() {
   writeFileSync(
     pinPath,
     JSON.stringify({
-      schemaVersion: 1,
+      schemaVersion: 2,
       algorithm: 'sha256',
-      build: {
-        package: 'tono-tier2-appcontainer',
-        profile: 'dev',
-        rustToolchain: '1.100.1',
-        rustflags: ['-C', 'link-args=/Brepro'],
-        target: 'x86_64-pc-windows-msvc',
-      },
-      sha256: createHash('sha256').update(bytes).digest('hex'),
+      accepted: [
+        { sha256: createHash('sha256').update(bytes).digest('hex'), environment: 'test fixture' },
+      ],
     }),
   );
   return { exe, pinPath };

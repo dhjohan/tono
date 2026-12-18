@@ -40,5 +40,5 @@ if (!existsSync(launcherPath)) {
 const pin = readLauncherPin(pinPath);
 const digest = verifyLauncherExecutable(launcherPath, pinPath);
 process.stdout.write(
-  `verify-launcher-pin: ok (sha256 ${digest}, rust ${pin.build.rustToolchain}, ${pin.build.target})\n`,
+  `verify-launcher-pin: ok (sha256 ${digest}; ${pin.accepted.length} audited build pin(s) on file)\n`,
 );

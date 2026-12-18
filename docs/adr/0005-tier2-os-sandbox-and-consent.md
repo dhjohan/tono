@@ -111,14 +111,18 @@ profile, but not the executable that `child_process.spawn` actually starts, and
 that both harnesses trusted their configured target rather than verifying it.
 The remediation, in force from this date:
 
-- The launcher binary is bound by SHA-256 pin in
-  `runtime/tier2-appcontainer/launcher.sha256.json`. The pin is produced by an
-  audited, byte-reproducible build (pinned Rust 1.100.1, `/Brepro` linker flag
-  via `.cargo/config.toml`; verified identical across build paths). The launcher
-  verifies the pinned digest pre-spawn on every launch and refuses to spawn on
-  mismatch. CI re-verifies the freshly built binary on every run
-  (`scripts/tier2/verify-launcher-pin.mjs`); re-pinning is an explicit,
-  audited `scripts/tier2/pin-launcher-digest.mjs` step.
+- The launcher binary is bound by SHA-256 pins in
+  `runtime/tier2-appcontainer/launcher.sha256.json`. Builds are
+  byte-reproducible per environment (pinned Rust 1.100.1, `/Brepro` via
+  `.cargo/config.toml`; verified identical across build paths on one machine),
+  but different toolchain environments (developer MSVC vs the GitHub
+  windows-latest image) can emit different bytes, so the pin records one
+  audited digest per environment rather than one universal digest. The
+  launcher verifies the pre-spawn digest on every launch and refuses to spawn
+  on mismatch. CI re-verifies the freshly built binary on every run
+  (`scripts/tier2/verify-launcher-pin.mjs`); adding an environment is an
+  explicit, audited `scripts/tier2/pin-launcher-digest.mjs --environment
+<label>` step.
 - The Windows evidence harness now records `targetClass:
 windows-server-2025-x64` only when the registry reports Windows Server 2025
   with build >= 26100; any other target reports `unsupported`. Windows 11 x64

@@ -250,13 +250,17 @@ Permission denied`) except in combination with network-namespace unshare,
   `Windows Server 2025`; the harness refuses to record pass evidence on any
   other product or build below 26100 (`unsupported`, not `pass`).
 - The launcher executable itself is bound, not only its sources: the exact
-  bytes passed to `child_process.spawn` must match the SHA-256 pin in
-  `runtime/tier2-appcontainer/launcher.sha256.json`, built deterministically
-  with the pinned Rust toolchain and `/Brepro` (`.cargo/config.toml`) and
-  verified pre-spawn on every launch. A mismatch fails closed before any
-  subprocess exists. Re-pinning is an explicit, audited step
-  (`node scripts/tier2/pin-launcher-digest.mjs`); CI re-verifies the built
-  launcher on every run (`node scripts/tier2/verify-launcher-pin.mjs`).
+  bytes passed to `child_process.spawn` must match one of the audited SHA-256
+  digests in `runtime/tier2-appcontainer/launcher.sha256.json`. Builds are
+  byte-reproducible per environment (pinned Rust toolchain, `/Brepro` via
+  `.cargo/config.toml`; verified identical across build paths on one machine),
+  but different toolchain environments (e.g. a developer MSVC vs the GitHub
+  windows-latest image) can emit different bytes, so the pin records one
+  audited digest per environment rather than one universal digest. A mismatch
+  fails closed before any subprocess exists. Adding an environment requires an
+  audited `node scripts/tier2/pin-launcher-digest.mjs --environment <label>`
+  step; CI re-verifies the built launcher on every run
+  (`node scripts/tier2/verify-launcher-pin.mjs`).
 - Target provenance is enforced, not recorded: on Linux, evidence is only
   accepted when `/etc/os-release` reports Ubuntu 24.04; on Windows, only when
   the registry reports Windows Server 2025 with build >= 26100. Anything else
