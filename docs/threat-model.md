@@ -124,10 +124,20 @@ Rules:
 The previously unnamed “preemption-trap concern” has now been checked against the exact
 upstream advisories for the selected runtime. The material CPU advisory is
 `GHSA-pv4f-cfmc-gph7` (fuel-metering LICM amplification), fixed in Wasmtime `51.0.1`; that
-patched stable release is selected and pinned by ADR 0004. The trap-destroy rule remains
+patched stable release was selected and pinned by ADR 0004. The trap-destroy rule remains
 required for every trap regardless of cause. The unpatched prerelease line and any older
 release are not accepted. This verification is a dependency precondition, not confinement
 evidence.
+
+On 2026-12-17 three further upstream advisories were published against the `51.0.x` line —
+`GHSA-gcf4-4grr-pjg8` (nested Wasm entry on an async fiber), `GHSA-pjcp-54pf-p75p` (Winch
+table-operation stack-pointer desynchronisation), and `GHSA-2fwf-9c8x-wc25` (cross-thread GC
+stack-root omission) — all fixed in Wasmtime `51.0.2`. None of the three impact conditions
+applies to this embedding: the daemon compiles only core Wasm with Cranelift (no component
+model, no Winch, no async fibers, default stack configuration), and its only auxiliary
+thread holds an `Engine` clone and a completion flag, never a `Store`/`Caller`. The pin was
+nonetheless bumped to `51.0.2` under the ADR 0004 amendment, which records the full reviewed
+exposure analysis; kernel-harness evidence was re-run on the retained matrix for the new pin.
 
 The Phase E harness now records passing CPU, memory, crash-disposal, and cross-kernel parity
 cases for checked-in fixtures on Ubuntu 24.04 x64 and the Windows x64 CI environment under

@@ -1,7 +1,7 @@
 # Membrane Wasmtime daemon
 
 One process per kernel-harness guest. The daemon executes an approved `.mjs` guest inside
-the pinned `quickjs-wasi` WASI reactor under Wasmtime `51.0.1`.
+the pinned `quickjs-wasi` WASI reactor under Wasmtime `51.0.2`.
 
 The daemon:
 

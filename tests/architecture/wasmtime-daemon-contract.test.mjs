@@ -29,12 +29,12 @@ const workflow = readFileSync(
 const gitignore = readFileSync(new URL('../../.gitignore', import.meta.url), 'utf8');
 
 test('the Wasmtime daemon pins Wasmtime, Rust, and the QuickJS-WASI reactor exactly', () => {
-  assert.match(cargoToml, /wasmtime\s*=\s*\{ version = "=51\.0\.1"/);
+  assert.match(cargoToml, /wasmtime\s*=\s*\{ version = "=51\.0\.2"/);
   assert.match(cargoToml, /serde_json = "=1\.0\.157"/);
   assert.match(cargoToml, /sha2 = "=0\.11\.3"/);
   assert.doesNotMatch(cargoToml, /wasmtime-wasi/);
   assert.match(rustToolchain, /channel = "1\.100\.1"/);
-  assert.match(cargoLock, /name = "wasmtime"\nversion = "51\.0\.1"/);
+  assert.match(cargoLock, /name = "wasmtime"\nversion = "51\.0\.2"/);
   assert.equal(packageJson.dependencies['quickjs-wasi'], '3.7.1');
   assert.equal(packageJson.scripts['kernel:wasmtime'], 'node scripts/kernel/wasmtime-evidence.mjs');
   assert.match(backendSource, /4dc2ff0d041a35fa89e2b08158c4fd4b625aafd134a297eb8da33a99f776ee21/);

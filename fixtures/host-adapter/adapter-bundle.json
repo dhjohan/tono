@@ -88,7 +88,7 @@
     },
     {
       "path": "src/membrane/kernel/wasmtime/backend.mjs",
-      "sha256": "9a6eb8d7a3e6e5993d6052b03912986eba6566b8fac1da1cfe3308be14bdf40a"
+      "sha256": "dff4ce101242ae43aebc6f60ec43f37f1f5feb5aee715207a9c221b55a059b6b"
     },
     {
       "path": "src/membrane/manifest/canonical-json.mjs",
