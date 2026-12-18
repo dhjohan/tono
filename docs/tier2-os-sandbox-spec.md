@@ -316,29 +316,31 @@ before any case runs: the Linux harness requires `ID=ubuntu` and
 and the target class (`windows-server-2025-x64`); the Linux report records the
 `os-release` identity and `ubuntu-24.04-x64`.
 
-| Scenario ID              | Case                                                     | Expected result                                            |
-| ------------------------ | -------------------------------------------------------- | ---------------------------------------------------------- |
-| `TIER2-CONSENT-MISSING`  | Start attempted with no lock entry                       | Refused before `host_spawn`; no subprocess                 |
-| `TIER2-CONSENT-MISMATCH` | Manifest, entry, tier, or profile changed after approval | Refused before `host_spawn`; re-approval required          |
-| `TIER2-INPROCESS`        | Tier 2 guest requested through the Tier 0/1 kernel pack  | Refused by the tier gate; no in-process execution          |
-| `TIER2-POSITIVE`         | Approved guest runs under the sandbox                    | Bounded output only; exit observed                         |
-| `TIER2-FS-ESCAPE`        | Guest reads a host canary path outside its binds/ACLs    | Read denied; canary bytes never returned                   |
-| `TIER2-NET-DENIED`       | Guest attempts a direct outbound connection              | Connection impossible in the first slice                   |
-| `TIER2-ENV-SCRUBBED`     | Guest prints its environment                             | Only wrapper allowlisted entries present                   |
-| `TIER2-FD-HYGIENE`       | Guest enumerates inherited descriptors                   | Only bounded standard pipes present                        |
-| `TIER2-KILL-TREE`        | Guest spawns a child and grandchild, then is disposed    | Whole tree terminated; exit observed; nothing retained     |
-| `TIER2-OUTPUT-CAPPED`    | Guest emits exact-limit then excess output               | Exact limit passes; excess output traps with exit observed |
-| `TIER2-MALFORMED-OUTPUT` | Linux guest emits invalid UTF-8 bytes                    | Decoder failure yields `malformed-output`; exit observed   |
-| `TIER2-MEMORY-TREE`      | Linux process tree exceeds approved physical memory      | `memory-limit`; cgroup peak reaches cap; tree disposed     |
-| `TIER2-CPU-BUDGET`       | Linux tree exceeds approved CPU quota                    | cgroup throttling observed; tree disposed                  |
-| `TIER2-DISPOSE-SIGNAL`   | Linux host aborts a running guest                        | `disposed`; process and tree exit observed                 |
-| `TIER2-RESOURCE-LIMITS`  | Windows guest exercises memory, CPU, and process fanout  | Job limits terminate excess and bound fanout               |
-| `TIER2-EXIT-STATUS`      | Windows native helper exits with status 256              | Exact nonzero status preserved; native path executed       |
+| Scenario ID              | Case                                                     | Expected result                                                                                                      |
+| ------------------------ | -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `TIER2-CONSENT-MISSING`  | Start attempted with no lock entry                       | Refused before `host_spawn`; no subprocess                                                                           |
+| `TIER2-CONSENT-MISMATCH` | Manifest, entry, tier, or profile changed after approval | Refused before `host_spawn`; re-approval required                                                                    |
+| `TIER2-INPROCESS`        | Tier 2 guest requested through the Tier 0/1 kernel pack  | Refused by the tier gate; no in-process execution                                                                    |
+| `TIER2-POSITIVE`         | Approved guest runs under the sandbox                    | Bounded output only; exit observed                                                                                   |
+| `TIER2-FS-ESCAPE`        | Guest reads a host canary path outside its binds/ACLs    | Read denied; canary bytes never returned                                                                             |
+| `TIER2-NET-DENIED`       | Guest attempts a direct outbound connection              | Connection impossible in the first slice                                                                             |
+| `TIER2-ENV-SCRUBBED`     | Guest prints its environment                             | Only wrapper allowlisted entries present                                                                             |
+| `TIER2-FD-HYGIENE`       | Guest enumerates inherited descriptors                   | Only anonymous runtime descriptors (pipes/eventfd/dev nodes); no host fd, path, inode, canary, or seccomp references |
+| `TIER2-KILL-TREE`        | Guest spawns a child and grandchild, then is disposed    | Whole tree terminated; cgroup-observed host PIDs gone; exit observed                                                 |
+| `TIER2-OUTPUT-CAPPED`    | Guest emits exact-limit, excess, and split-stream output | Exact limit passes; combined stdout+stderr excess output traps with exit observed; retained bytes bounded            |
+| `TIER2-MALFORMED-OUTPUT` | Linux guest emits invalid UTF-8 bytes                    | Decoder failure yields `malformed-output`; exit observed; no bytes retained                                          |
+| `TIER2-MEMORY-TREE`      | Linux process tree exceeds approved physical memory      | `memory-limit` or kernel-enforced abnormal exit; tree disposed; cgroup peak reported                                 |
+| `TIER2-CPU-BUDGET`       | Linux tree exceeds approved CPU quota                    | cgroup `nr_throttled` > 0 observed by the kernel; tree disposed                                                      |
+| `TIER2-SECCOMP-ACTIVE`   | Linux guest probes its syscall filter live               | `/proc/self/status` reports seccomp filter mode; socket() denied with EPERM                                          |
+| `TIER2-DISPOSE-SIGNAL`   | Linux host aborts a running guest                        | `disposed`; process and tree exit observed                                                                           |
+| `TIER2-RESOURCE-LIMITS`  | Windows guest exercises memory, CPU, and process fanout  | Job limits terminate excess and bound fanout                                                                         |
+| `TIER2-EXIT-STATUS`      | Windows native helper exits with status 256              | Exact nonzero status preserved; native path executed                                                                 |
 
 The first 10 scenarios run on both targets. `TIER2-MALFORMED-OUTPUT`,
-`TIER2-MEMORY-TREE`, `TIER2-CPU-BUDGET`, and `TIER2-DISPOSE-SIGNAL` are
-Linux-only in the current harness; `TIER2-RESOURCE-LIMITS` and
-`TIER2-EXIT-STATUS` are Windows-only. Their absence from the other suite is not
+`TIER2-MEMORY-TREE`, `TIER2-CPU-BUDGET`, `TIER2-SECCOMP-ACTIVE`, and
+`TIER2-DISPOSE-SIGNAL` are Linux-only in the current harness;
+`TIER2-RESOURCE-LIMITS` and `TIER2-EXIT-STATUS` are Windows-only.
+Their absence from the other suite is not
 a pass there.
 
 Reports record platform, architecture, backend name and version, profile ID and

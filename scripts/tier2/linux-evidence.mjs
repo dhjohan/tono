@@ -185,6 +185,7 @@ async function main() {
         cgroupPeakMemoryBytes: 0,
         cgroupPeakProcesses: 0,
         cgroupProcessIds: [],
+        cgroupCpuStat: null,
       }));
     /** @type {Tier2CaseResult[]} */
     const cases = [];
@@ -331,6 +332,20 @@ async function main() {
     }
     cases.push(result('TIER2-NET-DENIED', directNetOk && protectedNetOk, networkDetail));
 
+    const seccompProbe = await run({ TIER2_PROBE: 'seccomp' });
+    const seccompActive =
+      seccompProbe.status === 'exited' &&
+      seccompProbe.exitCode === 0 &&
+      seccompProbe.stdout.includes('SECCOMP-MODE:2') &&
+      seccompProbe.stdout.includes('DENY:PermissionDenied');
+    cases.push(
+      result(
+        'TIER2-SECCOMP-ACTIVE',
+        seccompActive,
+        `status=${seccompProbe.status} mode=${/SECCOMP-MODE:(\S+)/.exec(seccompProbe.stdout)?.[1] ?? 'missing'} deny=${/DENY:(\S+)/.exec(seccompProbe.stdout)?.[1] ?? 'missing'}`,
+      ),
+    );
+
     const environment = await run({ TIER2_PROBE: 'environment' });
     const environmentEntries = environment.stdout
       .split('\n')
@@ -357,41 +372,87 @@ async function main() {
 
     const directFd = runDirectNativeFixture(fixture, scratch, { TIER2_PROBE: 'descriptors' });
     const protectedFd = await run({ TIER2_PROBE: 'descriptors' });
-    const directDescriptors = descriptorEntries(directFd.stdout);
     const protectedDescriptors = descriptorEntries(protectedFd.stdout);
-    const directFdNumbers = new Set(directDescriptors.map((entry) => entry.fd));
     const standardFdsPresent = [0, 1, 2].every((fd) =>
       protectedDescriptors.some((entry) => entry.fd === fd),
     );
+    // Targets a conforming guest may legitimately hold: anonymous kernel
+    // objects, the sandbox's own tmpfs/procfs/dev nodes and its bind mounts.
+    // Anything else (host paths, the host scratch directory, canary or
+    // seccomp material) is a leak.
+    /** @param {string} target */
+    const containedTarget = (target) =>
+      /^(pipe|anon_inode):\[/.test(target) ||
+      /^\/dev\//.test(target) ||
+      /^\/proc\//.test(target) ||
+      /^\/(etc|usr|lib|lib64|guest|runtime|tmp)\//.test(target);
+    const foreignTargets = protectedDescriptors.filter((entry) => !containedTarget(entry.target));
+    const leakedScratch =
+      protectedFd.stdout.includes(scratch) ||
+      protectedFd.stdout.includes('host-canary') ||
+      protectedFd.stdout.includes('seccomp');
     const fdOk =
       directFd.status === 0 &&
       protectedFd.status === 'exited' &&
       protectedFd.exitCode === 0 &&
       standardFdsPresent &&
-      !protectedFd.stdout.includes('.seccomp') &&
-      !protectedFd.stdout.includes('host-canary') &&
-      protectedDescriptors.every((entry) => entry.fd < 3 || directFdNumbers.has(entry.fd));
+      foreignTargets.length === 0 &&
+      !leakedScratch;
     cases.push(
       result(
         'TIER2-FD-HYGIENE',
         fdOk,
-        `exit=${protectedFd.exitCode} standard=${standardFdsPresent} directFds=${directDescriptors.length} protectedFds=${protectedDescriptors.length} seccompLeaked=${protectedFd.stdout.includes('.seccomp')}`,
+        `exit=${protectedFd.exitCode} standard=${standardFdsPresent} protectedFds=${protectedDescriptors.length} foreignTargets=${JSON.stringify(
+          foreignTargets,
+        )} leakedScratch=${leakedScratch} targets=${JSON.stringify(protectedDescriptors.map((entry) => entry.target))}`,
       ),
     );
 
-    const directHelper = childProcess.spawnSync(join(scratch, 'native-probe-helper.node'), {
-      encoding: 'utf8',
-      timeout: 1000,
+    // detached: the helper and its /bin/sleep grandchild form one process
+    // group; kill the group afterwards so the direct baseline cannot leak
+    // 60-second sleepers onto the runner.
+    const directHelper = await new Promise((resolveHelper) => {
+      const child = childProcess.spawn(join(scratch, 'native-probe-helper.node'), {
+        detached: true,
+      });
+      let stdout = '';
+      let stderr = '';
+      child.stdout?.on('data', (chunk) => {
+        stdout += chunk;
+      });
+      child.stderr?.on('data', (chunk) => {
+        stderr += chunk;
+      });
+      const finish = () => {
+        try {
+          if (typeof child.pid === 'number') {
+            process.kill(-child.pid, 'SIGKILL');
+          }
+        } catch {
+          // The group is already gone; that is the desired end state.
+        }
+        resolveHelper({ stdout, stderr });
+      };
+      const timer = setTimeout(finish, 1000);
+      child.on('exit', () => {
+        clearTimeout(timer);
+        finish();
+      });
+      child.on('error', () => {
+        clearTimeout(timer);
+        finish();
+      });
     });
     const killed = await run({ TIER2_PROBE: 'sleep', TIER2_SLEEP_DEPTH: '2' });
     const directHelperOk =
       directHelper.stdout.includes('HELPER-STARTED') && directHelper.stdout.includes('GRANDCHILD:');
     const childMatches = [...killed.stdout.matchAll(/(?:CHILD|GRANDCHILD):(\d+)(?: DEPTH:\d+)?/g)];
     const childPids = childMatches.map((match) => Number(match[1]));
-    const childGone =
-      childPids.length === 2 &&
-      killed.cgroupProcessIds.length >= 2 &&
-      killed.cgroupProcessIds.every(processAbsent);
+    const observedTreePids = killed.cgroupProcessIds ?? [];
+    // The guest prints namespace-local PIDs; correlation happens on the host
+    // side: the sampler must have recorded the whole tree (supervisor, bwrap,
+    // guest, helper, sleep) and every recorded host PID must be gone by now.
+    const childGone = observedTreePids.length >= 4 && observedTreePids.every(processAbsent);
     const killOk =
       directHelperOk &&
       killed.status === 'timeout' &&
@@ -403,32 +464,53 @@ async function main() {
       result(
         'TIER2-KILL-TREE',
         killOk,
-        `status=${killed.status} children=${JSON.stringify(childPids)} childGone=${childGone} observed=${killed.observedExit} tree=${killed.observedTreeExit} directHelper=${directHelperOk} directOut=${JSON.stringify(directHelper.stdout.slice(0, 200))} directErr=${JSON.stringify(directHelper.stderr.slice(0, 200))} stdout=${JSON.stringify(killed.stdout.slice(0, 400))} stderr=${JSON.stringify(killed.stderr.slice(0, 400))}`,
+        `status=${killed.status} children=${JSON.stringify(childPids)} hostPids=${JSON.stringify(observedTreePids)} childGone=${childGone} observed=${killed.observedExit} tree=${killed.observedTreeExit} directHelper=${directHelperOk} directOut=${JSON.stringify(directHelper.stdout.slice(0, 200))} directErr=${JSON.stringify(directHelper.stderr.slice(0, 200))} stdout=${JSON.stringify(killed.stdout.slice(0, 400))} stderr=${JSON.stringify(killed.stderr.slice(0, 400))}`,
       ),
     );
 
     const exactOutput = await run({ TIER2_PROBE: 'output', TIER2_OUTPUT_BYTES: '65536' });
     const excessOutput = await run({ TIER2_PROBE: 'output', TIER2_OUTPUT_BYTES: '65537' });
+    const excessStderr = await run({
+      TIER2_PROBE: 'output',
+      TIER2_OUTPUT_BYTES: '65537',
+      TIER2_OUTPUT_STREAM: 'stderr',
+    });
+    const combinedOutput = await run({
+      TIER2_PROBE: 'output',
+      TIER2_OUTPUT_BYTES: '131072',
+      TIER2_OUTPUT_STREAM: 'both',
+    });
+    const combinedBytes = combinedOutput.stdout.length + combinedOutput.stderr.length;
     const outputOk =
       exactOutput.status === 'exited' &&
       exactOutput.exitCode === 0 &&
       exactOutput.stdout.length === 65536 &&
       excessOutput.status === 'output-limit' &&
-      excessOutput.observedExit;
+      excessOutput.observedExit &&
+      excessStderr.status === 'output-limit' &&
+      excessStderr.stderr.length === 65536 &&
+      combinedOutput.status === 'output-limit' &&
+      combinedOutput.observedExit &&
+      combinedBytes <= 65536;
     cases.push(
       result(
         'TIER2-OUTPUT-CAPPED',
         outputOk,
-        `exactStatus=${exactOutput.status} exactBytes=${exactOutput.stdout.length} excessStatus=${excessOutput.status} excessObserved=${excessOutput.observedExit}`,
+        `exactStatus=${exactOutput.status} exactBytes=${exactOutput.stdout.length} excessStatus=${excessOutput.status} excessBytes=${excessOutput.stdout.length} excessStderrStatus=${excessStderr.status} excessStderrBytes=${excessStderr.stderr.length} combinedStatus=${combinedOutput.status} combinedBytes=${combinedBytes}`,
       ),
     );
 
     const malformed = await run({ TIER2_PROBE: 'malformed-output' });
+    const malformedOk =
+      malformed.status === 'malformed-output' &&
+      malformed.observedExit &&
+      malformed.stdout === '' &&
+      malformed.stderr === '';
     cases.push(
       result(
         'TIER2-MALFORMED-OUTPUT',
-        malformed.status === 'malformed-output' && malformed.observedExit,
-        `status=${malformed.status} observed=${malformed.observedExit}`,
+        malformedOk,
+        `status=${malformed.status} observed=${malformed.observedExit} stdoutBytes=${malformed.stdout.length} stderrBytes=${malformed.stderr.length}`,
       ),
     );
 
@@ -463,16 +545,19 @@ async function main() {
     );
 
     const cpu = await run({ TIER2_PROBE: 'cpu' });
+    const cpuStat = cpu.cgroupCpuStat ?? null;
+    const cpuStatOk = cpuStat !== null && cpuStat.nrThrottled > 0 && cpuStat.throttledUsec > 0;
     const cpuOk =
       cpu.exitCode !== 0 &&
       cpu.exitCode !== null &&
       cpu.stdout.includes('CPU-STARTED') &&
-      cpu.observedTreeExit;
+      cpu.observedTreeExit &&
+      cpuStatOk;
     cases.push(
       result(
         'TIER2-CPU-BUDGET',
         cpuOk,
-        `status=${cpu.status} exit=${cpu.exitCode} started=${cpu.stdout.includes('CPU-STARTED')} tree=${cpu.observedTreeExit}`,
+        `status=${cpu.status} exit=${cpu.exitCode} started=${cpu.stdout.includes('CPU-STARTED')} tree=${cpu.observedTreeExit} nrThrottled=${cpuStat?.nrThrottled ?? 'unavailable'} throttledUsec=${cpuStat?.throttledUsec ?? 'unavailable'}`,
       ),
     );
 
@@ -490,7 +575,7 @@ async function main() {
       ),
     );
 
-    const allPass = cases.length === 14 && cases.every((entry) => entry.status === 'pass');
+    const allPass = cases.length === 15 && cases.every((entry) => entry.status === 'pass');
     return {
       report: {
         ...baseReport,
