@@ -1,16 +1,18 @@
 /**
  * Maintainer tool: record the digest of the locally built Windows Tier 2
- * launcher as an audited accepted build. CI re-verifies the built launcher on
- * every run; a mismatch means either the toolchain image changed or the
- * launcher source changed without an audited re-pin.
+ * launcher as the audited digest for this build environment. The pin keeps
+ * exactly one digest per named environment; re-running replaces this
+ * environment's entry instead of accumulating stale digests.
  *
  * Rebuild first with the pinned toolchain and flags (repo-local
  * .cargo/config.toml applies /Brepro automatically), then run:
  *
  *   node scripts/tier2/pin-launcher-digest.mjs --environment "<label>"
  *
- * Review the resulting diff like any other security-relevant change. Do not
- * add digests you did not personally build or audit.
+ * CI re-verifies the built launcher on every run; adding an environment or
+ * replacing a digest is a deliberate, audited step. Review the resulting diff
+ * like any other security-relevant change. Do not record digests you did not
+ * personally build or audit.
  */
 
 import { createHash } from 'node:crypto';
@@ -40,8 +42,9 @@ if (typeof environment !== 'string' || environment.trim().length === 0) {
   );
   process.exit(2);
 }
-
+const label = environment.trim();
 const digest = createHash('sha256').update(readFileSync(launcherPath)).digest('hex');
+
 let pin;
 try {
   pin = readLauncherPin(pinPath);
@@ -54,15 +57,21 @@ try {
   process.exit(1);
 }
 
-if (pin.accepted.some((entry) => entry.sha256 === digest)) {
-  process.stdout.write(`pin already accepts ${digest}; no change\n`);
-  process.exit(0);
+const accepted = [...pin.accepted];
+const existingIndex = accepted.findIndex((entry) => entry.environment === label);
+if (existingIndex >= 0) {
+  if (accepted[existingIndex].sha256 === digest) {
+    process.stdout.write(`pin already accepts ${digest} for "${label}"; no change\n`);
+    process.exit(0);
+  }
+  accepted[existingIndex] = { sha256: digest, environment: label };
+  process.stdout.write(`replaced digest for "${label}" with ${digest}\n`);
+} else {
+  accepted.push({ sha256: digest, environment: label });
+  process.stdout.write(`recorded ${digest} for "${label}"\n`);
 }
 
-const next = {
-  schemaVersion: 2,
-  algorithm: 'sha256',
-  accepted: [...pin.accepted, { sha256: digest, environment: environment.trim() }],
-};
-writeFileSync(pinPath, `${JSON.stringify(next, null, 2)}\n`);
-process.stdout.write(`recorded ${digest} for environment "${environment.trim()}"\n`);
+writeFileSync(
+  pinPath,
+  `${JSON.stringify({ schemaVersion: 2, algorithm: 'sha256', accepted }, null, 2)}\n`,
+);

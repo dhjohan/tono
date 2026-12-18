@@ -30,6 +30,12 @@ test('the Windows Tier 2 launcher is a dependency-free AppContainer boundary', (
   assert.match(launcher, /scrub_own_environment/);
   assert.match(launcher, /SYSTEM_ENV_KEYS/);
   assert.match(launcher, /TIER2_HOST_SENTINEL/);
+  assert.match(launcher, /DeleteAppContainerProfile/);
+  assert.match(launcher, /JOB_OBJECT_EXTENDED_LIMIT_INFORMATION/);
+  assert.match(launcher, /HRESULT_ALREADY_EXISTS/);
+  assert.match(launcher, /profileDeleted/);
+  assert.match(harness, /TIER2-PROFILE-CLEANUP/);
+  assert.match(harness, /profileDeleted/);
   // No fetched dependency: the crate binds OS APIs directly.
   assert.doesNotMatch(cargoToml, /^\[dependencies\]/m);
   assert.doesNotMatch(cargoToml, /windows\s*=/);
@@ -46,6 +52,7 @@ test('the Windows harness covers every normalized Tier 2 scenario', () => {
     'TIER2-ENV-SCRUBBED',
     'TIER2-FD-HYGIENE',
     'TIER2-KILL-TREE',
+    'TIER2-PROFILE-CLEANUP',
   ]) {
     assert.ok(harness.includes(caseId), `harness missing ${caseId}`);
   }

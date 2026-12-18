@@ -217,6 +217,9 @@ async function main() {
         stderr: String(error),
         durationMs: 0,
         observedExit: false,
+        launcherExecutableSha256: 'unavailable',
+        control: null,
+        controlError: error instanceof Error ? error.message : String(error),
       }));
     /** @type {Tier2CaseResult[]} */
     const cases = [];
@@ -365,34 +368,60 @@ async function main() {
     const environment = await run({ TIER2_PROBE: 'environment' });
     const lines = environment.stdout.split('\n').filter((line) => line.includes('='));
     const keys = lines.map((line) => line.slice(0, line.indexOf('=')));
-    const redirectedProfile = `\\Packages\\tono-tier2-${approved.summary.tier2PolicyDigest.slice(0, 16)}`;
-    const profilePathValuesSafe = lines.every((line) => {
-      const value = line.slice(line.indexOf('=') + 1);
-      if (!/[A-Za-z]:\\Users\\/i.test(value)) {
+    // Exact-allowlist: mirrors SYSTEM_ENV_KEYS in the Rust launcher plus the
+    // wrapper-owned redirects and the single harness-provided TIER2_PROBE.
+    // Anything else present in the guest environment fails the case.
+    const allowedEnvironmentKeys = new Set([
+      'ALLUSERSPROFILE',
+      'CommonProgramFiles',
+      'CommonProgramFiles(x86)',
+      'CommonProgramW6432',
+      'ComSpec',
+      'NUMBER_OF_PROCESSORS',
+      'OS',
+      'PATHEXT',
+      'PROCESSOR_ARCHITECTURE',
+      'PROCESSOR_IDENTIFIER',
+      'PROCESSOR_LEVEL',
+      'PROCESSOR_REVISION',
+      'ProgramData',
+      'ProgramFiles',
+      'ProgramFiles(x86)',
+      'ProgramW6432',
+      'PATH',
+      'SystemDrive',
+      'SystemRoot',
+      'TEMP',
+      'TMP',
+      'windir',
+      'USERPROFILE',
+      'APPDATA',
+      'LOCALAPPDATA',
+      'PUBLIC',
+      'TIER2_PROBE',
+    ]);
+    const foreignEnvironmentKeys = keys.filter((key) => !allowedEnvironmentKeys.has(key));
+    const sandboxPathValuesSafe = lines.every((line) => {
+      const key = line.slice(0, line.indexOf('='));
+      if (!['USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'PUBLIC', 'TEMP', 'TMP'].includes(key)) {
         return true;
       }
-      return value.includes('tono-tier2-launch-') || value.includes(redirectedProfile);
+      const value = line.slice(line.indexOf('=') + 1);
+      return value.includes('tono-tier2-');
     });
     const environmentOk =
       environment.status === 'exited' &&
       environment.exitCode === 0 &&
       lines.length > 0 &&
       keys.includes('TIER2_PROBE') &&
-      !keys.includes('TIER2_HOST_SENTINEL') &&
-      !keys.includes('USERNAME') &&
-      !keys.includes('COMPUTERNAME') &&
-      !keys.includes('LOGONSERVER') &&
-      !keys.includes('HOMEDRIVE') &&
-      !keys.includes('HOMEPATH') &&
-      !keys.includes('USERDOMAIN') &&
-      !keys.includes('USERDOMAIN_ROAMINGPROFILE') &&
+      foreignEnvironmentKeys.length === 0 &&
       !environment.stdout.includes(TIER2_HOST_CANARY) &&
-      profilePathValuesSafe;
+      sandboxPathValuesSafe;
     cases.push(
       result(
         'TIER2-ENV-SCRUBBED',
         environmentOk,
-        `exit=${environment.exitCode} keys=${JSON.stringify(keys)} hostPathLeak=${!profilePathValuesSafe}`,
+        `exit=${environment.exitCode} keys=${JSON.stringify(keys)} foreignKeys=${JSON.stringify(foreignEnvironmentKeys)} sandboxPaths=${sandboxPathValuesSafe}`,
       ),
     );
 
@@ -441,8 +470,10 @@ async function main() {
     const childPids = childMatches.map((match) => Number(match[1]));
     const childGone =
       childPids.length === 2 && childPids.every((pid) => !windowsProcessPresent(pid));
+    const killedControl = killed.control ?? null;
     const killOk =
       killed.status === 'timeout' &&
+      killedControl?.disposition === 'timeout' &&
       killed.exitCode === 124 &&
       childPids.length === 2 &&
       childGone &&
@@ -451,51 +482,94 @@ async function main() {
       result(
         'TIER2-KILL-TREE',
         killOk,
-        `status=${killed.status} exit=${killed.exitCode} children=${JSON.stringify(childPids)} childGone=${childGone} observed=${killed.observedExit} stdout=${JSON.stringify(killed.stdout.slice(0, 400))} stderr=${JSON.stringify(killed.stderr.slice(0, 400))}`,
+        `status=${killed.status} disposition=${killedControl?.disposition ?? 'missing'} exit=${killed.exitCode} children=${JSON.stringify(childPids)} childGone=${childGone} observed=${killed.observedExit} stdout=${JSON.stringify(killed.stdout.slice(0, 400))} stderr=${JSON.stringify(killed.stderr.slice(0, 400))}`,
+      ),
+    );
+
+    const cleanupProbe = await run({ TIER2_PROBE: 'environment' });
+    const profileCleanupOk =
+      cleanupProbe.status === 'exited' && cleanupProbe.control?.profileDeleted === true;
+    cases.push(
+      result(
+        'TIER2-PROFILE-CLEANUP',
+        profileCleanupOk,
+        `status=${cleanupProbe.status} profileDeleted=${cleanupProbe.control?.profileDeleted ?? 'missing'}`,
       ),
     );
 
     const exactOutput = await run({ TIER2_PROBE: 'output', TIER2_OUTPUT_BYTES: '65536' });
     const excessOutput = await run({ TIER2_PROBE: 'output', TIER2_OUTPUT_BYTES: '65537' });
+    const excessStderr = await run({
+      TIER2_PROBE: 'output',
+      TIER2_OUTPUT_BYTES: '65537',
+      TIER2_OUTPUT_STREAM: 'stderr',
+    });
+    const combinedOutput = await run({
+      TIER2_PROBE: 'output',
+      TIER2_OUTPUT_BYTES: '131072',
+      TIER2_OUTPUT_STREAM: 'both',
+    });
+    /** @param {{ stdout: string, stderr: string }} run */
+    const retainedBytes = (run) => run.stdout.length + run.stderr.length;
     const outputOk =
       exactOutput.status === 'exited' &&
       exactOutput.exitCode === 0 &&
       exactOutput.stdout.length === 65536 &&
+      exactOutput.control?.disposition === 'natural' &&
       excessOutput.status === 'output-limit' &&
       excessOutput.exitCode === 125 &&
-      excessOutput.observedExit;
+      excessOutput.control?.disposition === 'output-limit' &&
+      retainedBytes(excessOutput) <= 131072 &&
+      excessStderr.status === 'output-limit' &&
+      excessStderr.control?.disposition === 'output-limit' &&
+      retainedBytes(excessStderr) <= 131072 &&
+      combinedOutput.status === 'output-limit' &&
+      combinedOutput.control?.disposition === 'output-limit' &&
+      retainedBytes(combinedOutput) <= 131072;
     cases.push(
       result(
         'TIER2-OUTPUT-CAPPED',
         outputOk,
-        `exactStatus=${exactOutput.status} exactBytes=${exactOutput.stdout.length} excessStatus=${excessOutput.status} excessExit=${excessOutput.exitCode}`,
+        `exactStatus=${exactOutput.status} exactBytes=${exactOutput.stdout.length} excessStatus=${excessOutput.status} excessExit=${excessOutput.exitCode} excessStderrStatus=${excessStderr.status} combinedStatus=${combinedOutput.status} combinedRetained=${retainedBytes(combinedOutput)}`,
       ),
     );
 
     const memory = await run({ TIER2_PROBE: 'memory', TIER2_MEMORY_MIB: '1024' });
     const cpu = await run({ TIER2_PROBE: 'cpu' });
     const fanout = await run({ TIER2_PROBE: 'fanout', TIER2_FANOUT_COUNT: '16' });
+    const memoryControl = memory.control ?? null;
+    const cpuControl = cpu.control ?? null;
     const memoryOk =
       memory.exitCode !== 0 &&
       memory.exitCode !== null &&
       !memory.stdout.includes('MEMORY-ALLOCATED') &&
-      memory.observedExit;
+      memory.observedExit &&
+      memoryControl !== null &&
+      memoryControl.peakJobMemoryBytes >= 400_000_000;
     const cpuOk =
       cpu.status !== 'timeout' &&
       cpu.exitCode !== 0 &&
       cpu.exitCode !== null &&
       cpu.stdout.includes('CPU-STARTED') &&
-      cpu.observedExit;
+      cpu.observedExit &&
+      cpuControl !== null &&
+      cpuControl.totalUserTime100ns >= 50_000_000;
+    const fanoutMatch = /FANOUT:(\d+) LIMITED:(true|false)/.exec(fanout.stdout);
+    const fanoutChildren = fanoutMatch === null ? -1 : Number.parseInt(fanoutMatch[1] ?? '-1', 10);
+    const fanoutLimited = fanoutMatch !== null && fanoutMatch[2] === 'true';
     const fanoutOk =
       fanout.status === 'exited' &&
       fanout.exitCode === 0 &&
-      fanout.stdout.includes('LIMITED:true') &&
+      fanoutLimited &&
+      Number.isSafeInteger(fanoutChildren) &&
+      fanoutChildren >= 4 &&
+      fanoutChildren <= 8 &&
       fanout.observedExit;
     cases.push(
       result(
         'TIER2-RESOURCE-LIMITS',
         memoryOk && cpuOk && fanoutOk,
-        `memory=${memory.status}/${memory.exitCode} cpu=${cpu.status}/${cpu.exitCode} fanout=${fanout.exitCode}/${fanout.stdout.includes('LIMITED:true')}`,
+        `memory=${memory.status}/${memory.exitCode} peakJob=${memoryControl?.peakJobMemoryBytes ?? 'missing'} cpu=${cpu.status}/${cpu.exitCode} userTime100ns=${cpuControl?.totalUserTime100ns ?? 'missing'} fanout=${fanout.exitCode} children=${fanoutChildren} limited=${fanoutLimited}`,
       ),
     );
 
@@ -503,6 +577,7 @@ async function main() {
     const abnormalOk =
       abnormalExit.status === 'exited' &&
       abnormalExit.exitCode === 256 &&
+      abnormalExit.control?.disposition === 'natural' &&
       abnormalExit.stdout.includes('NATIVE-EXIT-RAN');
     cases.push(
       result(
@@ -512,7 +587,7 @@ async function main() {
       ),
     );
 
-    const allPass = cases.length === 12 && cases.every((entry) => entry.status === 'pass');
+    const allPass = cases.length === 13 && cases.every((entry) => entry.status === 'pass');
     return {
       report: {
         ...baseReport,

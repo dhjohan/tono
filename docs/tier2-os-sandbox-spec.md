@@ -261,6 +261,16 @@ Permission denied`) except in combination with network-namespace unshare,
   audited `node scripts/tier2/pin-launcher-digest.mjs --environment <label>`
   step; CI re-verifies the built launcher on every run
   (`node scripts/tier2/verify-launcher-pin.mjs`).
+- Each launch creates a unique profile (`tono-tier2-<digest>-<nonce>`) and
+  deletes it after the run; the outcome is reported as `profileDeleted` in the
+  per-run control payload. Profile creation falls back to deriving the
+  existing SID only on `ERROR_ALREADY_EXISTS`; any other failure is fatal.
+- The launcher writes a wrapper-owned control file (outside the sandbox root,
+  never visible to the guest) after the run: the disposition
+  (`natural`/`timeout`/`output-limit`), the guest exit code, Job Object
+  accounting (peak per-process and per-job memory, user/kernel CPU time,
+  process totals), and the profile deletion result. The host treats a missing
+  or malformed control file as a failed launch, never as success.
 - Target provenance is enforced, not recorded: on Linux, evidence is only
   accepted when `/etc/os-release` reports Ubuntu 24.04; on Windows, only when
   the registry reports Windows Server 2025 with build >= 26100. Anything else
@@ -333,13 +343,15 @@ and the target class (`windows-server-2025-x64`); the Linux report records the
 | `TIER2-CPU-BUDGET`       | Linux tree exceeds approved CPU quota                    | cgroup `nr_throttled` > 0 observed by the kernel; tree disposed                                                      |
 | `TIER2-SECCOMP-ACTIVE`   | Linux guest probes its syscall filter live               | `/proc/self/status` reports seccomp filter mode; socket() denied with EPERM                                          |
 | `TIER2-DISPOSE-SIGNAL`   | Linux host aborts a running guest                        | `disposed`; process and tree exit observed                                                                           |
-| `TIER2-RESOURCE-LIMITS`  | Windows guest exercises memory, CPU, and process fanout  | Job limits terminate excess and bound fanout                                                                         |
-| `TIER2-EXIT-STATUS`      | Windows native helper exits with status 256              | Exact nonzero status preserved; native path executed                                                                 |
+| `TIER2-RESOURCE-LIMITS`  | Windows guest exercises memory, CPU, and process fanout  | Job limits terminate excess and bound fanout; Job accounting (peak memory, charged CPU) reported in control output   |
+| `TIER2-EXIT-STATUS`      | Windows native helper exits with status 256              | Exact nonzero status preserved; reported as `natural` disposition; native path executed                              |
+| `TIER2-PROFILE-CLEANUP`  | Windows per-launch AppContainer profile                  | `profileDeleted: true` in the control output                                                                         |
 
 The first 10 scenarios run on both targets. `TIER2-MALFORMED-OUTPUT`,
 `TIER2-MEMORY-TREE`, `TIER2-CPU-BUDGET`, `TIER2-SECCOMP-ACTIVE`, and
 `TIER2-DISPOSE-SIGNAL` are Linux-only in the current harness;
-`TIER2-RESOURCE-LIMITS` and `TIER2-EXIT-STATUS` are Windows-only.
+`TIER2-RESOURCE-LIMITS`, `TIER2-EXIT-STATUS`, and
+`TIER2-PROFILE-CLEANUP` are Windows-only.
 Their absence from the other suite is not
 a pass there.
 
