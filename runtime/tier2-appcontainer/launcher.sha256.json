@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 2,
+  "algorithm": "sha256",
+  "accepted": [
+    {
+      "sha256": "46a8ad6ad9dd7574e9642aef7e4afbc76e330c0614febd7a217f8d34ebd66c59",
+      "environment": "windows-10-pro-19045 local build (rustc 1.100.1, /Brepro), 2026-12-17"
+    },
+    {
+      "sha256": "db2fd81d46984416889646e7e4b31ea65cb95d5b7d2a40546e6a1da6d3a234b3",
+      "environment": "GitHub windows-latest (windows-2025) run 50219742442, 2026-12-18"
+    }
+  ]
+}

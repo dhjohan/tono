@@ -198,7 +198,10 @@ Common requirements for every backend:
 ### 4.1 Linux profile (`linux-bwrap-seccomp-v2`)
 
 - Platform: Ubuntu 24.04 x64 (retained target). Mechanism: bubblewrap
-  (`bwrap`) plus a wrapper-built seccomp filter, per ADR 0005.
+  (`bwrap`) plus a wrapper-built seccomp filter, per ADR 0005. Target
+  provenance is enforced, not recorded: evidence is only accepted when
+  `/etc/os-release` reports `ID=ubuntu` and `VERSION_ID="24.04"`; any other
+  platform is reported `unsupported`.
 - Pinned backend: bubblewrap upstream `0.9.0` as shipped by Ubuntu 24.04
   (`0.9.0-1ubuntu0.3`); `bwrap --version` must equal `bubblewrap 0.9.0` and the
   installed package revision must equal `0.9.0-1ubuntu0.3` or
@@ -241,8 +244,27 @@ Permission denied`) except in combination with network-namespace unshare,
 
 ### 4.2 Windows profile (`windows-appcontainer-v2`)
 
-- Platform: Windows 11 x64 (retained target). Mechanism: AppContainer with a
-  per-identity profile, per ADR 0005.
+- Platform: Windows Server 2025 x64 (retained target). Windows 11 x64 is
+  `not-run`. Mechanism: AppContainer with a per-identity profile, per ADR 0005.
+  The first-run runner used for the retained evidence suite reports ProductName
+  `Windows Server 2025`; the harness refuses to record pass evidence on any
+  other product or build below 26100 (`unsupported`, not `pass`).
+- The launcher executable itself is bound, not only its sources: the exact
+  bytes passed to `child_process.spawn` must match one of the audited SHA-256
+  digests in `runtime/tier2-appcontainer/launcher.sha256.json`. Builds are
+  byte-reproducible per environment (pinned Rust toolchain, `/Brepro` via
+  `.cargo/config.toml`; verified identical across build paths on one machine),
+  but different toolchain environments (e.g. a developer MSVC vs the GitHub
+  windows-latest image) can emit different bytes, so the pin records one
+  audited digest per environment rather than one universal digest. A mismatch
+  fails closed before any subprocess exists. Adding an environment requires an
+  audited `node scripts/tier2/pin-launcher-digest.mjs --environment <label>`
+  step; CI re-verifies the built launcher on every run
+  (`node scripts/tier2/verify-launcher-pin.mjs`).
+- Target provenance is enforced, not recorded: on Linux, evidence is only
+  accepted when `/etc/os-release` reports Ubuntu 24.04; on Windows, only when
+  the registry reports Windows Server 2025 with build >= 26100. Anything else
+  is reported `unsupported`.
 - The AppContainer profile name is derived from the approved identity digest so
   a changed plugin or profile maps to a different profile. No broad
   capabilities are granted in the first slice (no internet client, no
@@ -274,11 +296,25 @@ associated effect. Events extend the frozen vocabulary with
 plugin ID, instance epoch, approval ID, and sandbox profile identity — never a
 secret value.
 
+Launch order is binding: `tier2_consent_granted` is journaled before any
+spawn, and `tier2_process_started` is published only after the OS confirms the
+child exists (`spawn` event). A failed spawn rejects the launch and emits no
+`tier2_process_started`. If the publisher throws at `process_started`, the
+child tree is signalled, reaped with a bounded wait, and the error propagates;
+no timers outlive the failed launch and `tier2_process_stopped` is not
+published. Publisher failure at `process_stopped` fails closed the same way.
+
 ## 6. Evidence contract
 
 Phase G evidence implements `MI-TIER-001` and `MI-TIER-002` from
 `docs/bootstrap-verification-contract.md`, per platform, with normalized
-scenario IDs shared across backends:
+scenario IDs shared across backends. Both harnesses gate on target provenance
+before any case runs: the Linux harness requires `ID=ubuntu` and
+`VERSION_ID="24.04"` from `/etc/os-release`; the Windows harness requires
+`ProductName` `Windows Server 2025` with build ≥ 26100. Anything else yields
+`unsupported`, never a pass. The Windows report records the launcher SHA-256
+and the target class (`windows-server-2025-x64`); the Linux report records the
+`os-release` identity and `ubuntu-24.04-x64`.
 
 | Scenario ID              | Case                                                     | Expected result                                            |
 | ------------------------ | -------------------------------------------------------- | ---------------------------------------------------------- |

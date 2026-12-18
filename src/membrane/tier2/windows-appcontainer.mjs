@@ -20,6 +20,7 @@ import {
 import { createTier2Lifecycle } from '../host/tier2-lifecycle.mjs';
 import { canonicalTier2Runtime, readTier2Environment, stageTier2Launch } from './launch-root.mjs';
 import { waitForChildClose, waitForChildSpawn } from './child-process.mjs';
+import { verifyLauncherExecutable } from './launcher-pin.mjs';
 
 const DEFAULT_LAUNCHER = fileURLToPath(
   new URL(
@@ -38,6 +39,7 @@ const MAX_OUTPUT_BYTES = 65536;
  * @property {string} stderr
  * @property {number} durationMs
  * @property {boolean} observedExit
+ * @property {string} launcherExecutableSha256 digest of the exact executable that was spawned
  */
 
 /**
@@ -59,7 +61,7 @@ function canonicalLauncher(executable) {
  * Run one authorized artifact closure under AppContainer.
  *
  * @param {unknown} authorization
- * @param {{ launcherPath?: string, environment?: Record<string, string>, inheritableCanaryPath?: string, lifecycle?: import('../host/tier2-lifecycle.mjs').Tier2LifecycleOptions }} [options]
+ * @param {{ launcherPath?: string, launcherPinPath?: string, environment?: Record<string, string>, inheritableCanaryPath?: string, lifecycle?: import('../host/tier2-lifecycle.mjs').Tier2LifecycleOptions }} [options]
  * @param {{ platform?: string, arch?: string }} [host]
  * @returns {Promise<WindowsTier2RunResult>}
  */
@@ -73,6 +75,9 @@ export async function runWindowsAppContainer(authorization, options = {}, host =
     throw new Error(`Tier 2 AppContainer launcher requires win32 x64; found ${platform} ${arch}`);
   }
   const launcherPath = canonicalLauncher(options.launcherPath ?? DEFAULT_LAUNCHER);
+  // Pre-spawn binding: the exact bytes about to be spawned must match the
+  // wrapper-pinned digest, or no launch happens at all.
+  const launcherExecutableSha256 = verifyLauncherExecutable(launcherPath, options.launcherPinPath);
   const runtimePath = canonicalTier2Runtime(process.execPath);
   const environment = readTier2Environment(options.environment);
   const staged = stageTier2Launch(authorization, 'win32');
@@ -185,6 +190,7 @@ export async function runWindowsAppContainer(authorization, options = {}, host =
             stderr,
             durationMs: Date.now() - startedAt,
             observedExit: true,
+            launcherExecutableSha256,
           });
         });
       });
@@ -210,7 +216,7 @@ export async function runWindowsAppContainer(authorization, options = {}, host =
  * throw before the launcher path is resolved or any subprocess is spawned.
  *
  * @param {Parameters<typeof createTier2PolicyPack>[0]} packInput
- * @param {{ launcherPath?: string, environment?: Record<string, string>, inheritableCanaryPath?: string, lifecycle?: import('../host/tier2-lifecycle.mjs').Tier2LifecycleOptions }} [options]
+ * @param {{ launcherPath?: string, launcherPinPath?: string, environment?: Record<string, string>, inheritableCanaryPath?: string, lifecycle?: import('../host/tier2-lifecycle.mjs').Tier2LifecycleOptions }} [options]
  * @param {{ platform?: string, arch?: string }} [host]
  * @returns {Promise<WindowsTier2RunResult>}
  */

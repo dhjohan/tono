@@ -1,0 +1,10 @@
+# Deterministic Windows Tier 2 launcher builds.
+#
+# The Windows Tier 2 sandbox program (runtime/tier2-appcontainer) is bound to a
+# pinned SHA-256 of the compiled launcher (runtime/tier2-appcontainer/launcher.sha256.json).
+# MSVC's linker only produces byte-identical output for identical inputs when
+# /Brepro is passed, so scope it to the MSVC target here. Linux/macOS builds
+# are unaffected. Do not remove without re-pinning the launcher digest and
+# updating the verification tooling and CI.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "link-args=/Brepro"]

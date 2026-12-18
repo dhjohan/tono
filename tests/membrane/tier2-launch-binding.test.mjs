@@ -3,10 +3,12 @@ import { Buffer } from 'node:buffer';
 import childProcess from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { approveTier2 } from '../../src/membrane/cli/approval.mjs';
 import {
   LINUX_BWRAP_PROFILE,
@@ -59,6 +61,29 @@ function manifestText() {
       },
     },
   });
+}
+
+/**
+ * Stage a throwaway launcher binary and a matching pin file. Returns paths
+ * for the mocked spawn; the fake exe is never executed.
+ */
+function fakeLauncherPin() {
+  const dir = mkdtempSync(join(tmpdir(), 'tono-tier2-pin-'));
+  const exe = join(dir, 'launcher.exe');
+  const bytes = Buffer.from('fake-launcher-bytes');
+  writeFileSync(exe, bytes);
+  const pinPath = join(dir, 'launcher.sha256.json');
+  writeFileSync(
+    pinPath,
+    JSON.stringify({
+      schemaVersion: 2,
+      algorithm: 'sha256',
+      accepted: [
+        { sha256: createHash('sha256').update(bytes).digest('hex'), environment: 'test fixture' },
+      ],
+    }),
+  );
+  return { exe, pinPath };
 }
 
 /**
@@ -241,6 +266,7 @@ function fakeLauncherChild(status = 0) {
 test('lifecycle publishes consent, start, and observed stop in order with approved identity', async (t) => {
   const approval = approved('win32');
   const pack = createTier2PolicyPack(packInput('win32', approval));
+  const { exe: fakeExe, pinPath: fakePin } = fakeLauncherPin();
   const child = fakeLauncherChild();
   t.mock.method(childProcess, 'spawn', () => child);
   /** @type {Array<Record<string, unknown>>} */
@@ -248,7 +274,8 @@ test('lifecycle publishes consent, start, and observed stop in order with approv
   const result = await runWindowsAppContainer(
     authorizeTier2Launch(pack),
     {
-      launcherPath: process.execPath,
+      launcherPath: fakeExe,
+      launcherPinPath: fakePin,
       lifecycle: { instanceEpoch: 7, publish: (event) => events.push(event) },
     },
     { platform: 'win32', arch: 'x64' },
@@ -269,6 +296,7 @@ test('lifecycle publishes consent, start, and observed stop in order with approv
 test('a lifecycle publisher failure terminates the child and emits no stopped evidence', async (t) => {
   const approval = approved('win32');
   const pack = createTier2PolicyPack(packInput('win32', approval));
+  const { exe: fakeExe, pinPath: fakePin } = fakeLauncherPin();
   const child = fakeLauncherChild();
   t.mock.method(childProcess, 'spawn', () => child);
   /** @type {string[]} */
@@ -277,7 +305,8 @@ test('a lifecycle publisher failure terminates the child and emits no stopped ev
     runWindowsAppContainer(
       authorizeTier2Launch(pack),
       {
-        launcherPath: process.execPath,
+        launcherPath: fakeExe,
+        launcherPinPath: fakePin,
         lifecycle: {
           instanceEpoch: 1,
           publish: (event) => {
@@ -311,6 +340,7 @@ test('a failed spawn rejects before any process_started event and does not kill 
       return true;
     },
   });
+  const { exe: fakeExe, pinPath: fakePin } = fakeLauncherPin();
   t.mock.method(childProcess, 'spawn', () => child);
   setTimeout(() => child.emit('error', spawnError));
   /** @type {string[]} */
@@ -319,7 +349,8 @@ test('a failed spawn rejects before any process_started event and does not kill 
     runWindowsAppContainer(
       authorizeTier2Launch(pack),
       {
-        launcherPath: process.execPath,
+        launcherPath: fakeExe,
+        launcherPinPath: fakePin,
         lifecycle: { instanceEpoch: 11, publish: (event) => events.push(String(event.event)) },
       },
       { platform: 'win32', arch: 'x64' },
@@ -348,6 +379,7 @@ test('a child error after spawn rejects the launch and emits no process_stopped'
       return true;
     },
   });
+  const { exe: fakeExe, pinPath: fakePin } = fakeLauncherPin();
   t.mock.method(childProcess, 'spawn', () => child);
   setTimeout(() => {
     child.emit('spawn');
@@ -359,7 +391,8 @@ test('a child error after spawn rejects the launch and emits no process_stopped'
     runWindowsAppContainer(
       authorizeTier2Launch(pack),
       {
-        launcherPath: process.execPath,
+        launcherPath: fakeExe,
+        launcherPinPath: fakePin,
         lifecycle: { instanceEpoch: 12, publish: (event) => events.push(String(event.event)) },
       },
       { platform: 'win32', arch: 'x64' },
@@ -372,6 +405,7 @@ test('a child error after spawn rejects the launch and emits no process_stopped'
 test('a publisher failure at process_stopped fails closed', async (t) => {
   const approval = approved('win32');
   const pack = createTier2PolicyPack(packInput('win32', approval));
+  const { exe: fakeExe, pinPath: fakePin } = fakeLauncherPin();
   const child = fakeLauncherChild(0);
   t.mock.method(childProcess, 'spawn', () => child);
   /** @type {string[]} */
@@ -380,7 +414,8 @@ test('a publisher failure at process_stopped fails closed', async (t) => {
     runWindowsAppContainer(
       authorizeTier2Launch(pack),
       {
-        launcherPath: process.execPath,
+        launcherPath: fakeExe,
+        launcherPinPath: fakePin,
         lifecycle: {
           instanceEpoch: 13,
           publish: (event) => {
