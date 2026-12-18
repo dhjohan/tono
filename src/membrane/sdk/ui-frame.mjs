@@ -20,6 +20,7 @@ import {
   cloneSdkJsonValue,
   isPlainObject,
   jsonUtf8ByteLength,
+  jsonValueUtf8ByteLength,
   readSdkPayloadObject,
   stringifySdkKey,
   utf8ByteLength,
@@ -67,10 +68,21 @@ const MAX_INPUT_DEPTH = 32;
 const MAX_INPUT_ARRAY_ITEMS = 256;
 const MAX_INPUT_VALUES = 2048;
 const MAX_INPUT_STRING_BYTES = 65536;
+// Explicit defense-in-depth set on top of the Unicode property check below:
+// it additionally rejects U+2028/U+2029 (line/paragraph separators, which are
+// not default-ignorable) and pins the historical boundary against runtime
+// table drift.
 const BIDI_OR_INVISIBLE_CODE_POINTS = new Set([
   0x00ad, 0x034f, 0x180e, 0x200b, 0x200c, 0x200d, 0x200e, 0x200f, 0x2028, 0x2029, 0x2060, 0x2061,
   0x2062, 0x2063, 0x2064, 0x206a, 0x206b, 0x206c, 0x206d, 0x206e, 0x206f, 0xfeff,
 ]);
+
+// Unicode's Default_Ignorable_Code_Point property (the runtime's current
+// Unicode tables): the complete default-ignorable direction/format control
+// set, including U+061C ARABIC LETTER MARK and the invisible format, tag, and
+// musical controls used for text spoofing. Ordinary whitespace is not
+// default-ignorable and stays admissible.
+const DEFAULT_IGNORABLE_TEXT = /\p{Default_Ignorable_Code_Point}/u;
 
 /**
  * @param {number} codePoint
@@ -85,13 +97,22 @@ function isBidiControl(codePoint) {
 /**
  * Validate text that may reach a terminal or an interpolated label. C0/C1
  * controls include ESC, OSC, and DCS; explicit bidi controls and invisible
- * formatting characters are rejected rather than stripped or normalized.
+ * formatting characters are rejected rather than stripped or normalized. The
+ * Unicode default-ignorable property rejects the full default-ignorable
+ * direction/format control set (including U+061C ARABIC LETTER MARK).
  *
  * @param {string} text
  * @param {string} field
  * @param {UiFrameFail} fail
  */
 function assertSafeUiText(text, field, fail) {
+  if (DEFAULT_IGNORABLE_TEXT.test(text)) {
+    throw fail(
+      field,
+      'must not contain control, escape, bidi, or invisible-formatting characters',
+      text,
+    );
+  }
   for (const character of text) {
     const codePoint = character.codePointAt(0);
     if (
@@ -137,22 +158,34 @@ function assertSafeLabelValues(value, field, fail) {
 }
 
 /**
- * Bound raw input structure before the first deep clone. This traversal uses
- * property descriptors only, never invokes accessors, and rejects oversized
- * arrays, excessive value counts, deep nesting, and large aggregate strings.
- * It is a resource preflight; the full closed JSON and node validators still
- * run afterward.
+ * Bound raw input structure before the first deep clone and measure the exact
+ * serialized UTF-8 byte length of the input. This traversal uses property
+ * descriptors only, never invokes accessors, and rejects oversized arrays,
+ * excessive value counts, deep nesting, and large aggregate strings. Object
+ * key bytes count toward the aggregate string resource budget: keys are part
+ * of the serialized frame and were previously uncounted, which under-counted
+ * the preflight. It is a resource preflight; the full closed JSON and node
+ * validators still run afterward.
+ *
+ * The returned byte length is exactly the length `JSON.stringify` would
+ * produce for the value in compact form (verified against the SDK serializer
+ * by the test corpus), so a host guard can apply its frame byte quota before
+ * cloning an over-limit frame.
  *
  * @param {unknown} value
  * @param {UiFrameFail} fail
- * @returns {void}
+ * @returns {number} exact serialized UTF-8 byte length of `value`
  */
 function assertUiFrameInputBounded(value, fail) {
   const budget = { values: 0, stringBytes: 0 };
   /**
+   * Visit one value under the structural budget and return its exact
+   * serialized UTF-8 byte length.
+   *
    * @param {unknown} item
    * @param {string} field
    * @param {number} depth
+   * @returns {number}
    */
   function visit(item, field, depth) {
     if (depth > MAX_INPUT_DEPTH) {
@@ -163,6 +196,8 @@ function assertUiFrameInputBounded(value, fail) {
       throw fail(field, `must contain at most ${MAX_INPUT_VALUES} JSON values`, 'value budget');
     }
     if (typeof item === 'string') {
+      // The resource budget charges raw string bytes; the exact measurement
+      // charges the JSON-escaped form the serializer would emit.
       budget.stringBytes += utf8ByteLength(item);
       if (budget.stringBytes > MAX_INPUT_STRING_BYTES) {
         throw fail(
@@ -171,24 +206,32 @@ function assertUiFrameInputBounded(value, fail) {
           'string budget',
         );
       }
-      return;
+      return jsonValueUtf8ByteLength(item);
     }
     if (item === null || typeof item === 'boolean' || typeof item === 'number') {
-      return;
+      return jsonValueUtf8ByteLength(item);
     }
     if (Array.isArray(item)) {
       assertDenseCanonicalArray(item, field, fail);
       if (item.length > MAX_INPUT_ARRAY_ITEMS) {
         throw fail(field, `must contain at most ${MAX_INPUT_ARRAY_ITEMS} items`, item.length);
       }
+      let bytes = 2; // '[' and ']'
+      let first = true;
       for (let index = 0; index < item.length; index += 1) {
-        visit(item[index], `${field}[${index}]`, depth + 1);
+        if (!first) {
+          bytes += 1; // ','
+        }
+        first = false;
+        bytes += visit(item[index], `${field}[${index}]`, depth + 1);
       }
-      return;
+      return bytes;
     }
     if (!isPlainObject(item)) {
       throw fail(field, 'must contain only plain JSON data', item);
     }
+    let bytes = 2; // '{' and '}'
+    let first = true;
     for (const key of Reflect.ownKeys(item)) {
       if (typeof key === 'symbol') {
         throw fail(field, 'must not contain symbol-keyed properties', key);
@@ -202,10 +245,25 @@ function assertUiFrameInputBounded(value, fail) {
       ) {
         throw fail(field, 'must contain only enumerable data properties', key);
       }
-      visit(descriptor.value, `${field}.${key}`, depth + 1);
+      // Key bytes count toward the aggregate string resource budget.
+      budget.stringBytes += utf8ByteLength(key);
+      if (budget.stringBytes > MAX_INPUT_STRING_BYTES) {
+        throw fail(
+          field,
+          `must contain at most ${MAX_INPUT_STRING_BYTES} aggregate UTF-8 string bytes (keys included)`,
+          'string budget',
+        );
+      }
+      if (!first) {
+        bytes += 1; // ','
+      }
+      first = false;
+      bytes += jsonValueUtf8ByteLength(key) + 1; // '"key"' + ':'
+      bytes += visit(descriptor.value, `${field}.${key}`, depth + 1);
     }
+    return bytes;
   }
-  visit(value, 'ui frame', 1);
+  return visit(value, 'ui frame', 1);
 }
 
 /**
@@ -616,6 +674,21 @@ export function validateUiFrame(value) {
  */
 export function validateUiFrameForHost(value) {
   return validateUiFrameAtStage(value, 'ui');
+}
+
+/**
+ * Measure the exact serialized UTF-8 byte length of one UI frame input on the
+ * host render path, after the bounded structural preflight (object keys
+ * included) and before any deep clone or grammar validation. Structural
+ * violations are stage-`ui` schema failures that carry no raw frame text.
+ * This lets the host guard apply its frame byte quota before it clones an
+ * over-limit frame.
+ *
+ * @param {unknown} value
+ * @returns {number} exact serialized UTF-8 byte length of `value`
+ */
+export function measureUiFrameInputBytesForHost(value) {
+  return assertUiFrameInputBounded(value, hostUiFrameFail);
 }
 
 /**

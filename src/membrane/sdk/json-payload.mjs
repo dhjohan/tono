@@ -325,6 +325,26 @@ export function jsonUtf8ByteLength(value, field) {
 }
 
 /**
+ * UTF-8 byte length of one already-validated JSON value's compact serialized
+ * form, exactly as the centralized serializer would emit it. Unlike
+ * `jsonUtf8ByteLength` this does not clone or re-validate the value: bounded
+ * preflight callers have already verified plain JSON safety, and they need the
+ * exact per-value contribution (strings escaped, numbers normalized) without
+ * building the whole document. This is the only SDK home for per-value
+ * serialization outside the full-document measure.
+ *
+ * @param {unknown} value
+ * @returns {number}
+ */
+export function jsonValueUtf8ByteLength(value) {
+  const serialized = JSON.stringify(value);
+  if (serialized === undefined) {
+    throw new TypeError('jsonValueUtf8ByteLength requires a JSON-serializable value');
+  }
+  return Buffer.byteLength(serialized, 'utf8');
+}
+
+/**
  * Read one SDK payload as an owned plain-object clone. The value must be a plain
  * object, and every nested value must already cross the boundary as plain JSON
  * data. The caller's value is never mutated or frozen by this read.
