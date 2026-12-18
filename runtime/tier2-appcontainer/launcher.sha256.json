@@ -3,7 +3,7 @@
   "algorithm": "sha256",
   "accepted": [
     {
-      "sha256": "0c1f34bc84ce6065ef0ab228d12118d834a86746804171bda71e47a0c440787b",
+      "sha256": "a7b19832f6cb7541847e42fd44de6cdf1e59f3da91a52732b4ff58ba5b698326",
       "environment": "windows-10-pro-19045 (local build)"
     },
     {
