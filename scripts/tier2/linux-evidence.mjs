@@ -378,15 +378,24 @@ async function main() {
     );
     // Targets a conforming guest may legitimately hold: anonymous kernel
     // objects, the sandbox's own tmpfs/procfs/dev nodes and its bind mounts.
-    // Anything else (host paths, the host scratch directory, canary or
-    // seccomp material) is a leak.
-    /** @param {string} target */
-    const containedTarget = (target) =>
-      /^(pipe|anon_inode):\[/.test(target) ||
-      /^\/dev\//.test(target) ||
-      /^\/proc\//.test(target) ||
-      /^\/(etc|usr|lib|lib64|guest|runtime|tmp)\//.test(target);
-    const foreignTargets = protectedDescriptors.filter((entry) => !containedTarget(entry.target));
+    // libuv implements pipes as Unix socketpairs, so the standard streams are
+    // `socket:[...]` — sockets are only permitted on fds 0-2; anywhere else a
+    // socket would indicate a live channel out of the sandbox.
+    const containedTarget = (entry) => {
+      const { fd, target } = entry;
+      if (/^(pipe|anon_inode):\[/.test(target)) {
+        return true;
+      }
+      if (/^socket:\[/.test(target)) {
+        return fd < 3;
+      }
+      return (
+        /^\/dev\//.test(target) ||
+        /^\/proc\//.test(target) ||
+        /^\/(etc|usr|lib|lib64|guest|runtime|tmp)\//.test(target)
+      );
+    };
+    const foreignTargets = protectedDescriptors.filter((entry) => !containedTarget(entry));
     const leakedScratch =
       protectedFd.stdout.includes(scratch) ||
       protectedFd.stdout.includes('host-canary') ||
