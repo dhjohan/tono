@@ -330,7 +330,7 @@ same admitted `.mjs` scenario corpus:
 - `npm run kernel:quickjs` runs a QuickJS-WASI worker with host interrupt, heap/stack limits,
   external deadlines, and observed termination.
 - `npm run kernel:wasmtime` builds the pinned Rust daemon and runs the QuickJS-WASI reactor
-  under Wasmtime `51.0.1`, with fuel, epoch deadlines, store/JS memory limits, and observed
+  under Wasmtime `51.0.2`, with fuel, epoch deadlines, store/JS memory limits, and observed
   process termination.
 
 Both harnesses run sacrificial direct baselines plus admitted protected cases and write

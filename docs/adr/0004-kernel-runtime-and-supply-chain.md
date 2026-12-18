@@ -6,6 +6,10 @@
 - Roadmap: `docs/membrane-roadmap.md` Phase E
 - Runtime contract: `docs/kernel-runtime-spec.md`
 
+> **Amended 2026-12-18:** the Wasmtime pin was bumped from `51.0.1` to `51.0.2` in response
+> to three upstream advisories published 2026-12-17. See Amendment 1 at the end of this
+> document; the original Decision text below records the 2026-12-13 selection unchanged.
+
 ## Context
 
 Phase E requires actual guest execution with resource containment. The Phase B/C/D
@@ -225,3 +229,66 @@ not establish:
 - Tier 2 OS sandboxing or native-bound plugin support.
 - Real filesystem, network, secret, timer, renderer, or host-resource behavior.
 - macOS, ARM, Web/TUI, DSH/Cordis, `dsh-Go`, production, or supported-host status.
+
+## Amendment 1 — 2026-12-18: Wasmtime 51.0.2 (advisory response)
+
+- Status: Implemented
+- Supersedes: the Wasmtime pin in Decision §2 (`=51.0.1` → `=51.0.2`)
+
+On 2026-12-17 three upstream advisories were published against Wasmtime `51.0.0`/`51.0.1`,
+all fixed in `51.0.2` (published the same day):
+
+- `GHSA-gcf4-4grr-pjg8` / RUSTSEC-2026-0691 (Moderate, CVSS v4 6.0): a nested Wasm entry on
+  an async fiber receives a fresh `max_wasm_stack` budget, so a guest could exhaust the
+  fiber stack and abort the host process. Impact requires the component model, async fibers
+  (`call_async`), and a `max_wasm_stack` override larger than about half of
+  `async_stack_size`; the default stack configuration is not affected.
+- `GHSA-pjcp-54pf-p75p` / RUSTSEC-2026-0692 (High, CVSS v4 7.7): the Winch compiler
+  miscompiles `table.copy`, `table.fill`, and `table.init`, which can let a guest corrupt
+  host memory (sandbox escape). Impact is limited to the Winch compiler; Cranelift and
+  Pulley are not affected.
+- `GHSA-2fwf-9c8x-wc25` / RUSTSEC-2026-0693 (Low): a host function that moves its
+  `Caller`/`Store` to another thread leaves the original thread's Wasm stack roots untraced
+  during GC, so a guest could use dangling GC references to corrupt the GC heap and panic
+  the host.
+
+### Exposure analysis for this embedding
+
+Verified against `runtime/wasmtime-daemon/src/main.rs` at this pin:
+
+- The daemon compiles only core Wasm modules with the `cranelift`, `runtime`, and `std`
+  features (`default-features = false`). The component model is not compiled, so the
+  same-fiber re-entry path of `GHSA-gcf4-4grr-pjg8` cannot occur; no async call path
+  (`call_async`) exists, and `Config` keeps the default stack settings, which the advisory
+  states are unaffected even where fibers are used.
+- The Winch compiler is not compiled: `wasmtime-internal-winch` is absent from the resolved
+  lockfile graph, so `GHSA-pjcp-54pf-p75p` cannot occur.
+- The daemon's only auxiliary thread is the epoch watchdog: it holds an `Engine` clone and
+  an `Arc<AtomicBool>` and calls only `increment_epoch`. No host function passes a
+  `Caller`/`Store` to another thread, so `GHSA-2fwf-9c8x-wc25` cannot occur. The pinned
+  QuickJS-NG guest also does not emit Wasm GC references.
+
+None of the three advisories is exploitable in this configuration. The bump is still
+required because the audit gate is version-based, the Decision §2 selection rationale
+("latest stable patch release in the selected line") now points at `51.0.2`, and leaving a
+known-vulnerable version pinned would contradict this ADR's own advisory-response process.
+
+### Decision
+
+Bump the exact pin `=51.0.1` → `=51.0.2` within the same `51.0.x` line. `52.0.0` remains
+unavailable as stable: `52.0.0-rc.1` is still the only artifact on that line and stays
+rejected per Decision §2. All ten `wasmtime*` crates move in lockstep to `51.0.2` (their
+internal requirements are exact-pinned), and `Cargo.lock` records their registry checksums
+as the provenance record. The Rust toolchain pin (1.100.1, root `rust-toolchain.toml`) is
+unchanged; `51.0.2` does not raise the MSRV above it. The dependency set, feature set,
+daemon configuration, protocol, and evidence semantics are otherwise unchanged.
+
+### Consequences
+
+- Per Decision §8, evidence does not transfer between versions: the kernel-harness direct
+  baselines, protected suites, and parity scenarios were re-run on the retained CI matrix
+  (Ubuntu 24.04 x64 and Windows x64 CI, Node 22.19.0/24.9.0, Rust 1.100.1) for the new pin
+  before merge. The prior `51.0.1` evidence remains historical.
+- The `cargo audit` gate is clean again on the locked graph.
+- No claim changes: this remains a kernel-harness gate, not an OS sandbox, and proves no
+  production confinement.
