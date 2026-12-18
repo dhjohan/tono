@@ -149,10 +149,14 @@ test('an unpinned launcher is refused before any subprocess spawn', async (t) =>
   });
   const { exe } = fixture();
   await assert.rejects(
-    runWindowsAppContainer(authorizeTier2Launch(pack), {
-      launcherPath: exe,
-      // Deliberately no launcherPinPath: the repository pin is enforced.
-    }),
+    runWindowsAppContainer(
+      authorizeTier2Launch(pack),
+      {
+        launcherPath: exe,
+        // Deliberately no launcherPinPath: the repository pin is enforced.
+      },
+      { platform: 'win32', arch: 'x64' },
+    ),
     /digest mismatch/,
   );
   assert.equal(spawn.mock.callCount(), 0);

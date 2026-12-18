@@ -105,8 +105,10 @@ export function verifyLauncherExecutable(executablePath, pinPath = LAUNCHER_PIN_
   const actual = createHash('sha256').update(bytes).digest();
   const expected = Buffer.from(pin.sha256, 'hex');
   if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) {
+    const actualHex = createHash('sha256').update(bytes).digest('hex');
     throw new Error(
-      `Tier 2 AppContainer launcher digest mismatch for ${executablePath}. ` +
+      `Tier 2 AppContainer launcher digest mismatch for ${executablePath} ` +
+        `(pinned ${pin.sha256}, actual ${actualHex}). ` +
         'Rebuild with the pinned toolchain and re-pin only after auditing the change ' +
         '(node scripts/tier2/pin-launcher-digest.mjs).',
     );
