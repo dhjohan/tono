@@ -25,15 +25,18 @@ launchers with target-specific evidence harnesses
 host mediation consumption for egress, secrets, and UI frames
 (`src/membrane/host/tier2-mediation.mjs`, `tier2-ui-mediation.mjs`) are merged.
 The earlier remediation improved artifact binding and raw case coverage, but
-review found additional false-pass paths and lifecycle defects. The current
-baseline is therefore a qualification state, not accepted completion: Linux
-reports 14 case entries on Ubuntu 24.04 x64 under `sudo` with supervisorUid: 0; Windows reports 12 entries on Windows Server 2025 x64, not Windows 11 x64.
-Several resource, descriptor, profile, lifecycle, and journaling controls
-remain under remediation. The status of unprivileged Linux launch remains `not-run`. These
-are harness fixtures only: no Tier 2 guest compatibility, supported-host, or production
-confinement claim exists; real public egress and real renderer surfaces remain
-`not-run`; `membrane trace` and `membrane quarantine` are future slices. Phase
-G remains open for those unimplemented slices and broader adversarial evidence.
+review found additional false-pass paths and lifecycle defects; the targeted
+fixes and target-specific reruns have since landed, and the baseline remains a
+qualification state, not accepted completion: Linux reports 15 case entries on
+Ubuntu 24.04 x64 under `sudo` with supervisorUid: 0; Windows reports 13 entries
+on Windows Server 2025 x64, not Windows 11 x64. The reviewed resource,
+descriptor, profile, lifecycle, and journaling controls have been remediated
+with target-specific reruns, but these remain harness fixtures only: no Tier 2
+guest compatibility, supported-host, or production confinement claim exists;
+the status of unprivileged Linux launch remains `not-run`; real public egress
+and real renderer surfaces remain `not-run`; `membrane trace` and `membrane
+quarantine` are future slices. Phase G remains open for those unimplemented
+slices and broader adversarial evidence.
 
 ## 1. Purpose and boundary
 
