@@ -19,6 +19,7 @@ import {
 } from '../host/tier2-policy-pack.mjs';
 import { createTier2Lifecycle } from '../host/tier2-lifecycle.mjs';
 import { canonicalTier2Runtime, readTier2Environment, stageTier2Launch } from './launch-root.mjs';
+import { waitForChildClose, waitForChildSpawn } from './child-process.mjs';
 
 const DEFAULT_LAUNCHER = fileURLToPath(
   new URL(
@@ -118,28 +119,51 @@ export async function runWindowsAppContainer(authorization, options = {}, host =
       windowsHide: true,
     });
     let observed = false;
+    let spawned = false;
     try {
-      lifecycle?.processStarted(admitted);
-      const result = await new Promise((resolve, reject) => {
-        /** @type {Buffer[]} */
-        const stdoutChunks = [];
-        /** @type {Buffer[]} */
-        const stderrChunks = [];
-        let retainedBytes = 0;
-        /**
-         * @param {Buffer} chunk
-         * @param {Buffer[]} chunks
-         */
-        function collect(chunk, chunks) {
-          retainedBytes += chunk.length;
-          if (retainedBytes <= MAX_OUTPUT_BYTES * 2) {
-            chunks.push(chunk);
-          } else {
-            child.kill();
-          }
+      /** @type {Buffer[]} */
+      const stdoutChunks = [];
+      /** @type {Buffer[]} */
+      const stderrChunks = [];
+      let retainedBytes = 0;
+      /** @type {Error | null} */
+      let pipeError = null;
+      /**
+       * @param {Buffer} chunk
+       * @param {Buffer[]} chunks
+       */
+      function collect(chunk, chunks) {
+        retainedBytes += chunk.length;
+        if (retainedBytes <= MAX_OUTPUT_BYTES * 2) {
+          chunks.push(chunk);
+        } else {
+          child.kill();
         }
-        child.stdout?.on('data', (/** @type {Buffer} */ chunk) => collect(chunk, stdoutChunks));
-        child.stderr?.on('data', (/** @type {Buffer} */ chunk) => collect(chunk, stderrChunks));
+      }
+      child.stdout?.on('data', (/** @type {Buffer} */ chunk) => collect(chunk, stdoutChunks));
+      child.stderr?.on('data', (/** @type {Buffer} */ chunk) => collect(chunk, stderrChunks));
+      child.stdout?.on('error', (error) => {
+        pipeError ??= new Error('stdout pipe failed', { cause: error });
+      });
+      child.stderr?.on('error', (error) => {
+        pipeError ??= new Error('stderr pipe failed', { cause: error });
+      });
+
+      // The start event is published only after the OS confirms the spawn;
+      // a failed spawn must surface as a rejected launch, never as a started
+      // process.
+      await waitForChildSpawn(child);
+      spawned = true;
+      try {
+        lifecycle?.processStarted(admitted);
+      } catch (error) {
+        // Publisher failure must not strand a live child: signal it now and
+        // let the outer catch reap it before the error propagates. No
+        // process_stopped is published for a run that never started cleanly.
+        child.kill();
+        throw error;
+      }
+      const result = await new Promise((resolve, reject) => {
         child.once('error', reject);
         child.once('close', (exitCode, signal) => {
           observed = true;
@@ -164,18 +188,15 @@ export async function runWindowsAppContainer(authorization, options = {}, host =
           });
         });
       });
+      if (pipeError !== null) {
+        throw pipeError;
+      }
       lifecycle?.processStopped(admitted, result.status);
       return result;
     } catch (error) {
-      if (!observed) {
+      if (!observed && spawned) {
         child.kill();
-        await new Promise((resolve) => {
-          const timer = setTimeout(resolve, 5000);
-          child.once('close', () => {
-            clearTimeout(timer);
-            resolve(undefined);
-          });
-        });
+        await waitForChildClose(child, 5000);
       }
       throw error;
     }
