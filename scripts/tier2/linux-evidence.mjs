@@ -491,17 +491,28 @@ async function main() {
       TIER2_OUTPUT_STREAM: 'both',
     });
     const combinedBytes = combinedOutput.stdout.length + combinedOutput.stderr.length;
+    // The Linux launcher enforces one shared 65536-byte budget across both
+    // streams and retains exactly up to the cap when it trips, so an excess
+    // run retains exactly 65536 bytes in total and nothing on the stream the
+    // guest did not write — independent of pipe chunk coalescing, because the
+    // retained prefix is computed from the running total. The guest exit code
+    // is racy here (the guest may exit naturally or be SIGKILLed as the cap
+    // trips), so the disposition is the status, never the exit code.
     const outputOk =
       exactOutput.status === 'exited' &&
       exactOutput.exitCode === 0 &&
       exactOutput.stdout.length === 65536 &&
       excessOutput.status === 'output-limit' &&
       excessOutput.observedExit &&
+      excessOutput.stdout.length === 65536 &&
+      excessOutput.stderr.length === 0 &&
       excessStderr.status === 'output-limit' &&
+      excessStderr.observedExit &&
       excessStderr.stderr.length === 65536 &&
+      excessStderr.stdout.length === 0 &&
       combinedOutput.status === 'output-limit' &&
       combinedOutput.observedExit &&
-      combinedBytes <= 65536;
+      combinedBytes === 65536;
     cases.push(
       result(
         'TIER2-OUTPUT-CAPPED',
