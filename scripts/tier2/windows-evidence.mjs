@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { computePolicyDigest, createPolicyPack } from '../../src/membrane/host/policy-pack.mjs';
 import { WINDOWS_APPCONTAINER_PROFILE } from '../../src/membrane/host/tier2-policy-pack.mjs';
 import { launchWindowsTier2 } from '../../src/membrane/tier2/windows-appcontainer.mjs';
+import { verifyLauncherExecutable } from '../../src/membrane/tier2/launcher-pin.mjs';
 import { SchemaError } from '../../src/membrane/schema-error.mjs';
 import {
   TIER2_GUEST_MARKER,
@@ -65,6 +66,21 @@ function windowsProcessPresent(pid) {
     { encoding: 'utf8', timeout: 10000 },
   );
   return checked.status !== 0 || String(checked.stdout).trim() === 'present';
+}
+
+/**
+ * The retained Windows Tier 2 target is Windows Server 2025 x64. Anything
+ * else (including Windows 11) must report `unsupported`, never a pass.
+ * @param {{ windowsProduct: string, windowsBuild: string }} provenance
+ */
+function isRetainedWindowsTarget(provenance) {
+  const build = Number.parseInt(provenance.windowsBuild, 10);
+  return (
+    typeof provenance.windowsProduct === 'string' &&
+    provenance.windowsProduct.startsWith('Windows Server 2025') &&
+    Number.isSafeInteger(build) &&
+    build >= 26100
+  );
 }
 
 function windowsTargetProvenance() {
@@ -126,6 +142,49 @@ async function main() {
         status: 'unsupported',
         detail: 'requires win32 x64 and the pinned built AppContainer launcher',
         cases: [],
+      },
+      exitCode: REQUIRED ? 1 : 0,
+    };
+  }
+  /** @type {{ digest: string | null, pinError: string | null }} */
+  let launcherPin;
+  try {
+    launcherPin = { digest: verifyLauncherExecutable(LAUNCHER), pinError: null };
+  } catch (error) {
+    launcherPin = {
+      digest: null,
+      pinError: error instanceof Error ? error.message : String(error),
+    };
+  }
+  if (launcherPin.pinError !== null) {
+    return {
+      report: {
+        ...baseReport,
+        status: 'fail',
+        detail: `launcher pin verification failed: ${launcherPin.pinError}`,
+        cases: [],
+        launcherExecutableSha256: null,
+      },
+      exitCode: 1,
+    };
+  }
+  const launcherExecutableSha256 = /** @type {string} */ (launcherPin.digest);
+  if (
+    !isRetainedWindowsTarget(
+      /** @type {{ windowsProduct: string, windowsBuild: string }} */ (baseReport),
+    )
+  ) {
+    return {
+      report: {
+        ...baseReport,
+        status: 'unsupported',
+        detail:
+          `target provenance mismatch: expected Windows Server 2025 x64 (build >= 26100), ` +
+          `observed ProductName="${/** @type {{ windowsProduct: string }} */ (baseReport).windowsProduct}" ` +
+          `build=${/** @type {{ windowsBuild: string }} */ (baseReport).windowsBuild}. ` +
+          'Windows 11 x64 remains not-run.',
+        cases: [],
+        launcherExecutableSha256,
       },
       exitCode: REQUIRED ? 1 : 0,
     };
@@ -458,6 +517,8 @@ async function main() {
       report: {
         ...baseReport,
         status: allPass ? 'pass' : 'fail',
+        targetClass: 'windows-server-2025-x64',
+        launcherExecutableSha256,
         rustVersion: fixture.rustVersion,
         launcherSha256: createHash('sha256').update(readFileSync(LAUNCHER)).digest('hex'),
         pluginId: approved.summary.pluginId,

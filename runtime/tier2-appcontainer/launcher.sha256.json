@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "algorithm": "sha256",
+  "build": {
+    "package": "tono-tier2-appcontainer",
+    "profile": "dev",
+    "rustToolchain": "1.100.1",
+    "rustflags": ["-C", "link-args=/Brepro"],
+    "target": "x86_64-pc-windows-msvc"
+  },
+  "sha256": "46a8ad6ad9dd7574e9642aef7e4afbc76e330c0614febd7a217f8d34ebd66c59"
+}

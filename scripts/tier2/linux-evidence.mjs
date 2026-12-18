@@ -39,6 +39,33 @@ const REQUIRED = process.env.TIER2_EVIDENCE_REQUIRED === '1';
  */
 
 /**
+ * Parse /etc/os-release (key=value lines). Missing keys come back empty.
+ * @returns {{ id: string, versionId: string, pretty: string }}
+ */
+function readOsRelease() {
+  /** @type {Record<string, string>} */
+  const values = {};
+  try {
+    for (const line of readFileSync('/etc/os-release', 'utf8').split('\n')) {
+      const match = /^([A-Z_]+)=(".*"|[^"\n]*)$/.exec(line.trim());
+      if (match) {
+        values[match[1]] = match[2].replace(/^"|"$/g, '');
+      }
+    }
+  } catch {
+    return { id: 'unknown', versionId: 'unknown', pretty: 'unknown' };
+  }
+  return {
+    id: values.ID ?? 'unknown',
+    versionId: values.VERSION_ID ?? 'unknown',
+    pretty: values.PRETTY_NAME ?? 'unknown',
+  };
+}
+
+/** The retained Linux Tier 2 target is Ubuntu 24.04 x64. */
+const RETAINED_LINUX = { id: 'ubuntu', versionId: '24.04' };
+
+/**
  * @param {string} caseId
  * @param {boolean} ok
  * @param {string} detail
@@ -99,6 +126,23 @@ async function main() {
   if (process.platform !== 'linux' || process.arch !== 'x64') {
     return {
       report: { ...baseReport, status: 'unsupported', bwrapVersion: readBwrapVersion(), cases: [] },
+      exitCode: REQUIRED ? 1 : 0,
+    };
+  }
+  const osRelease = readOsRelease();
+  const retainedTarget =
+    osRelease.id === RETAINED_LINUX.id && osRelease.versionId === RETAINED_LINUX.versionId;
+  if (!retainedTarget) {
+    return {
+      report: {
+        ...baseReport,
+        status: 'unsupported',
+        osRelease,
+        detail:
+          `target provenance mismatch: expected Ubuntu 24.04 x64, ` +
+          `observed ${osRelease.pretty}. Evidence is only recorded for the retained target.`,
+        cases: [],
+      },
       exitCode: REQUIRED ? 1 : 0,
     };
   }
@@ -440,6 +484,8 @@ async function main() {
       report: {
         ...baseReport,
         status: allPass ? 'pass' : 'fail',
+        targetClass: 'ubuntu-24.04-x64',
+        osRelease,
         bwrapVersion,
         bwrapPackageRevision,
         rustVersion: fixture.rustVersion,

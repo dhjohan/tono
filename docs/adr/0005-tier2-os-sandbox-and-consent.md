@@ -103,6 +103,31 @@ the sandbox in the host mediation layer, consumed as-is by later slices with
 real host IO. They are not prerequisites for the launcher slices, and their
 surfaces remain `not-run` until then.
 
+## Addendum (2026-12-17): launcher binary binding and target provenance
+
+Independent post-merge review found that §3 binds the Windows launcher _sources_
+(`main.rs`, `Cargo.toml`, `Cargo.lock`, and the JS launcher) into the sandbox
+profile, but not the executable that `child_process.spawn` actually starts, and
+that both harnesses trusted their configured target rather than verifying it.
+The remediation, in force from this date:
+
+- The launcher binary is bound by SHA-256 pin in
+  `runtime/tier2-appcontainer/launcher.sha256.json`. The pin is produced by an
+  audited, byte-reproducible build (pinned Rust 1.100.1, `/Brepro` linker flag
+  via `.cargo/config.toml`; verified identical across build paths). The launcher
+  verifies the pinned digest pre-spawn on every launch and refuses to spawn on
+  mismatch. CI re-verifies the freshly built binary on every run
+  (`scripts/tier2/verify-launcher-pin.mjs`); re-pinning is an explicit,
+  audited `scripts/tier2/pin-launcher-digest.mjs` step.
+- The Windows evidence harness now records `targetClass:
+windows-server-2025-x64` only when the registry reports Windows Server 2025
+  with build >= 26100; any other target reports `unsupported`. Windows 11 x64
+  remains `not-run` and must not be claimed on Server 2025 evidence. The Linux
+  harness likewise accepts only `/etc/os-release` ID=ubuntu VERSION_ID=24.04.
+- The retained Windows target is therefore Windows Server 2025 x64. If the
+  retained runner moves (e.g. to Windows 11), the gate must be updated in the
+  same reviewed change that updates this ADR and the spec.
+
 ## Consequences
 
 - Phase G sequence: spec/ADR (this slice) → minimal `membrane approve` /
