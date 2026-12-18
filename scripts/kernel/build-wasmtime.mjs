@@ -46,8 +46,8 @@ export function ensureWasmtimeDaemon() {
     throw new Error('runtime/wasmtime-daemon/Cargo.lock is required');
   }
   const lock = readFileSync(LOCK_PATH, 'utf8');
-  if (!lock.includes('name = "wasmtime"') || !lock.includes('version = "51.0.1"')) {
-    throw new Error('Cargo.lock does not pin wasmtime 51.0.1');
+  if (!lock.includes('name = "wasmtime"') || !lock.includes('version = "51.0.2"')) {
+    throw new Error('Cargo.lock does not pin wasmtime 51.0.2');
   }
   const build = spawnSync(
     'cargo',

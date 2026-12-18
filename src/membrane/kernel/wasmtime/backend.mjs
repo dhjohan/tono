@@ -30,7 +30,7 @@ export const WASMTIME_RUNTIME_DIGEST =
   '4dc2ff0d041a35fa89e2b08158c4fd4b625aafd134a297eb8da33a99f776ee21';
 
 /** Exact backend labels for evidence. */
-export const WASMTIME_BACKEND_VERSION = 'wasmtime@51.0.1/quickjs-wasi@3.7.1/quickjs-ng@0.18.0';
+export const WASMTIME_BACKEND_VERSION = 'wasmtime@51.0.2/quickjs-wasi@3.7.1/quickjs-ng@0.18.0';
 
 /** Maximum daemon protocol line, including the JSON payload wrapper. */
 export const MAX_WASMTIME_PROTOCOL_LINE_BYTES = 256 * 1024;
