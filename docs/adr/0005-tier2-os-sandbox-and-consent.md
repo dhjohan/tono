@@ -1,6 +1,6 @@
 # ADR 0005: Tier 2 OS sandbox mechanism and consent principal
 
-- Status: Accepted; reviewed target-specific harness remediation complete
+- Status: Accepted; reviewed harness remediation required and in progress
 - Date: 2026-12-15
 - Depends on: ADR 0002 capability membrane (decisions 4 and 10), ADR 0004 kernel
   runtime and supply chain

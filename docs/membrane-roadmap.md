@@ -475,22 +475,19 @@ Gate:
 - Unsaved traces use the same strict evidence statuses.
 - `not-run` and `unsupported` never count as passes.
 
-Status (2026-12-17): the reviewed remediation of slices 1–3 is complete as
-harness evidence — Tier 2 subprocess launchers with per-platform OS sandboxes
-(Linux bubblewrap + seccomp + cgroup v2, Windows AppContainer + Job Object),
-the closure-bound wrapper consent gate and minimal `membrane approve`/`inspect`
-CLI, and host mediation consumption of the Phase D egress/secret/UI modules.
-All 14 Linux cases pass on Ubuntu 24.04 x64 and all 12 Windows cases pass on
-Windows 11 x64 for checked-in native/helper payload probes. Every launch
-requires a one-use authorization, exact approved artifact staging in a fresh
-wrapper-owned root, and the approved limits. Linux evidence runs under `sudo`
-with `supervisorUid: 0` recorded because the retained CI kernel denies
-unprivileged bubblewrap user-namespace/loopback setup; unprivileged Linux
-launch remains `not-run`, and root/unprivileged equivalence is not claimed.
-These target-specific suites do not complete Phase G. Remaining work: full
-adversarial matrix expansion beyond the harness scenarios, `membrane trace` /
-`membrane quarantine`, real public egress and renderer evidence, and Tier 2
-guest compatibility evidence. No support or production claim follows.
+Status (2026-12-17): a defect-review follow-up is required before the bounded
+Tier 2 harness claims can be restored. The repository contains per-platform
+launchers, wrapper-owned consent and artifact-closure binding, and 14 Linux /
+12 Windows case entries, but review found that the Windows runner was Windows
+Server 2025 rather than Windows 11 x64 with Linux run with supervisorUid: 0, that resource/handle/handle-cleanup
+cases do not all prove the cited control, and that lifecycle, journaling, and
+UI input defects remain open until remediation and target-specific evidence
+complete. Checked-in probes are not arbitrary guest compatibility or production
+confinement. Unprivileged Linux launch remains `not-run`; Windows 11 x64 is
+`not-run`; real public egress and renderer evidence remain unavailable. Full
+adversarial matrix expansion, `membrane trace`/`membrane quarantine`, and Tier 2
+guest compatibility evidence also remain outside the harness result. No support
+or production claim follows.
 
 ---
 

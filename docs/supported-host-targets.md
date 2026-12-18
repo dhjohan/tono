@@ -11,15 +11,13 @@ parity fixtures on Ubuntu 24.04 x64 and the Windows x64 CI environment under Nod
 22.19.0/24.9.0. That is kernel-harness evidence, not a host adapter and not support for any
 host package, plugin tier, guest, or launch surface.
 
-Tier 2 harness evidence (not support): all 14 target-specific `TIER2-*` cases
-pass for checked-in native/helper payload probes on Ubuntu 24.04 x64 under
-bubblewrap + seccomp + cgroup v2 with the supervisor recorded as uid 0, and all
-12 Windows cases pass on Windows 11 x64 under AppContainer + Job Objects.
-Consent is bound to the exact artifact closure and launcher profile, with fresh
-approved staging and limits on every launch. Unprivileged Linux launch remains
-`not-run` on the retained CI kernel; root/unprivileged equivalence is not
-claimed. The suites have different target-specific cases, and an absent case is
-not a pass.
+Tier 2 harness evidence (not support): Ubuntu 24.04 x64 CI reports 14 case
+entries under bubblewrap + seccomp + cgroup v2 with supervisor uid 0. The
+current Windows CI runs on Windows Server 2025 x64 and reports 12 case
+entries. Review found that some assertions do not yet prove their named
+control, so the entry count is not evidence that every resource, descriptor,
+profile, or lifecycle claim holds. Unprivileged Linux launch and Windows 11 x64
+are `not-run`; Server 2025 evidence cannot be transferred to Windows 11.
 
 The passing target-specific checked-in payload harness evidence explicitly does
 not declare Tier 2 supported on either target; the declaration above stands.

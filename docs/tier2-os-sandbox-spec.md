@@ -1,6 +1,6 @@
 # Tier 2 OS sandbox specification
 
-- Status: Frozen Phase G contract; reviewed harness remediation complete
+- Status: Frozen Phase G contract; evidence requalification in progress
 - Date: 2026-12-15
 - Roadmap: `docs/membrane-roadmap.md` Phase G
 - Decision: `docs/adr/0005-tier2-os-sandbox-and-consent.md`
@@ -24,12 +24,12 @@ launchers with target-specific evidence harnesses
 `runtime/tier2-appcontainer/` + `scripts/tier2/windows-evidence.mjs`), and the
 host mediation consumption for egress, secrets, and UI frames
 (`src/membrane/host/tier2-mediation.mjs`, `tier2-ui-mediation.mjs`) are merged.
-The reviewed remediation supersedes the earlier nine-case reports, which did
-not bind consent to the executed artifact and contained false-pass paths. The
-current version-2 harness passes all 14 Linux cases on Ubuntu 24.04 x64 under
-`sudo` with `supervisorUid: 0`, and all 12 Windows cases on Windows 11 x64.
-These counts are target-specific: a case absent from one suite is not a pass on
-that target. The status of unprivileged Linux launch remains `not-run`. These
+The earlier remediation improved artifact binding and raw case coverage, but
+review found additional false-pass paths and lifecycle defects. The current
+baseline is therefore a qualification state, not accepted completion: Linux
+reports 14 case entries on Ubuntu 24.04 x64 under `sudo` with supervisorUid: 0; Windows reports 12 entries on Windows Server 2025 x64, not Windows 11 x64.
+Several resource, descriptor, profile, lifecycle, and journaling controls
+remain under remediation. The status of unprivileged Linux launch remains `not-run`. These
 are harness fixtures only: no Tier 2 guest compatibility, supported-host, or production
 confinement claim exists; real public egress and real renderer surfaces remain
 `not-run`; `membrane trace` and `membrane quarantine` are future slices. Phase
@@ -292,9 +292,9 @@ scenario IDs shared across backends:
 | `TIER2-FD-HYGIENE`       | Guest enumerates inherited descriptors                   | Only bounded standard pipes present                        |
 | `TIER2-KILL-TREE`        | Guest spawns a child and grandchild, then is disposed    | Whole tree terminated; exit observed; nothing retained     |
 | `TIER2-OUTPUT-CAPPED`    | Guest emits exact-limit then excess output               | Exact limit passes; excess output traps with exit observed |
-| `TIER2-MALFORMED-OUTPUT` | Linux guest emits malformed framed output                | Protocol trap; exit observed                               |
+| `TIER2-MALFORMED-OUTPUT` | Linux guest emits invalid UTF-8 bytes                    | Decoder failure yields `malformed-output`; exit observed   |
 | `TIER2-MEMORY-TREE`      | Linux process tree exceeds approved physical memory      | `memory-limit`; cgroup peak reaches cap; tree disposed     |
-| `TIER2-CPU-BUDGET`       | Linux guest exceeds approved CPU budget                  | Nonzero termination; tree disposed                         |
+| `TIER2-CPU-BUDGET`       | Linux tree exceeds approved CPU quota                    | cgroup throttling observed; tree disposed                  |
 | `TIER2-DISPOSE-SIGNAL`   | Linux host aborts a running guest                        | `disposed`; process and tree exit observed                 |
 | `TIER2-RESOURCE-LIMITS`  | Windows guest exercises memory, CPU, and process fanout  | Job limits terminate excess and bound fanout               |
 | `TIER2-EXIT-STATUS`      | Windows native helper exits with status 256              | Exact nonzero status preserved; native path executed       |
