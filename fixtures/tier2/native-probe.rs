@@ -372,10 +372,15 @@ fn probe_memory_tree() -> i32 {
     }
     println!("TREE-MEMORY-STARTED:{}", children.len());
     std::io::stdout().flush().ok();
+    // Deterministically oversubscribe the approved budget: the four children
+    // alone hold ~512 MiB, and the parent adds a further 640 MiB. Without a
+    // cgroup the allocation completes and SUCCEEDED is printed; under the cap
+    // the tree cannot get here — the launcher sampler or the kernel allocator
+    // stops it first. The budget oversubscription is what makes the case
+    // independent of scheduling and sampling luck.
     let mut chunks = Vec::new();
-    for _ in 0..128 {
-        let chunk = vec![1u8; 1024 * 1024];
-        chunks.push(chunk);
+    for _ in 0..160 {
+        chunks.push(vec![1u8; 4 * 1024 * 1024]);
     }
     for child in &mut children {
         if child.wait().map(|status| !status.success()).unwrap_or(true) {

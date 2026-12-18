@@ -210,16 +210,31 @@ function fakeLauncherChild(status = 0) {
   const child = Object.assign(new EventEmitter(), {
     stdout: new EventEmitter(),
     stderr: new EventEmitter(),
+    /** @type {number | null} */
     exitCode: null,
+    /** @type {string | null} */
     signalCode: null,
     killed: false,
-    kill: () => {
+    /** @param {string} [signal] */
+    kill: (signal) => {
+      if (child.killed) {
+        return true;
+      }
       child.killed = true;
-      setTimeout(() => child.emit('close', status, null), 0);
+      child.exitCode = status;
+      setTimeout(() => child.emit('close', status, signal ?? null));
       return true;
     },
   });
-  setTimeout(() => child.emit('close', status, null), 0);
+  setTimeout(() => {
+    child.emit('spawn');
+    setTimeout(() => {
+      if (child.exitCode === null) {
+        child.exitCode = status;
+      }
+      child.emit('close', status, null);
+    });
+  });
   return child;
 }
 
@@ -279,4 +294,110 @@ test('a lifecycle publisher failure terminates the child and emits no stopped ev
   );
   assert.equal(child.killed, true);
   assert.deepEqual(events, ['tier2_consent_granted', 'tier2_process_started']);
+});
+
+test('a failed spawn rejects before any process_started event and does not kill blindly', async (t) => {
+  const approval = approved('win32');
+  const pack = createTier2PolicyPack(packInput('win32', approval));
+  const spawnError = new Error('spawn /bin/false ENOENT');
+  const child = Object.assign(new EventEmitter(), {
+    stdout: new EventEmitter(),
+    stderr: new EventEmitter(),
+    exitCode: null,
+    signalCode: null,
+    killed: false,
+    kill: () => {
+      child.killed = true;
+      return true;
+    },
+  });
+  t.mock.method(childProcess, 'spawn', () => child);
+  setTimeout(() => child.emit('error', spawnError));
+  /** @type {string[]} */
+  const events = [];
+  await assert.rejects(
+    runWindowsAppContainer(
+      authorizeTier2Launch(pack),
+      {
+        launcherPath: process.execPath,
+        lifecycle: { instanceEpoch: 11, publish: (event) => events.push(String(event.event)) },
+      },
+      { platform: 'win32', arch: 'x64' },
+    ),
+    (error) => error === spawnError,
+  );
+  assert.deepEqual(events, ['tier2_consent_granted']);
+  assert.equal(child.killed, false);
+});
+
+test('a child error after spawn rejects the launch and emits no process_stopped', async (t) => {
+  const approval = approved('win32');
+  const pack = createTier2PolicyPack(packInput('win32', approval));
+  const child = Object.assign(new EventEmitter(), {
+    stdout: new EventEmitter(),
+    stderr: new EventEmitter(),
+    /** @type {number | null} */
+    exitCode: null,
+    /** @type {string | null} */
+    signalCode: null,
+    killed: false,
+    kill: () => {
+      child.killed = true;
+      child.exitCode = 1;
+      setTimeout(() => child.emit('close', 1, null));
+      return true;
+    },
+  });
+  t.mock.method(childProcess, 'spawn', () => child);
+  setTimeout(() => {
+    child.emit('spawn');
+    setTimeout(() => child.emit('error', new Error('child exploded')));
+  });
+  /** @type {string[]} */
+  const events = [];
+  await assert.rejects(
+    runWindowsAppContainer(
+      authorizeTier2Launch(pack),
+      {
+        launcherPath: process.execPath,
+        lifecycle: { instanceEpoch: 12, publish: (event) => events.push(String(event.event)) },
+      },
+      { platform: 'win32', arch: 'x64' },
+    ),
+    /child exploded/,
+  );
+  assert.deepEqual(events, ['tier2_consent_granted', 'tier2_process_started']);
+});
+
+test('a publisher failure at process_stopped fails closed', async (t) => {
+  const approval = approved('win32');
+  const pack = createTier2PolicyPack(packInput('win32', approval));
+  const child = fakeLauncherChild(0);
+  t.mock.method(childProcess, 'spawn', () => child);
+  /** @type {string[]} */
+  const events = [];
+  await assert.rejects(
+    runWindowsAppContainer(
+      authorizeTier2Launch(pack),
+      {
+        launcherPath: process.execPath,
+        lifecycle: {
+          instanceEpoch: 13,
+          publish: (event) => {
+            events.push(String(event.event));
+            if (event.event === 'tier2_process_stopped') {
+              throw new Error('stop publisher failed');
+            }
+          },
+        },
+      },
+      { platform: 'win32', arch: 'x64' },
+    ),
+    /stop publisher failed/,
+  );
+  assert.deepEqual(events, [
+    'tier2_consent_granted',
+    'tier2_process_started',
+    'tier2_process_stopped',
+  ]);
 });

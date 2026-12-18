@@ -28,9 +28,18 @@ import {
   linuxCgroupProcessIds,
 } from './linux-cgroup.mjs';
 import { buildLinuxSeccompFilter } from './seccomp-filter.mjs';
+import { waitForChildClose, waitForChildSpawn } from './child-process.mjs';
 
 export const BWRAP_PINNED_VERSION = '0.9.0';
 export const BWRAP_PINNED_PACKAGE_REVISION = '0.9.0-1ubuntu0.3';
+/**
+ * @param {AbortSignal | undefined} signal
+ * @returns {boolean}
+ */
+function isAbortRequested(signal) {
+  return signal?.aborted === true;
+}
+
 const SECCOMP_FD = 3;
 const MAX_OUTPUT_BYTES = 65536;
 export const GUEST_MOUNT = '/guest';
@@ -276,22 +285,102 @@ async function runLinuxBwrap(authorization, options = {}, host = {}) {
   assertPinnedBwrapPackageRevision(readBwrapPackageRevision());
   const runtimePath = canonicalTier2Runtime(process.execPath);
   const environment = readTier2Environment(options.environment);
-  const staged = stageTier2Launch(authorization, 'linux');
-  const filterDir = mkdtempSync(join(tmpdir(), 'tono-tier2-seccomp-'));
-  const filterPath = join(filterDir, 'seccomp.bpf');
+  const startedAt = Date.now();
+  /** @type {import('./launch-root.mjs').StagedTier2Launch | null} */
+  let staged = null;
+  /** @type {string | null} */
+  let filterDir = null;
   let filterFd = -1;
   /** @type {ReturnType<typeof createLinuxCgroup> | null} */
   let cgroup = null;
-  const startedAt = Date.now();
   try {
+    staged = stageTier2Launch(authorization, 'linux');
+    filterDir = mkdtempSync(join(tmpdir(), 'tono-tier2-seccomp-'));
+    const filterPath = join(filterDir, 'seccomp.bpf');
     writeFileSync(filterPath, buildLinuxSeccompFilter(), { flag: 'wx', mode: 0o600 });
     filterFd = openSync(filterPath, 'r');
-    if (options.signal?.aborted === true) {
+    if (isAbortRequested(options.signal)) {
       throw new Error('Tier 2 launch disposed before host_spawn');
     }
     cgroup = createLinuxCgroup(admitted.memoryBytes, admitted.cpuSeconds, admitted.timeoutMs);
     const cgroupPath = cgroup.path;
     const entryArgument = `${GUEST_MOUNT}/${admitted.entryPath}`;
+    /** @type {Buffer[]} */
+    const stdoutChunks = [];
+    /** @type {Buffer[]} */
+    const stderrChunks = [];
+    /** @type {NodeJS.Timeout | undefined} */
+    let samplingTimer;
+    let cgroupPeakMemoryBytes = 0;
+    let cgroupPeakProcesses = 0;
+    /** @type {Set<number>} */
+    const cgroupProcessIds = new Set();
+    let outputBytes = 0;
+    let outputLimitHit = false;
+    let timedOut = false;
+    let disposed = false;
+    let memoryLimitHit = false;
+    /** @type {Error | null} */
+    let backgroundError = null;
+    /**
+     * @param {string} reason
+     */
+    const terminate = (reason) => {
+      if (reason === 'timeout') {
+        timedOut = true;
+      } else if (reason === 'disposed') {
+        disposed = true;
+      } else if (reason === 'memory-limit') {
+        memoryLimitHit = true;
+      }
+      if (child.exitCode === null && child.signalCode === null && !child.kill('SIGKILL')) {
+        backgroundError ??= new Error('failed to signal the bubblewrap supervisor');
+      }
+      try {
+        killLinuxCgroup(cgroupPath);
+      } catch (error) {
+        backgroundError ??= error instanceof Error ? error : new Error(String(error));
+      }
+    };
+    const sampleCgroup = () => {
+      try {
+        const currentBytes = linuxCgroupMemoryCurrent(cgroupPath);
+        cgroupPeakMemoryBytes = Math.max(cgroupPeakMemoryBytes, currentBytes);
+        const processIds = linuxCgroupProcessIds(cgroupPath);
+        for (const processId of processIds) {
+          cgroupProcessIds.add(processId);
+        }
+        cgroupPeakProcesses = Math.max(cgroupPeakProcesses, processIds.length);
+        if (currentBytes >= admitted.memoryBytes) {
+          terminate('memory-limit');
+          return;
+        }
+        samplingTimer = setTimeout(sampleCgroup, 10);
+      } catch {
+        // The run is already completing/disposal has removed the cgroup. Any
+        // other read failure is fatal below and cannot be reported as evidence.
+        backgroundError ??= new Error('cgroup resource observation failed');
+      }
+    };
+    /**
+     * @param {Buffer} chunk
+     * @param {Buffer[]} chunks
+     */
+    const collect = (chunk, chunks) => {
+      const remaining = MAX_OUTPUT_BYTES - outputBytes;
+      outputBytes += chunk.length;
+      if (outputBytes > MAX_OUTPUT_BYTES) {
+        if (remaining > 0) {
+          chunks.push(chunk.subarray(0, remaining));
+        }
+        if (!outputLimitHit) {
+          outputLimitHit = true;
+          terminate('output-limit');
+        }
+        return;
+      }
+      chunks.push(chunk);
+    };
     const child = childProcess.spawn(
       '/bin/sh',
       buildLinuxCgroupShellArgs(
@@ -313,90 +402,41 @@ async function runLinuxBwrap(authorization, options = {}, host = {}) {
     );
     closeSync(filterFd);
     filterFd = -1;
+    child.stdout?.on('data', (/** @type {Buffer} */ chunk) => collect(chunk, stdoutChunks));
+    child.stderr?.on('data', (/** @type {Buffer} */ chunk) => collect(chunk, stderrChunks));
+    child.stdout?.on('error', () => {
+      backgroundError ??= new Error('stdout pipe failed');
+    });
+    child.stderr?.on('error', () => {
+      backgroundError ??= new Error('stderr pipe failed');
+    });
 
-    /** @type {Buffer[]} */
-    const stdoutChunks = [];
-    /** @type {Buffer[]} */
-    const stderrChunks = [];
-    let cgroupPeakMemoryBytes = 0;
-    let cgroupPeakProcesses = 0;
-    /** @type {Set<number>} */
-    const cgroupProcessIds = new Set();
-    /** @type {NodeJS.Timeout | undefined} */
-    let samplingTimer;
-    const sampleCgroup = () => {
-      try {
-        const currentBytes = linuxCgroupMemoryCurrent(cgroupPath);
-        cgroupPeakMemoryBytes = Math.max(cgroupPeakMemoryBytes, currentBytes);
-        const processIds = linuxCgroupProcessIds(cgroupPath);
-        for (const processId of processIds) {
-          cgroupProcessIds.add(processId);
-        }
-        cgroupPeakProcesses = Math.max(cgroupPeakProcesses, processIds.length);
-        if (currentBytes >= admitted.memoryBytes) {
-          terminate('memory-limit');
-          return;
-        }
-        samplingTimer = setTimeout(sampleCgroup, 10);
-      } catch {
-        // The run is already completing/disposal has removed the cgroup. Any
-        // other read failure is fatal below and cannot be reported as evidence.
-        backgroundError ??= new Error('cgroup resource observation failed');
-      }
-    };
-    sampleCgroup();
-    let outputBytes = 0;
-    let outputLimitHit = false;
-    let timedOut = false;
-    let disposed = false;
-    let memoryLimitHit = false;
-    /** @type {Error | null} */
-    let backgroundError = null;
-    /**
-     * @param {string} reason
-     */
-    function terminate(reason) {
-      if (reason === 'timeout') {
-        timedOut = true;
-      } else if (reason === 'disposed') {
-        disposed = true;
-      } else if (reason === 'memory-limit') {
-        memoryLimitHit = true;
-      }
-      if (child.exitCode === null && child.signalCode === null && !child.kill('SIGKILL')) {
-        backgroundError ??= new Error('failed to signal the bubblewrap supervisor');
-      }
-      try {
-        killLinuxCgroup(cgroupPath);
-      } catch (error) {
-        backgroundError ??= error instanceof Error ? error : new Error(String(error));
-      }
+    // The start event is published only after the OS confirms the spawn;
+    // a failed spawn must surface as a rejected launch, never as a started
+    // process.
+    await waitForChildSpawn(child);
+    if (isAbortRequested(options.signal)) {
+      terminate('disposed');
+      await waitForChildClose(child, 5000);
+      throw new Error('Tier 2 launch disposed before the child started');
     }
+    try {
+      lifecycle?.processStarted(admitted);
+    } catch (error) {
+      // Publisher failure must not strand a live child or leave dangling
+      // timers: kill the whole tree, reap, then propagate the failure.
+      terminate('disposed');
+      await waitForChildClose(child, 5000);
+      throw error;
+    }
+
+    sampleCgroup();
     const timer = setTimeout(() => terminate('timeout'), admitted.timeoutMs);
     const onAbort = () => terminate('disposed');
     options.signal?.addEventListener('abort', onAbort, { once: true });
-
-    /**
-     * @param {Buffer} chunk
-     * @param {Buffer[]} chunks
-     */
-    function collect(chunk, chunks) {
-      const remaining = MAX_OUTPUT_BYTES - outputBytes;
-      outputBytes += chunk.length;
-      if (outputBytes > MAX_OUTPUT_BYTES) {
-        if (remaining > 0) {
-          chunks.push(chunk.subarray(0, remaining));
-        }
-        if (!outputLimitHit) {
-          outputLimitHit = true;
-          terminate('output-limit');
-        }
-        return;
-      }
-      chunks.push(chunk);
+    if (isAbortRequested(options.signal)) {
+      onAbort();
     }
-    child.stdout?.on('data', (/** @type {Buffer} */ chunk) => collect(chunk, stdoutChunks));
-    child.stderr?.on('data', (/** @type {Buffer} */ chunk) => collect(chunk, stderrChunks));
 
     /** @type {Promise<{ code: number | null, signal: string | null }>} */
     const completionPromise = new Promise((resolve, reject) => {
@@ -412,7 +452,6 @@ async function runLinuxBwrap(authorization, options = {}, host = {}) {
         reject(backgroundError);
       }, admitted.timeoutMs + 5000);
     });
-    lifecycle?.processStarted(admitted);
     const completion = await Promise.race([completionPromise, watchdogFailure]).finally(() => {
       clearTimeout(timer);
       if (watchdog !== undefined) {
@@ -471,8 +510,10 @@ async function runLinuxBwrap(authorization, options = {}, host = {}) {
       if (filterFd >= 0) {
         closeSync(filterFd);
       }
-      rmSync(filterDir, { recursive: true, force: true });
-      staged.cleanup();
+      if (filterDir !== null) {
+        rmSync(filterDir, { recursive: true, force: true });
+      }
+      staged?.cleanup();
     }
   }
 }
