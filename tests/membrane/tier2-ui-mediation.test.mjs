@@ -193,3 +193,45 @@ test('a pack without ui approval cannot construct the mediator', () => {
     (error) => error instanceof SchemaError && error.stage === 'policy',
   );
 });
+
+test('a failed journal append fails closed before any quota-state effect', () => {
+  const mediator = createTier2UiMediator({
+    pack: admittedPack(),
+    instanceEpoch: 1,
+    now: () => 1000,
+    journal: {
+      append: (/** @type {unknown} */ record) => record,
+      appendUi: () => {
+        throw new Error('journal unavailable');
+      },
+    },
+  });
+
+  // The oversized frame's drop decision cannot be journaled, so the mediator
+  // fails closed and the drop counter is never incremented.
+  assert.throws(
+    () => mediator.mediateUiFrame(frame(1, 'statusline', 'x'.repeat(400))),
+    /journal unavailable/,
+  );
+  assert.equal(mediator.snapshot().slots[0].dropCounts.maxFrameBytes, 0);
+
+  // A commit whose journal append fails likewise leaves revision and rate
+  // state untouched.
+  assert.throws(() => mediator.mediateUiFrame(frame(1)), /journal unavailable/);
+  assert.deepEqual(mediator.snapshot().slots[0].acceptedCommitTimestamps, []);
+  assert.equal(mediator.snapshot().slots[0].lastCommittedRevision, 0);
+
+  // A denial whose journal append fails also fails closed.
+  const denialMediator = createTier2UiMediator({
+    pack: admittedPack(),
+    instanceEpoch: 1,
+    now: () => 1000,
+    journal: {
+      append: () => {
+        throw new Error('journal unavailable');
+      },
+      appendUi: (/** @type {unknown} */ record) => record,
+    },
+  });
+  assert.throws(() => denialMediator.mediateUiFrame(frame(1, 'widget')), /journal unavailable/);
+});

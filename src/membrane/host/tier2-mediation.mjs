@@ -38,6 +38,7 @@ import { request as httpsRequest } from 'node:https';
 import { createEgressFirewall } from '../policy/egress-firewall.mjs';
 import { createPhantomSecretProxy } from '../policy/phantom-secret-proxy.mjs';
 import { deepFreeze } from '../manifest/canonical-json.mjs';
+import { findReservedRequestHeader, isReservedRequestHeader } from '../reserved-http-headers.mjs';
 import { policyFail } from '../schema-error.mjs';
 import { wireDenial } from '../sdk/errors.mjs';
 
@@ -84,18 +85,6 @@ import { wireDenial } from '../sdk/errors.mjs';
 
 const REQUEST_KEYS = new Set(['target', 'method', 'path', 'headers', 'body']);
 const ALLOWED_METHODS = new Set(['GET', 'HEAD', 'POST']);
-const RESERVED_REQUEST_HEADERS = new Set([
-  'connection',
-  'content-length',
-  'expect',
-  'host',
-  'keep-alive',
-  'proxy-connection',
-  'te',
-  'trailer',
-  'transfer-encoding',
-  'upgrade',
-]);
 const DEFAULT_TIMEOUT_MS = 10000;
 const MAX_TIMEOUT_MS = 60000;
 const DEFAULT_MAX_RESPONSE_BYTES = 65536;
@@ -127,19 +116,6 @@ function readBoundedOption(value, fallback, field, maximum) {
     throw policyFail(field, `must be an integer in [1, ${maximum}]`, selected);
   }
   return selected;
-}
-
-/**
- * @param {Record<string, string>} headers
- * @returns {string | null}
- */
-function findReservedRequestHeader(headers) {
-  for (const name of Object.keys(headers)) {
-    if (RESERVED_REQUEST_HEADERS.has(name.toLowerCase())) {
-      return name;
-    }
-  }
-  return null;
 }
 
 /**
@@ -519,36 +495,53 @@ export function createTier2EgressMediator(options) {
       );
     }
 
-    // 1. Exact target authorization (denials throw before any IO).
-    const targetEvaluation = firewall.assertTargetAllowed(target);
-    const permit = targetEvaluation.permit;
-    if (permit === null) {
-      // assertTargetAllowed only returns with a permit; keep the guard for
-      // the type checker and for defense in depth.
-      throw wireDenial(
-        'E_CAP_DENIED',
-        'policy',
-        'egress target must be approved',
-        target,
-        'policy',
+    // 1. Exact target authorization. The decision is journaled whether granted
+    // or denied, and the denial throws only after the journal record exists
+    // (INV-HOST-003: every decision is journaled before its effect).
+    const targetEvaluation = firewall.authorizeTarget(target);
+    options.journal?.append(targetEvaluation.decision);
+    if (targetEvaluation.denial !== null) {
+      const denial = targetEvaluation.denial;
+      throw wireDenial(denial.code, denial.field, denial.expectation, denial.actual, 'policy');
+    }
+    if (targetEvaluation.permit === null) {
+      // authorizeTarget returns without a permit only alongside a denial; this
+      // guard fails closed if that contract ever changes.
+      throw policyFail(
+        'tier2 egress target',
+        'must produce a resolution permit',
+        'missing permit without denial',
       );
     }
+    const permit = targetEvaluation.permit;
     const separator = permit.target.lastIndexOf(':');
     const host = permit.host;
     const port = Number(permit.target.slice(separator + 1));
 
     // 2. One resolution, authorized as a whole (rebinding denies here). The
-    // granted target decision is durable before the DNS effect.
-    options.journal?.append(targetEvaluation.decision);
+    // granted target decision is durable before the DNS effect, and the
+    // resolution decision — granted or denied — is durable before any further
+    // effect.
     const addresses = await resolveHost(host);
     throwIfDeadlineExceeded(signal);
-    const resolvedEvaluation = firewall.assertResolvedAllowed(permit, addresses);
+    const resolvedEvaluation = firewall.authorizeResolved(permit, addresses);
+    options.journal?.append(resolvedEvaluation.decision);
+    if (resolvedEvaluation.denial !== null) {
+      const denial = resolvedEvaluation.denial;
+      throw wireDenial(denial.code, denial.field, denial.expectation, denial.actual, 'policy');
+    }
     const pinnedAddress = /** @type {string} */ (/** @type {unknown[]} */ (addresses)[0]);
 
     // 3. Secret planning; protected and wrapper-owned headers deny before any
     // resolver callback runs. Resolved values stay scoped to this operation.
-    options.journal?.append(resolvedEvaluation.decision);
-    const secretEvaluation = proxy.assertEgressHeaders(host, requestInput.headers ?? {});
+    // The proxy decision is journaled before any later check or effect, so a
+    // reserved-header or protected-header denial is journaled too.
+    const secretEvaluation = proxy.evaluateEgressHeaders(host, requestInput.headers ?? {});
+    options.journal?.append(secretEvaluation.decision);
+    if (secretEvaluation.denial !== null) {
+      const denial = secretEvaluation.denial;
+      throw wireDenial(denial.code, denial.field, denial.expectation, denial.actual, 'policy');
+    }
     const plan = secretEvaluation.plan;
     if (plan === null) {
       throw wireDenial(
@@ -559,17 +552,19 @@ export function createTier2EgressMediator(options) {
         'policy',
       );
     }
+    // Defense in depth: the proxy already denies reserved guest headers with a
+    // durable decision record; these checks fail closed if that contract ever
+    // changes.
     const reservedGuestHeader = findReservedRequestHeader(plan.guestHeaders);
     if (reservedGuestHeader !== null) {
       throw reservedHeaderDenial(reservedGuestHeader);
     }
-    options.journal?.append(secretEvaluation.decision);
     /** @type {Record<string, string>} */
     const wireHeaders = { ...plan.guestHeaders };
     /** @type {string[]} */
     const resolvedSecrets = [];
     for (const entry of plan.secretHeaders) {
-      if (RESERVED_REQUEST_HEADERS.has(entry.header.toLowerCase())) {
+      if (isReservedRequestHeader(entry.header)) {
         throw reservedHeaderDenial(entry.header);
       }
       /** @type {string} */

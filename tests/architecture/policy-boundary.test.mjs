@@ -73,6 +73,7 @@ const ALLOWED_POLICY_IMPORTS = [
   '../dns-host.mjs',
   '../ip-address.mjs',
   '../manifest/canonical-json.mjs',
+  '../reserved-http-headers.mjs',
   '../rpc/wire-schema.mjs',
   '../schema-error.mjs',
   '../sdk/capability-request.mjs',

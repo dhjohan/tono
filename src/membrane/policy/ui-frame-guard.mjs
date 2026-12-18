@@ -13,13 +13,27 @@
  * host-supplied rolling 1000ms observation window. Byte, revision, and rate
  * drops increment separate per-slot violation counters and never consume an
  * accepted-commit slot. No clock or renderer exists in this pure layer.
+ *
+ * Evaluation and quota-state transition are two-phase so a host mediator can
+ * journal a decision before any effect: `evaluateCommit` computes the decision
+ * without mutating quota state (only the monotonic observation watermark
+ * advances, which is an observation, not a decision effect), and the returned
+ * evaluation carries a one-shot `apply` that performs the pending transition.
+ * A caller that journals must call `apply` only after the journal append
+ * succeeds; a failed journal therefore leaves quota state untouched. The byte
+ * quota is also measured against the raw input before any clone, so an
+ * over-limit frame never pays the full validation cost.
  */
 
 import { deepFreeze } from '../manifest/canonical-json.mjs';
 import { policyFail, SchemaError } from '../schema-error.mjs';
 import { wireDenial } from '../sdk/errors.mjs';
 import { jsonUtf8ByteLength, isPlainObject, readSdkPayloadObject } from '../sdk/json-payload.mjs';
-import { UI_SLOTS, validateUiFrameForHost } from '../sdk/ui-frame.mjs';
+import {
+  measureUiFrameInputBytesForHost,
+  UI_SLOTS,
+  validateUiFrameForHost,
+} from '../sdk/ui-frame.mjs';
 import { createPolicyDecisionRecord, POLICY_STAGE } from './decision.mjs';
 import { createUiFrameDecision } from './ui-decision.mjs';
 
@@ -53,6 +67,8 @@ import { createUiFrameDecision } from './ui-decision.mjs';
  * @property {ValidatedUiFrame | null} frame the frozen frame to render, or null on a drop/denial
  * @property {UiFrameTrace | null} trace sanitized host audit metadata
  * @property {PolicyDenialMetadata | null} denial set only for an unapproved slot
+ * @property {() => void} apply one-shot pending quota-state transition; call exactly once, and
+ *   only after the decision has been journaled when the caller journals
  * @typedef {Object} SlotSnapshot
  * @property {string} slot
  * @property {number} lastCommittedRevision
@@ -263,13 +279,59 @@ export function createUiFrameGuard(options) {
 
   /**
    * @param {string} slot
-   * @param {number} frameBytes
-   * @param {UiFrameDropReason} reasonClass
+   * @returns {SlotState}
+   */
+  function stateFor(slot) {
+    return /** @type {SlotState} */ (slotStates.get(slot));
+  }
+
+  /**
+   * Attach the one-shot pending transition to an evaluation. `apply` runs
+   * exactly once: a second call is a caller-contract violation and fails
+   * closed rather than double-counting quota state.
+   *
+   * @param {Omit<UiFrameEvaluation, 'apply'>} evaluation
+   * @param {() => void} transition
    * @returns {UiFrameEvaluation}
    */
-  function drop(slot, frameBytes, reasonClass) {
-    const state = /** @type {SlotState} */ (slotStates.get(slot));
-    state.dropCounts[reasonClass] += 1;
+  function withTransition(evaluation, transition) {
+    let applied = false;
+    const apply = () => {
+      if (applied) {
+        throw new Error('ui frame guard evaluation transition applied more than once');
+      }
+      applied = true;
+      transition();
+    };
+    return Object.freeze({ ...evaluation, apply });
+  }
+
+  /**
+   * Read the raw `slot` field of a preflighted frame input. The bounded
+   * preflight verified plain enumerable data properties only, so this read
+   * never invokes an accessor. Returns null when the field is absent or not a
+   * string.
+   *
+   * @param {unknown} value
+   * @returns {string | null}
+   */
+  function readRawSlot(value) {
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+      return null;
+    }
+    const slot = /** @type {Record<string, unknown>} */ (value).slot;
+    return typeof slot === 'string' ? slot : null;
+  }
+
+  /**
+   * @param {string} slot
+   * @param {number} frameBytes
+   * @param {UiFrameDropReason} reasonClass
+   * @param {number} nowMs
+   * @returns {UiFrameEvaluation}
+   */
+  function drop(slot, frameBytes, reasonClass, nowMs) {
+    const state = stateFor(slot);
     const trace = /** @type {UiFrameTrace} */ (
       Object.freeze({
         event: 'ui_frame_drop',
@@ -282,12 +344,18 @@ export function createUiFrameGuard(options) {
         frameBytes,
       })
     );
-    return Object.freeze({
-      decision: createUiFrameDecision('dropped', `ui.${reasonClass}`),
-      frame: null,
-      trace,
-      denial: null,
-    });
+    return withTransition(
+      Object.freeze({
+        decision: createUiFrameDecision('dropped', `ui.${reasonClass}`),
+        frame: null,
+        trace,
+        denial: null,
+      }),
+      () => {
+        state.acceptedCommitTimestamps = pruneAcceptedCommits(state, nowMs);
+        state.dropCounts[reasonClass] += 1;
+      },
+    );
   }
 
   /**
@@ -298,9 +366,7 @@ export function createUiFrameGuard(options) {
    * @returns {UiFrameEvaluation}
    */
   function commit(slot, frame, frameBytes, nowMs) {
-    const state = /** @type {SlotState} */ (slotStates.get(slot));
-    state.lastCommittedRevision = frame.revision;
-    state.acceptedCommitTimestamps = [...state.acceptedCommitTimestamps, nowMs];
+    const state = stateFor(slot);
     const trace = /** @type {UiFrameTrace} */ (
       Object.freeze({
         event: 'ui_frame_commit',
@@ -313,26 +379,41 @@ export function createUiFrameGuard(options) {
         frameBytes,
       })
     );
-    return Object.freeze({
-      decision: createUiFrameDecision('committed'),
-      frame,
-      trace,
-      denial: null,
-    });
+    return withTransition(
+      Object.freeze({
+        decision: createUiFrameDecision('committed'),
+        frame,
+        trace,
+        denial: null,
+      }),
+      () => {
+        state.acceptedCommitTimestamps = pruneAcceptedCommits(state, nowMs);
+        state.lastCommittedRevision = frame.revision;
+        state.acceptedCommitTimestamps = [...state.acceptedCommitTimestamps, nowMs];
+      },
+    );
   }
 
   /**
-   * Evaluate one UI frame commit. Structural failures throw `SchemaError`
-   * `E_SCHEMA_INVALID` at stage `ui`; an unapproved slot returns one denied
-   * policy decision and never changes quota state; quota violations return a
-   * dropped UI decision and never carry a renderable frame.
+   * Evaluate one UI frame commit without mutating quota state. Structural
+   * failures throw `SchemaError` `E_SCHEMA_INVALID` at stage `ui`; an
+   * unapproved slot returns one denied policy decision; quota violations
+   * return a dropped UI decision and never carry a renderable frame. The
+   * returned evaluation carries the pending quota-state transition as a
+   * one-shot `apply`: a journaling caller must append the decision before
+   * calling it, so a failed journal leaves quota state untouched. The frame
+   * byte quota is measured against the raw input (object keys included)
+   * before any clone, so an over-limit frame with an approved slot drops
+   * without paying the full validation cost.
    *
    * @param {unknown} frameInput
    * @param {unknown} observationInput
    * @returns {UiFrameEvaluation}
    */
   function evaluateCommit(frameInput, observationInput) {
-    const frame = validateUiFrameForHost(frameInput);
+    // Bounded structural preflight plus the exact serialized byte measurement
+    // (object keys included) before any clone or grammar validation.
+    const measuredBytes = measureUiFrameInputBytesForHost(frameInput);
     const nowMs = readObservation(observationInput);
     if (lastObservationMs !== null && nowMs < lastObservationMs) {
       throw policyFail(
@@ -343,9 +424,19 @@ export function createUiFrameGuard(options) {
     }
     // The host observation watermark advances for every structurally valid
     // evaluation, including a denied slot, so a later frame cannot move the
-    // guard's monotonic time backwards.
+    // guard's monotonic time backwards. The watermark is an observation, not
+    // quota state, so it advances immediately while quota transitions stay
+    // deferred until the caller applies the decision.
     lastObservationMs = nowMs;
 
+    // Byte-quota preflight before any clone: an over-limit frame whose raw
+    // slot is approved drops here, with the measured byte count as evidence.
+    const rawSlot = readRawSlot(frameInput);
+    if (measuredBytes > config.maxFrameBytes && rawSlot !== null && approvedSlots.has(rawSlot)) {
+      return drop(rawSlot, measuredBytes, 'maxFrameBytes', nowMs);
+    }
+
+    const frame = validateUiFrameForHost(frameInput);
     const slot = frame.slot;
     if (!approvedSlots.has(slot)) {
       const decision = createPolicyDecisionRecord('denied', `ui.slots ${slot}`);
@@ -357,30 +448,36 @@ export function createUiFrameGuard(options) {
           actual: slot,
         })
       );
-      return Object.freeze({ decision, frame: null, trace: null, denial });
+      // A denial never changes quota state; the transition is a no-op that
+      // still enforces the one-shot contract.
+      return withTransition(
+        Object.freeze({ decision, frame: null, trace: null, denial }),
+        () => {},
+      );
     }
 
-    const state = /** @type {SlotState} */ (slotStates.get(slot));
-    state.acceptedCommitTimestamps = pruneAcceptedCommits(state, nowMs);
+    const state = stateFor(slot);
     const frameBytes = jsonUtf8ByteLength(frame, 'ui frame');
 
     if (frameBytes > config.maxFrameBytes) {
-      return drop(slot, frameBytes, 'maxFrameBytes');
+      return drop(slot, frameBytes, 'maxFrameBytes', nowMs);
     }
     if (frame.revision <= state.lastCommittedRevision) {
-      return drop(slot, frameBytes, 'revision');
+      return drop(slot, frameBytes, 'revision', nowMs);
     }
-    if (state.acceptedCommitTimestamps.length >= config.maxHz) {
-      return drop(slot, frameBytes, 'maxHz');
+    if (pruneAcceptedCommits(state, nowMs).length >= config.maxHz) {
+      return drop(slot, frameBytes, 'maxHz', nowMs);
     }
     return commit(slot, frame, frameBytes, nowMs);
   }
 
   /**
    * Fail-closed convenience wrapper: throws the durable `E_CAP_DENIED` denial at
-   * stage `policy` for an unapproved slot, and otherwise returns the same
-   * evaluation result (including quota drops, which are decisions, not
-   * exceptions).
+   * stage `policy` for an unapproved slot, and otherwise applies the pending
+   * quota-state transition and returns the same evaluation result (including
+   * quota drops, which are decisions, not exceptions). Callers that journal
+   * must use `evaluateCommit` and call `apply` only after the journal append
+   * succeeds.
    *
    * @param {unknown} frame
    * @param {unknown} observation
@@ -397,6 +494,7 @@ export function createUiFrameGuard(options) {
         POLICY_STAGE,
       );
     }
+    evaluated.apply();
     return evaluated;
   }
 

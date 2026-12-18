@@ -10,14 +10,17 @@
  * returns the value to the guest.
  *
  * Approved injected headers are host-owned. A guest that supplies one for the
- * matching host is denied rather than silently overridden. Guest-visible
- * projections contain only `$SECRET:<secretRef>` placeholders, and any attempt
- * to read a placeholder/referent through a guest-facing path denies durably
- * with `E_CAP_DENIED` at stage `policy`. No resolver, callback, environment
- * object, or secret store is accepted by this module.
+ * matching host is denied rather than silently overridden. Authority, framing,
+ * and hop-by-hop request headers are transport-owned: a guest that supplies
+ * one is denied with a durable decision record before any other header check.
+ * Guest-visible projections contain only `$SECRET:<secretRef>` placeholders,
+ * and any attempt to read a placeholder/referent through a guest-facing path
+ * denies durably with `E_CAP_DENIED` at stage `policy`. No resolver, callback,
+ * environment object, or secret store is accepted by this module.
  */
 
 import { deepFreeze } from '../manifest/canonical-json.mjs';
+import { findReservedRequestHeader } from '../reserved-http-headers.mjs';
 import { policyFail, SchemaError, sdkFail } from '../schema-error.mjs';
 import {
   parseSecretPlaceholder,
@@ -337,6 +340,17 @@ export function createPhantomSecretProxy(options) {
     const matchingRules = rules.filter((rule) => rule.host === host);
     const protectedHeaders = new Set(matchingRules.map((rule) => rule.header.toLowerCase()));
 
+    // Authority, framing, and hop-by-hop headers are transport-owned: a guest
+    // that supplies one is denied with a durable decision record before any
+    // placeholder or protected-header check, so the denial is journalable.
+    const reservedHeader = findReservedRequestHeader(headers);
+    if (reservedHeader !== null) {
+      return denialEvaluation(
+        host,
+        'authority, framing, and hop-by-hop headers are owned by the host transport',
+        reservedHeader,
+      );
+    }
     for (const name of Object.keys(headers)) {
       if (protectedHeaders.has(name.toLowerCase())) {
         return denialEvaluation(

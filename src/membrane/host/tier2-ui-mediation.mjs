@@ -19,6 +19,11 @@
  *   schema failure. Neither changes quota state beyond the guard's
  *   monotonic observation watermark.
  *
+ * Every decision is journaled before its effect: the mediator journals the
+ * guard's decision (granted, dropped, or denied) and only then applies the
+ * pending quota-state transition, so a failed journal append leaves quota
+ * state untouched and no decision exists without its journal record.
+ *
  * The clock is injected (default monotonic `performance.now()`); the pure guard never reads
  * time itself. No renderer lives here: committing a frame to a real host
  * surface remains a later host-adapter slice, and its evidence is `not-run`
@@ -127,7 +132,11 @@ export function createTier2UiMediator(options) {
     }
     const evaluated = guard.evaluateCommit(frameInput, { nowMs });
     if (evaluated.denial !== null) {
+      // Journal the denial decision before any effect. The denial's pending
+      // transition is a no-op; it is applied only after a successful append so
+      // a failed journal leaves quota state untouched.
       options.journal?.append(evaluated.decision);
+      evaluated.apply();
       throw wireDenial(
         evaluated.denial.code,
         evaluated.denial.field,
@@ -136,7 +145,10 @@ export function createTier2UiMediator(options) {
         POLICY_STAGE,
       );
     }
+    // Journal the commit/drop decision before the quota-state effect: a failed
+    // journal append propagates and the pending transition never runs.
     options.journal?.appendUi(evaluated.decision);
+    evaluated.apply();
     /** @type {Tier2UiMediationResult} */
     const result = {
       outcome: evaluated.frame !== null ? 'committed' : 'dropped',
