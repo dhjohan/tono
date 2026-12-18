@@ -379,10 +379,17 @@ Phase G ships only the commands the consent flow needs first:
 Approval replacement is serialized per resolved lock path and uses a unique
 wrapper-created temporary directory followed by atomic replacement; a
 pre-positioned hardlink at an old temporary path cannot supply replacement
-content. `membrane trace` and `membrane quarantine` arrive in later slices with
-their own evidence; no general CLI framework precedes these two commands. CLI
-paths are operator-supplied arguments to a trusted local tool; the approval
-action itself is the user's explicit command, never a guest request.
+content. The replacement content is fsynced before the rename, and the
+containing directory is fsynced after it on POSIX platforms so the rename
+itself survives a crash; Windows has no directory-fsync semantic, and there
+the rename's durability rests on the filesystem's metadata journaling — a
+recorded platform limitation, not a silent fallback. A pre-existing approval
+mutex fails the replacement closed and is never followed, truncated, or
+removed by the failing process. `membrane trace` and `membrane quarantine`
+arrive in later slices with their own evidence; no general CLI framework
+precedes these two commands. CLI paths are operator-supplied arguments to a
+trusted local tool; the approval action itself is the user's explicit command,
+never a guest request.
 
 ## 8. Phase D consumption boundary
 
