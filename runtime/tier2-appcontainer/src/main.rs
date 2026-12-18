@@ -1,7 +1,8 @@
 //! Tier 2 Windows AppContainer launcher and payload probe.
 //!
 //! `docs/tier2-os-sandbox-spec.md` §4.2 and ADR 0005 §3: a native-bound guest
-//! runs as a direct child in a per-identity AppContainer profile with no broad
+//! runs as a direct child in a per-launch AppContainer profile (deleted on
+//! exit) with no broad
 //! capabilities, a scrubbed environment block, only bounded standard handles
 //! inherited, and a Job Object carrying active-process/memory limits and
 //! kill-on-close semantics. Termination is awaited and exit observed.
@@ -40,6 +41,8 @@ const INVALID_HANDLE_VALUE: Handle = -1isize as Handle;
 
 const ERROR_SUCCESS: u32 = 0;
 const ERROR_BROKEN_PIPE: u32 = 109;
+/// HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS): the named profile already exists.
+const HRESULT_ALREADY_EXISTS: HResult = 0x800700B7u32 as i32;
 
 const GENERIC_READ: u32 = 0x8000_0000;
 const GENERIC_WRITE: u32 = 0x4000_0000;
@@ -243,6 +246,7 @@ extern "system" {
         app_container_name: *const u16,
         out_sid: *mut *mut c_void,
     ) -> HResult;
+    fn DeleteAppContainerProfile(app_container_name: *const u16) -> HResult;
 }
 
 #[link(name = "advapi32")]
@@ -812,6 +816,99 @@ impl Drop for ProcAttributeList {
     }
 }
 
+/// Host-observed disposition, Job Object accounting, and profile-cleanup
+/// outcome for one launch, passed to the wrapper through a wrapper-owned
+/// control file the guest cannot see (the path lives outside the sandbox
+/// root and is never part of the guest environment).
+struct JobAccounting {
+    peak_process_memory: u64,
+    peak_job_memory: u64,
+    total_user_time: i64,
+    total_kernel_time: i64,
+    total_processes: u32,
+    total_terminated_processes: u32,
+}
+
+fn job_accounting(job: Handle) -> Result<JobAccounting, String> {
+    let mut extended = JobExtendedLimitInformation::default();
+    let mut returned: u32 = 0;
+    let ok = unsafe {
+        QueryInformationJobObject(
+            job,
+            JOB_OBJECT_EXTENDED_LIMIT_INFORMATION,
+            &mut extended as *mut JobExtendedLimitInformation as *mut c_void,
+            std::mem::size_of::<JobExtendedLimitInformation>() as u32,
+            &mut returned,
+        )
+    };
+    if ok == 0 {
+        return Err(last_error("QueryInformationJobObject(extended) failed"));
+    }
+    let mut basic = JobBasicAccountingInformation::default();
+    let ok = unsafe {
+        QueryInformationJobObject(
+            job,
+            JOB_OBJECT_BASIC_ACCOUNTING_INFORMATION,
+            &mut basic as *mut JobBasicAccountingInformation as *mut c_void,
+            std::mem::size_of::<JobBasicAccountingInformation>() as u32,
+            &mut returned,
+        )
+    };
+    if ok == 0 {
+        return Err(last_error("QueryInformationJobObject(accounting) failed"));
+    }
+    Ok(JobAccounting {
+        peak_process_memory: extended.peak_process_memory_used as u64,
+        peak_job_memory: extended.peak_job_memory_used as u64,
+        total_user_time: basic.total_user_time,
+        total_kernel_time: basic.total_kernel_time,
+        total_processes: basic.total_processes,
+        total_terminated_processes: basic.total_terminated_processes,
+    })
+}
+
+/// Serialize the host-observed launch outcome as one JSON line. The schema is
+/// intentionally closed: booleans, numbers, and a fixed disposition vocabulary
+/// only, so a guest cannot smuggle content through it.
+fn write_control_file(
+    path: Option<&Path>,
+    disposition: &str,
+    exit_code: u32,
+    accounting: &JobAccounting,
+    profile_deleted: bool,
+) -> Result<(), String> {
+    let Some(path) = path else {
+        return Ok(());
+    };
+    let payload = format!(
+        "{{\"disposition\":\"{disposition}\",\"exitCode\":{exit_code},\"peakJobMemoryBytes\":{},\"peakProcessMemoryBytes\":{},\"totalUserTime100ns\":{},\"totalKernelTime100ns\":{},\"totalProcesses\":{},\"totalTerminatedProcesses\":{},\"profileDeleted\":{}}}\n",
+        accounting.peak_job_memory,
+        accounting.peak_process_memory,
+        accounting.total_user_time,
+        accounting.total_kernel_time,
+        accounting.total_processes,
+        accounting.total_terminated_processes,
+        profile_deleted,
+    );
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(|error| format!("cannot create control file {}: {error}", path.display()))?;
+    use std::io::Write as _;
+    file.write_all(payload.as_bytes())
+        .map_err(|error| format!("cannot write control file {}: {error}", path.display()))
+}
+
+/// Best-effort deletion of the per-launch AppContainer profile. Returns
+/// whether the profile is confirmed gone; callers record the outcome in the
+/// control evidence instead of failing silently.
+fn delete_app_container_profile(profile_name: &str) -> bool {
+    let name = wide(profile_name);
+    let hr = unsafe { DeleteAppContainerProfile(name.as_ptr()) };
+    hr >= 0
+}
+
 // ---------------------------------------------------------------------------
 // AppContainer profile and ACL grants
 // ---------------------------------------------------------------------------
@@ -850,12 +947,18 @@ fn container_sid(profile_name: &str) -> Result<OwnedSid, String> {
     // Free an unexpected non-null failure output with the matching allocator.
     let _failed_sid = OwnedSid(sid);
 
-    // Already exists (or create raced): derive the existing SID instead.
+    // Only ERROR_ALREADY_EXISTS may fall back to deriving the existing SID —
+    // any other failure (access denied, quota, invalid state) is final.
+    if hr != HRESULT_ALREADY_EXISTS {
+        return Err(format!(
+            "CreateAppContainerProfile failed (0x{hr:08x}); refusing to fall back to an existing profile"
+        ));
+    }
     let mut existing: *mut c_void = std::ptr::null_mut();
     let hr2 = unsafe { DeriveAppContainerSidFromAppContainerName(name.as_ptr(), &mut existing) };
     if hr2 < 0 || existing.is_null() {
         return Err(format!(
-            "CreateAppContainerProfile/DeriveAppContainerSid failed (0x{hr:08x} / 0x{hr2:08x})"
+            "CreateAppContainerProfile reported the profile exists but DeriveAppContainerSidFromAppContainerName failed (0x{hr:08x} / 0x{hr2:08x})"
         ));
     }
     Ok(OwnedSid(existing))
@@ -958,6 +1061,7 @@ struct RunConfig {
     memory_bytes: u64,
     max_output_bytes: usize,
     inheritable_canary: Option<String>,
+    control_file: Option<String>,
     env: Vec<(String, String)>,
     argv: Vec<String>,
 }
@@ -1005,6 +1109,23 @@ fn validate_input_path(path: &Path) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+/// Validate the wrapper-owned control-file path. The file does not exist yet;
+/// it must be absolute, NUL-free, and free of ADS syntax. It is created by the
+/// launcher itself with `create_new` semantics, so it can never alias or
+/// clobber an existing file.
+fn validate_control_file(raw: &str) -> Result<String, String> {
+    if raw.is_empty() || !std::path::Path::new(raw).is_absolute() {
+        return Err("--control-file must be an absolute path".to_owned());
+    }
+    if raw.contains('\0') {
+        return Err("--control-file contains a NUL character".to_owned());
+    }
+    if raw.matches(':').count() > 1 {
+        return Err("--control-file must not contain ADS syntax".to_owned());
+    }
+    Ok(raw.to_owned())
 }
 
 /// Reject reparse points in every supplied component before canonicalization.
@@ -1391,7 +1512,8 @@ fn read_available(
 }
 
 fn run_launcher(mut cfg: RunConfig) -> u32 {
-    match (|| {
+    let profile_name = cfg.profile_name.clone();
+    let outcome = (|| {
         if cfg.argv.is_empty() || cfg.argv.iter().any(|arg| arg.contains('\0')) {
             return Err("empty guest argv or NUL in guest argument".to_owned());
         }
@@ -1413,7 +1535,11 @@ fn run_launcher(mut cfg: RunConfig) -> u32 {
         }
         scrub_own_environment(&cfg.env, paths.writable_dir.as_deref(), &paths.guest_dir)?;
         run_confined(&cfg, &paths, sid.raw())
-    })() {
+    })();
+    // run_confined deletes the profile on the paths that reach it; make sure
+    // failure paths before or inside it also cannot strand profile state.
+    let _ = delete_app_container_profile(&profile_name);
+    match outcome {
         Ok(status) => status,
         Err(error) => launcher_fail(error),
     }
@@ -1424,6 +1550,39 @@ enum Observation {
     NaturalExit,
     TimedOut,
     OutputLimit,
+}
+
+/// Forced exit code when the run did not close naturally.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum ForcedExit {
+    None,
+    OutputLimit,
+    Timeout,
+}
+
+/// Derive the reported disposition and forced exit code from the monitor's
+/// observation and the output collector's final state. The byte cap can trip
+/// after the monitor loop returns: a guest that exits just before the cap is
+/// observed leaves `output.exceeded` set only by the post-exit drain. The
+/// disposition and the exit code therefore come from one shared predicate and
+/// can never disagree about how the run closed. Output-limit takes precedence
+/// over timeout, matching the legacy exit-code contract (125 before 124).
+///
+/// Callers must not invoke this while the monitor itself failed: an `Err`
+/// observation aborts the run before any control evidence is written.
+fn close_disposition(
+    observation: &Result<Observation, String>,
+    output_exceeded: bool,
+) -> (&'static str, ForcedExit) {
+    let output_limit_hit = output_exceeded || matches!(observation, Ok(Observation::OutputLimit));
+    let timed_out = matches!(observation, Ok(Observation::TimedOut));
+    if output_limit_hit {
+        ("output-limit", ForcedExit::OutputLimit)
+    } else if timed_out {
+        ("timeout", ForcedExit::Timeout)
+    } else {
+        ("natural", ForcedExit::None)
+    }
 }
 
 fn monitor_process(
@@ -1675,6 +1834,11 @@ fn run_confined(cfg: &RunConfig, paths: &ResolvedPaths, sid: *mut c_void) -> Res
         &mut stderr_state,
         &mut output,
     );
+    let accounting = job_accounting(job.raw());
+    // Per-launch profile: the process tree is gone by now, so the profile can
+    // be removed before reporting. A failure is reported in the control
+    // evidence rather than silently leaving profile state behind.
+    let profile_deleted = delete_app_container_profile(&cfg.profile_name);
     let exit_status = process_exit_code(process_guard.process.raw());
     if exit_status.is_ok() {
         process_guard.disarm();
@@ -1689,6 +1853,9 @@ fn run_confined(cfg: &RunConfig, paths: &ResolvedPaths, sid: *mut c_void) -> Res
     }
     if let Err(error) = drained {
         errors.push(error);
+    }
+    if let Err(error) = &accounting {
+        errors.push(error.clone());
     }
     let exit_status = match exit_status {
         Ok(status) => Some(status),
@@ -1709,21 +1876,30 @@ fn run_confined(cfg: &RunConfig, paths: &ResolvedPaths, sid: *mut c_void) -> Res
     if !errors.is_empty() {
         return Err(errors.join("; "));
     }
-    if output.exceeded || matches!(observation, Ok(Observation::OutputLimit)) {
-        for error in &errors {
-            eprintln!("tier2-appcontainer: cleanup after output limit: {error}");
+    let accounting = accounting.map_err(|error| error.clone())?;
+    // Disposition and exit code derive from one shared predicate (see
+    // close_disposition): the control evidence and the process exit can never
+    // disagree about how the run closed.
+    let (disposition, forced_exit) = close_disposition(&observation, output.exceeded);
+    let final_exit: u32 = match forced_exit {
+        ForcedExit::OutputLimit => {
+            eprintln!("__TIER2_OUTPUT_LIMIT__");
+            125
         }
-        eprintln!("__TIER2_OUTPUT_LIMIT__");
-        return Ok(125);
-    }
-    if matches!(observation, Ok(Observation::TimedOut)) {
-        for error in &errors {
-            eprintln!("tier2-appcontainer: cleanup after timeout: {error}");
+        ForcedExit::Timeout => {
+            eprintln!("__TIER2_TIMEOUT__");
+            124
         }
-        eprintln!("__TIER2_TIMEOUT__");
-        return Ok(124);
-    }
-    exit_status.ok_or_else(|| "missing guest exit status".to_owned())
+        ForcedExit::None => exit_status.ok_or_else(|| "missing guest exit status".to_owned())?,
+    };
+    write_control_file(
+        cfg.control_file.as_deref().map(std::path::Path::new),
+        disposition,
+        final_exit,
+        &accounting,
+        profile_deleted,
+    )?;
+    Ok(final_exit)
 }
 
 // ---------------------------------------------------------------------------
@@ -2078,6 +2254,7 @@ fn parse_run_args(args: &[String]) -> Result<RunConfig, String> {
     let mut memory_bytes: u64 = DEFAULT_MEMORY_BYTES;
     let mut max_output_bytes: usize = 65_536;
     let mut inheritable_canary: Option<String> = None;
+    let mut control_file: Option<String> = None;
     let mut extra_env: Vec<(String, String)> = Vec::new();
     let mut index = 0;
     let mut argv: Vec<String> = Vec::new();
@@ -2171,6 +2348,13 @@ fn parse_run_args(args: &[String]) -> Result<RunConfig, String> {
                         .ok_or_else(|| "missing --inheritable-canary value".to_owned())?,
                 );
             }
+            "--control-file" => {
+                index += 1;
+                let path = args
+                    .get(index)
+                    .ok_or_else(|| "missing --control-file value".to_owned())?;
+                control_file = Some(validate_control_file(path)?);
+            }
             "--env" => {
                 index += 1;
                 let kv = args
@@ -2210,6 +2394,7 @@ fn parse_run_args(args: &[String]) -> Result<RunConfig, String> {
         memory_bytes,
         max_output_bytes,
         inheritable_canary,
+        control_file,
         env: extra_env,
         argv,
     })
@@ -2246,7 +2431,7 @@ fn main() -> ExitCode {
                 "usage: tier2-appcontainer run --profile-name NAME --guest-dir DIR \
                  [--sandbox-root DIR] [--writable-dir DIR] [--timeout-ms N] \
                  [--cpu-seconds N] [--memory-bytes N] [--max-output-bytes N] \
-                 [--inheritable-canary FILE] [--env TIER2_SAFE_NAME=VALUE]... -- EXE ARGS..."
+                 [--inheritable-canary FILE] [--control-file FILE] [--env TIER2_SAFE_NAME=VALUE]... -- EXE ARGS..."
             );
             eprintln!("       tier2-appcontainer payload-read|payload-env|payload-net|payload-pipe|payload-handles|payload-handle-canary|payload-sleep|payload-spawn-sleep|payload-marker|payload-output|payload-exit|payload-memory|payload-cpu|payload-fanout ...");
             ExitCode::from(2)
@@ -2479,5 +2664,72 @@ mod tests {
                 .max_output_bytes,
             0
         );
+    }
+
+    #[test]
+    fn close_disposition_locksteps_output_cap_and_observation() {
+        // Cap tripped during monitoring: the observation already reports it.
+        assert_eq!(
+            close_disposition(&Ok(Observation::OutputLimit), false),
+            ("output-limit", ForcedExit::OutputLimit)
+        );
+        // Cap tripped only in the post-exit drain: the disposition must still
+        // report output-limit and force 125, never disagree with the exit code.
+        // This is the regression the TIER2-OUTPUT-CAPPED case caught.
+        assert_eq!(
+            close_disposition(&Ok(Observation::NaturalExit), true),
+            ("output-limit", ForcedExit::OutputLimit)
+        );
+        // Output-limit takes precedence over timeout (legacy 125 before 124).
+        assert_eq!(
+            close_disposition(&Ok(Observation::TimedOut), true),
+            ("output-limit", ForcedExit::OutputLimit)
+        );
+        assert_eq!(
+            close_disposition(&Ok(Observation::TimedOut), false),
+            ("timeout", ForcedExit::Timeout)
+        );
+        assert_eq!(
+            close_disposition(&Ok(Observation::NaturalExit), false),
+            ("natural", ForcedExit::None)
+        );
+    }
+
+    #[test]
+    fn control_file_validation_rejects_bad_paths() {
+        assert!(validate_control_file("").is_err());
+        assert!(validate_control_file("relative\\path.json").is_err());
+        assert!(validate_control_file("C:\\\\tmp\\bad:stream.json").is_err());
+        assert!(validate_control_file("C:\\\\ok\\path.json").is_ok());
+    }
+
+    #[test]
+    fn control_file_is_created_once_with_a_closed_schema() {
+        let dir = std::env::temp_dir().join(format!("tier2-control-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("create test dir");
+        let path = dir.join("control.json");
+        let path_text = path.to_str().expect("utf8 temp path").to_owned();
+        let validated = validate_control_file(&path_text).expect("valid path");
+        let accounting = JobAccounting {
+            peak_process_memory: 1,
+            peak_job_memory: 2,
+            total_user_time: 3,
+            total_kernel_time: 4,
+            total_processes: 5,
+            total_terminated_processes: 6,
+        };
+        write_control_file(Some(Path::new(&validated)), "natural", 7, &accounting, true)
+            .expect("first write");
+        let text = std::fs::read_to_string(&path).expect("read control file");
+        assert_eq!(
+            text,
+            "{\"disposition\":\"natural\",\"exitCode\":7,\"peakJobMemoryBytes\":2,\"peakProcessMemoryBytes\":1,\"totalUserTime100ns\":3,\"totalKernelTime100ns\":4,\"totalProcesses\":5,\"totalTerminatedProcesses\":6,\"profileDeleted\":true}\n"
+        );
+        assert!(
+            write_control_file(Some(Path::new(&validated)), "natural", 7, &accounting, true)
+                .is_err(),
+            "control file must not be rewritten once created"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

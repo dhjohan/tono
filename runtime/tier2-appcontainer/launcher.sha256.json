@@ -3,12 +3,12 @@
   "algorithm": "sha256",
   "accepted": [
     {
-      "sha256": "46a8ad6ad9dd7574e9642aef7e4afbc76e330c0614febd7a217f8d34ebd66c59",
-      "environment": "windows-10-pro-19045 local build (rustc 1.100.1, /Brepro), 2026-12-17"
+      "sha256": "a7b19832f6cb7541847e42fd44de6cdf1e59f3da91a52732b4ff58ba5b698326",
+      "environment": "windows-10-pro-19045 (local build)"
     },
     {
-      "sha256": "db2fd81d46984416889646e7e4b31ea65cb95d5b7d2a40546e6a1da6d3a234b3",
-      "environment": "GitHub windows-latest (windows-2025) run 50219742442, 2026-12-18"
+      "sha256": "cfa635269ae832bb3ba7a2d8bb3efaa1627730c1ded8b3f7f19bb12679d4064e",
+      "environment": "GitHub windows-latest (windows-2025)"
     }
   ]
 }
