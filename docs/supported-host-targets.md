@@ -11,13 +11,14 @@ parity fixtures on Ubuntu 24.04 x64 and the Windows x64 CI environment under Nod
 22.19.0/24.9.0. That is kernel-harness evidence, not a host adapter and not support for any
 host package, plugin tier, guest, or launch surface.
 
-Tier 2 harness evidence (not support): Ubuntu 24.04 x64 CI reports 14 case
+Tier 2 harness evidence (not support): Ubuntu 24.04 x64 CI reports 15 case
 entries under bubblewrap + seccomp + cgroup v2 with supervisor uid 0. The
-current Windows CI runs on Windows Server 2025 x64 and reports 12 case
-entries. Review found that some assertions do not yet prove their named
-control, so the entry count is not evidence that every resource, descriptor,
-profile, or lifecycle claim holds. Unprivileged Linux launch and Windows 11 x64
-are `not-run`; Server 2025 evidence cannot be transferred to Windows 11.
+current Windows CI runs on Windows Server 2025 x64 and reports 13 case
+entries. Review found that some assertions did not prove their named control;
+the targeted fixes and target-specific reruns have landed, but the entry count
+is still not evidence that every resource, descriptor, profile, or lifecycle
+claim holds. Unprivileged Linux launch and Windows 11 x64 are `not-run`;
+Server 2025 evidence cannot be transferred to Windows 11.
 
 The passing target-specific checked-in payload harness evidence explicitly does
 not declare Tier 2 supported on either target; the declaration above stands.
@@ -84,8 +85,8 @@ pi rejection before host spawn
 pi RPC lifecycle invariants
 QuickJS kernel-harness CPU, memory, crash disposal, and parity fixtures
 Wasmtime kernel-harness CPU, memory, crash disposal, and parity fixtures
-Tier 2 Linux closure/consent, sandbox, output, resource, and tree-disposal fixtures (14 cases)
-Tier 2 Windows closure/consent, sandbox, output, resource, exit-status, and tree-disposal fixtures (12 cases)
+Tier 2 Linux closure/consent, sandbox, output, resource, seccomp, and tree-disposal fixtures (15 cases)
+Tier 2 Windows closure/consent, sandbox, output, resource, exit-status, profile-cleanup, and tree-disposal fixtures (13 cases)
 ```
 
 The pi lifecycle matrix covers:

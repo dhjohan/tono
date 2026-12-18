@@ -475,19 +475,20 @@ Gate:
 - Unsaved traces use the same strict evidence statuses.
 - `not-run` and `unsupported` never count as passes.
 
-Status (2026-12-17): a defect-review follow-up is required before the bounded
-Tier 2 harness claims can be restored. The repository contains per-platform
-launchers, wrapper-owned consent and artifact-closure binding, and 14 Linux /
-12 Windows case entries, but review found that the Windows runner was Windows
-Server 2025 rather than Windows 11 x64 with Linux run with supervisorUid: 0, that resource/handle/handle-cleanup
-cases do not all prove the cited control, and that lifecycle, journaling, and
-UI input defects remain open until remediation and target-specific evidence
-complete. Checked-in probes are not arbitrary guest compatibility or production
-confinement. Unprivileged Linux launch remains `not-run`; Windows 11 x64 is
-`not-run`; real public egress and renderer evidence remain unavailable. Full
-adversarial matrix expansion, `membrane trace`/`membrane quarantine`, and Tier 2
-guest compatibility evidence also remain outside the harness result. No support
-or production claim follows.
+Status (2026-12-18): the defect-review follow-up has landed; the bounded
+Tier 2 harness claims remain a qualification state, not restored. The
+repository contains per-platform launchers, wrapper-owned consent and
+artifact-closure binding, and 15 Linux / 13 Windows case entries. Review found
+that the Windows runner was Windows Server 2025 rather than Windows 11 x64 with
+Linux run with supervisorUid: 0, and that resource/handle/handle-cleanup,
+lifecycle, journaling, and UI input cases did not all prove the cited control;
+the targeted fixes and target-specific reruns have landed (PRs #80–#87), but the
+case count still does not substantiate a confinement claim. Checked-in probes
+are not arbitrary guest compatibility or production confinement. Unprivileged
+Linux launch remains `not-run`; Windows 11 x64 is `not-run`; real public egress
+and renderer evidence remain unavailable. Full adversarial matrix expansion,
+`membrane trace`/`membrane quarantine`, and Tier 2 guest compatibility evidence
+also remain outside the harness result. No support or production claim follows.
 
 ---
 
