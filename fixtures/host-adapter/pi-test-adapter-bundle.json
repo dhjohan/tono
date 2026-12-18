@@ -160,7 +160,7 @@
     },
     {
       "path": "src/membrane/sdk/json-payload.mjs",
-      "sha256": "8106f9c83809be51b1256e88776e8b796bcfea1e1d84ea5320205dde89d92b5c"
+      "sha256": "989f7c5c5eb7f53a25109c146b8869b6ece257f4e47ce19b7ba6efa110701ebb"
     },
     {
       "path": "src/membrane/sdk/sdk-dns-host.mjs",

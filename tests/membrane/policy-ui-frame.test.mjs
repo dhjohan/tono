@@ -125,7 +125,9 @@ test('MI-POL-007: byte, revision, and rate violations drop synchronously and nev
   assert.equal(committed.trace.event, 'ui_frame_commit');
   assert.equal(committed.trace.frameBytes, exactBytes);
   assert.equal(committed.trace.code, null);
+  // Journal the decision first, then apply the pending quota-state effect.
   journal.appendUi(committed.decision);
+  committed.apply();
   renders += 1;
   assert.equal(renders, 1);
 
@@ -139,26 +141,31 @@ test('MI-POL-007: byte, revision, and rate violations drop synchronously and nev
   assert.equal(tooLarge.trace.code, 'E_RATE_LIMITED');
   assert.equal(tooLarge.trace.stage, 'ui');
   assert.equal(tooLarge.trace.reasonClass, 'maxFrameBytes');
-  assert.ok(tooLarge.trace.frameBytes > exactBytes - 1);
+  // The byte quota is measured against the raw input before any clone, so the
+  // drop evidence carries the exact serialized byte count.
+  assert.equal(tooLarge.trace.frameBytes, exactBytes);
   assert.equal(
     JSON.stringify(tooLarge).includes('build ok'),
     false,
     'no raw frame text in the drop',
   );
   journal.appendUi(tooLarge.decision);
+  tooLarge.apply();
   assert.equal(renders, 1, 'a dropped frame must never reach a renderer');
   assert.equal(overBytes.snapshot().slots[0].dropCounts.maxFrameBytes, 1);
   assert.deepEqual(overBytes.snapshot().slots[0].acceptedCommitTimestamps, []);
 
   // Revision equality and regression drop without advancing committed revision.
   const revisions = guard(16384, 4);
-  revisions.evaluateCommit(frame(2), { nowMs: 0 });
+  const revisionCommit = revisions.evaluateCommit(frame(2), { nowMs: 0 });
+  revisionCommit.apply();
   for (const [index, revision] of [2, 1].entries()) {
     const stale = revisions.evaluateCommit(frame(revision), { nowMs: index + 1 });
     assert.equal(stale.decision.decision, 'dropped');
     assert.equal(stale.decision.reason, 'ui.revision');
     assert.equal(stale.frame, null);
     assert.equal(stale.trace?.reasonClass, 'revision');
+    stale.apply();
   }
   assert.equal(revisions.snapshot().slots[0].lastCommittedRevision, 2);
   assert.equal(revisions.snapshot().slots[0].dropCounts.revision, 2);
@@ -166,35 +173,37 @@ test('MI-POL-007: byte, revision, and rate violations drop synchronously and nev
   // A forward revision after drops still commits.
   const recovered = revisions.evaluateCommit(frame(3), { nowMs: 3 });
   assert.equal(recovered.decision.decision, 'committed');
+  recovered.apply();
 
   // maxHz counts accepted commits only; a rate drop consumes no commit slot.
   const rates = guard(16384, 1);
-  assert.equal(rates.evaluateCommit(frame(1), { nowMs: 0 }).decision.decision, 'committed');
+  const rateCommit = rates.evaluateCommit(frame(1), { nowMs: 0 });
+  assert.equal(rateCommit.decision.decision, 'committed');
+  rateCommit.apply();
   const rateDrop = rates.evaluateCommit(frame(2), { nowMs: UI_RATE_WINDOW_MS - 1 });
   assert.equal(rateDrop.decision.decision, 'dropped');
   assert.equal(rateDrop.decision.reason, 'ui.maxHz');
   assert.equal(rateDrop.trace?.reasonClass, 'maxHz');
+  rateDrop.apply();
   assert.deepEqual(rates.snapshot().slots[0].acceptedCommitTimestamps, [0]);
   assert.equal(rates.snapshot().slots[0].dropCounts.maxHz, 1);
 
   // The rolling window is half-open: an accepted commit exactly 1000ms old expires.
   const afterWindow = rates.evaluateCommit(frame(3), { nowMs: UI_RATE_WINDOW_MS });
   assert.equal(afterWindow.decision.decision, 'committed');
+  afterWindow.apply();
 
   // Slots and instances are independent.
   const isolated = guard(16384, 1);
-  assert.equal(
-    isolated.evaluateCommit(frame(1, 'statusline'), { nowMs: 0 }).decision.decision,
-    'committed',
-  );
-  assert.equal(
-    isolated.evaluateCommit(frame(1, 'widget'), { nowMs: 0 }).decision.decision,
-    'committed',
-  );
-  assert.equal(
-    isolated.evaluateCommit(frame(2, 'statusline'), { nowMs: 1 }).decision.decision,
-    'dropped',
-  );
+  const isolatedStatusline = isolated.evaluateCommit(frame(1, 'statusline'), { nowMs: 0 });
+  assert.equal(isolatedStatusline.decision.decision, 'committed');
+  isolatedStatusline.apply();
+  const isolatedWidget = isolated.evaluateCommit(frame(1, 'widget'), { nowMs: 0 });
+  assert.equal(isolatedWidget.decision.decision, 'committed');
+  isolatedWidget.apply();
+  const isolatedReplay = isolated.evaluateCommit(frame(2, 'statusline'), { nowMs: 1 });
+  assert.equal(isolatedReplay.decision.decision, 'dropped');
+  isolatedReplay.apply();
   const otherInstance = createUiFrameGuard({
     pluginId: PLUGIN_ID,
     instanceEpoch: 2,
@@ -202,21 +211,35 @@ test('MI-POL-007: byte, revision, and rate violations drop synchronously and nev
     maxFrameBytes: 16384,
     maxHz: 1,
   });
-  assert.equal(
-    otherInstance.evaluateCommit(frame(1, 'statusline'), { nowMs: 0 }).decision.decision,
-    'committed',
-  );
+  const otherCommit = otherInstance.evaluateCommit(frame(1, 'statusline'), { nowMs: 0 });
+  assert.equal(otherCommit.decision.decision, 'committed');
+  otherCommit.apply();
 
-  // Structural validation precedes every quota, including an oversized frame.
+  // The byte quota is preflighted against the raw input before any clone: an
+  // over-limit frame with an approved slot drops even when its node grammar is
+  // malformed, because the frame is over budget regardless of other defects.
   const malformedOversized = guard(1, 4);
+  const oversizedDrop = malformedOversized.evaluateCommit(
+    { slot: 'statusline', revision: 1, nodes: [{ kind: 'unknown', text: 'x' }] },
+    { nowMs: 0 },
+  );
+  assert.equal(oversizedDrop.decision.decision, 'dropped');
+  assert.equal(oversizedDrop.decision.reason, 'ui.maxFrameBytes');
+  assert.equal(oversizedDrop.trace?.reasonClass, 'maxFrameBytes');
+  oversizedDrop.apply();
+  assert.equal(malformedOversized.snapshot().slots[0].dropCounts.maxFrameBytes, 1);
+
+  // Within-budget structural failures are still stage-ui schema errors and
+  // never become quota drops.
+  const malformedWithinBudget = guard(16384, 4);
   const structural = captureThrow(() =>
-    malformedOversized.evaluateCommit(
+    malformedWithinBudget.evaluateCommit(
       { slot: 'statusline', revision: 1, nodes: [{ kind: 'unknown', text: 'x' }] },
       { nowMs: 0 },
     ),
   );
   assertUiSchemaError(structural);
-  assert.equal(malformedOversized.snapshot().slots[0].dropCounts.maxFrameBytes, 0);
+  assert.equal(malformedWithinBudget.snapshot().slots[0].dropCounts.maxFrameBytes, 0);
 });
 
 test('the guard returns journalable, frozen decisions and never mutates caller frames', () => {
@@ -234,12 +257,14 @@ test('the guard returns journalable, frozen decisions and never mutates caller f
   assert.equal(Object.isFrozen(committed.trace), true);
   assert.deepEqual(validateUiFrameDecision(committed.decision), committed.decision);
   journal.appendUi(committed.decision);
+  committed.apply();
 
   const dropped = uiGuard.evaluateCommit(frame(1), { nowMs: 1 });
   assert.equal(dropped.decision.decision, 'dropped');
   assert.equal(Object.isFrozen(dropped.decision), true);
   assert.equal(dropped.frame, null);
   journal.appendUi(dropped.decision);
+  dropped.apply();
 
   assert.equal(journal.snapshot().length, 2);
   assert.deepEqual(
@@ -371,7 +396,9 @@ test('guard configuration and observations fail closed at policy stage', () => {
   }
 
   const uiGuard = guard();
-  assert.equal(uiGuard.evaluateCommit(frame(1), { nowMs: 10 }).decision.decision, 'committed');
+  const first = uiGuard.evaluateCommit(frame(1), { nowMs: 10 });
+  assert.equal(first.decision.decision, 'committed');
+  first.apply();
   for (const observation of [
     { nowMs: 9 },
     { nowMs: -1 },
@@ -393,6 +420,15 @@ test('text and recursive label values reject escapes, bidi, and invisible format
     '\u2067',
     '\u200b',
     '\u00ad',
+    // Unicode default-ignorable direction/format controls, including the
+    // Arabic Letter Mark the review flagged and the invisible tag/musical/
+    // filler controls used for text spoofing.
+    '\u061c',
+    '\u{e0001}',
+    '\u{e0041}',
+    '\u3164',
+    '\u{1d173}',
+    '\u2060',
   ];
   for (const character of forbidden) {
     const uiGuard = guard();
@@ -497,6 +533,7 @@ test('UI decision records have their own shape and share the journal decision-ID
   const committed = uiGuard.evaluateCommit(frame(1), { nowMs: 0 });
   assert.deepEqual(validateUiFrameDecision(committed.decision), committed.decision);
   journal.appendUi(committed.decision);
+  committed.apply();
 
   const duplicate = captureThrow(() =>
     journal.appendUi({ decision: 'committed', decisionId: policyDecision.decisionId }),
@@ -514,9 +551,43 @@ test('UI decision records have their own shape and share the journal decision-ID
 
   const dropped = uiGuard.evaluateCommit(frame(1), { nowMs: 1 });
   journal.appendUi(dropped.decision);
+  dropped.apply();
   assert.equal(journal.snapshot().length, 3);
   assert.equal(
     new Set(journal.snapshot().map((record) => record.decisionId)).size,
     journal.snapshot().length,
   );
+});
+
+test('evaluation defers quota state until apply, and apply is one-shot', () => {
+  const uiGuard = guard(16384, 4);
+  const payload = frame(1);
+
+  // Evaluation alone computes the decision without mutating quota state, so a
+  // journaling caller can append the decision before any effect.
+  const committed = uiGuard.evaluateCommit(payload, { nowMs: 0 });
+  assert.equal(committed.decision.decision, 'committed');
+  assert.deepEqual(uiGuard.snapshot().slots[0].acceptedCommitTimestamps, []);
+  assert.equal(uiGuard.snapshot().slots[0].lastCommittedRevision, 0);
+
+  // The pending transition applies exactly once.
+  committed.apply();
+  assert.deepEqual(uiGuard.snapshot().slots[0].acceptedCommitTimestamps, [0]);
+  assert.equal(uiGuard.snapshot().slots[0].lastCommittedRevision, 1);
+  assert.throws(() => committed.apply(), /applied more than once/);
+
+  // A drop's pending transition is also deferred and one-shot.
+  const dropped = uiGuard.evaluateCommit(frame(1), { nowMs: 1 });
+  assert.equal(dropped.decision.decision, 'dropped');
+  assert.equal(uiGuard.snapshot().slots[0].dropCounts.revision, 0);
+  dropped.apply();
+  assert.equal(uiGuard.snapshot().slots[0].dropCounts.revision, 1);
+  assert.throws(() => dropped.apply(), /applied more than once/);
+
+  // A denial's transition is a no-op that still enforces the one-shot contract.
+  const denialGuard = guard(16384, 4, ['statusline']);
+  const denied = denialGuard.evaluateCommit(frame(1, 'widget'), { nowMs: 0 });
+  assert.equal(denied.decision.decision, 'denied');
+  denied.apply();
+  assert.throws(() => denied.apply(), /applied more than once/);
 });

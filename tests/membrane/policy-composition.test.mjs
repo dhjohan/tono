@@ -305,6 +305,7 @@ test('UI drops become breaker strikes and quarantine only the offending instance
   const committed = uiGuard.evaluateCommit(frame(1), { nowMs: 0 });
   assert.equal(committed.decision.decision, 'committed');
   journal.appendUi(committed.decision);
+  committed.apply();
   renders += 1;
 
   const dropped = uiGuard.evaluateCommit(frame(2, RAW_FRAME), { nowMs: 1 });
@@ -316,6 +317,7 @@ test('UI drops become breaker strikes and quarantine only the offending instance
   assert.equal(dropped.trace.reasonClass, 'maxHz');
   assert.equal(JSON.stringify(dropped.trace).includes(RAW_FRAME), false);
   journal.appendUi(dropped.decision);
+  dropped.apply();
   assert.equal(renders, 1);
 
   const tripped = breaker.recordFailure({
@@ -425,7 +427,8 @@ test('decision and trace records reject duplicate IDs and contain no sensitive p
     maxHz: 4,
   });
   const sensitiveFrame = frame(1, `${RAW_FRAME} ${CANARY} ${HOST_PATH} ${ENV_VALUE}`);
-  uiGuard.evaluateCommit(sensitiveFrame, { nowMs: 0 });
+  const firstCommit = uiGuard.evaluateCommit(sensitiveFrame, { nowMs: 0 });
+  firstCommit.apply();
   const dropped = uiGuard.evaluateCommit(sensitiveFrame, { nowMs: 1 });
   assert.equal(dropped.decision.decision, 'dropped');
   journal.appendUi(dropped.decision);

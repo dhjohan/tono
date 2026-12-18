@@ -13,6 +13,7 @@
  */
 
 import assert from 'node:assert/strict';
+import { Buffer } from 'node:buffer';
 import test from 'node:test';
 
 import {
@@ -45,6 +46,7 @@ import {
   validateToolRegistrationBatch,
 } from '../../src/membrane/sdk/tool-register.mjs';
 import {
+  measureUiFrameInputBytesForHost,
   UI_NODE_KINDS,
   UI_SLOTS,
   UI_STYLES,
@@ -1046,6 +1048,78 @@ test('validateUiFrame allows group nesting to depth 8 and rejects depth 9', () =
   const deep = validateUiFrame(uiFrame({ nodes: [nestedGroupNodes(8)] }));
   assert.equal(deep.nodes[0].kind, 'group');
   assertSchemaFail(() => validateUiFrame(uiFrame({ nodes: [nestedGroupNodes(9)] })), 'sdk');
+});
+
+test('UI text rejects default-ignorable direction and format controls', () => {
+  // The Unicode default-ignorable set, including U+061C ARABIC LETTER MARK and
+  // the invisible format/tag/musical/filler controls used for text spoofing.
+  for (const character of [
+    '\u061c',
+    '\u{e0001}',
+    '\u{e0041}',
+    '\u3164',
+    '\u{1d173}',
+    '\u2060',
+    '\u200b',
+    '\u202e',
+    '\u00ad',
+  ]) {
+    assertSchemaFail(
+      () => validateUiFrame(uiFrame({ nodes: [{ kind: 'text', text: `safe${character}hidden` }] })),
+      'sdk',
+    );
+  }
+  // Ordinary whitespace and non-control scripts stay admissible.
+  const accepted = validateUiFrame(
+    uiFrame({
+      nodes: [{ kind: 'text', text: 'plain ASCII \u4e2d\u6587\u00a0nbsp\u2002en-space ok' }],
+    }),
+  );
+  assert.equal(accepted.nodes[0].text, 'plain ASCII \u4e2d\u6587\u00a0nbsp\u2002en-space ok');
+});
+
+test('the UI frame preflight counts object key bytes in the aggregate string budget', () => {
+  // 2000 keys x 40 bytes = ~80 KiB of key bytes over tiny numeric values.
+  // Before key bytes were counted this frame passed the preflight on its ~6 KB
+  // of value bytes alone; the aggregate string budget now rejects it.
+  /** @type {Record<string, number>} */
+  const values = {};
+  for (let index = 0; index < 2000; index += 1) {
+    values[`k${index}`.padEnd(40, 'x')] = index;
+  }
+  assertSchemaFail(
+    () =>
+      validateUiFrame(uiFrame({ nodes: [{ kind: 'label', labelKey: 'build.status', values }] })),
+    'sdk',
+  );
+});
+
+test('the host UI frame byte measurement matches the SDK serializer exactly', () => {
+  /**
+   * @param {unknown} value
+   * @returns {number}
+   */
+  const serializedBytes = (value) => Buffer.byteLength(JSON.stringify(value), 'utf8');
+  const corpus = [
+    { slot: 'statusline', revision: 1, nodes: [] },
+    {
+      slot: 'statusline',
+      revision: -0,
+      nodes: [
+        {
+          kind: 'text',
+          text: 'quote " backslash \\ tab \t newline \n unicode \u4e2d\u6587 emoji \u{1f600}',
+        },
+      ],
+    },
+    { 'with spaces and "quotes"': [1, 2, 3], nested: { deep: { deeper: true } } },
+    { arr: [null, true, false, 0, -1.5, 1e21, 1e-7] },
+    { slot: 'statusline', revision: 2, nodes: [{ kind: 'text', text: 'x'.repeat(4096) }] },
+    { slot: 'statusline', revision: 3, nodes: [{ kind: 'text', text: 'plain' }], extra: [[]] },
+  ];
+  for (const value of corpus) {
+    assert.equal(measureUiFrameInputBytesForHost(value), serializedBytes(value));
+  }
 });
 
 test('assertUiFrameQuotas drops over-quota, stale, and over-rate frames as wire failures', () => {

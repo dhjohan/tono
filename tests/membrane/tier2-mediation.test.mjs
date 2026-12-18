@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
 import { approveTier2 } from '../../src/membrane/cli/approval.mjs';
+import { createDecisionJournal } from '../../src/membrane/policy/decision-journal.mjs';
 import {
   createTier2EgressMediator,
   sendPinnedHttpRequest,
@@ -411,6 +412,161 @@ test('a manifest cannot inject a wrapper-owned authority or framing header', asy
     () => mediator.mediateEgress({ target: 'api.example.com:443' }),
     (error) => error instanceof SdkWireError && error.code === 'E_CAP_DENIED',
   );
+});
+
+test('the granted egress path journals target, resolution, and secret decisions in order', async () => {
+  const journal = createDecisionJournal();
+  const mediator = createTier2EgressMediator({
+    pack: admittedPack(),
+    instanceEpoch: 1,
+    resolveSecret: () => 'Bearer x',
+    resolveHost: async () => [PUBLIC_IP],
+    transport: async () => ({ statusCode: 200, headers: {}, body: new Uint8Array(0) }),
+    journal,
+  });
+  const result = await mediator.mediateEgress({ target: 'api.example.com:443' });
+  assert.deepEqual(
+    journal.snapshot().map((record) => [record.decision, 'scope' in record ? record.scope : null]),
+    [
+      ['granted', 'net.egress api.example.com:443'],
+      ['granted', 'net.egress api.example.com:443'],
+      ['granted', 'secrets.proxyHeaders api.example.com'],
+    ],
+  );
+  assert.deepEqual(
+    result.decisionIds,
+    journal.snapshot().map((record) => record.decisionId),
+  );
+});
+
+test('an unapproved target denial is journaled before any DNS or transport effect', async () => {
+  const journal = createDecisionJournal();
+  let dnsCalls = 0;
+  let transportCalls = 0;
+  const mediator = createTier2EgressMediator({
+    pack: admittedPack(),
+    instanceEpoch: 1,
+    resolveSecret: () => 'Bearer x',
+    resolveHost: async () => {
+      dnsCalls += 1;
+      return [PUBLIC_IP];
+    },
+    transport: async () => {
+      transportCalls += 1;
+      return { statusCode: 200, headers: {}, body: new Uint8Array(0) };
+    },
+    journal,
+  });
+  await assert.rejects(
+    () => mediator.mediateEgress({ target: 'evil.example.com:443' }),
+    (error) => error instanceof SdkWireError && error.code === 'E_CAP_DENIED',
+  );
+  const records = journal.snapshot();
+  assert.equal(records.length, 1);
+  assert.equal(records[0].decision, 'denied');
+  assert.equal('scope' in records[0] ? records[0].scope : null, 'net.egress evil.example.com:443');
+  assert.equal(dnsCalls, 0);
+  assert.equal(transportCalls, 0);
+});
+
+test('a rebinding resolution denial is journaled before the connection effect', async () => {
+  const journal = createDecisionJournal();
+  let transportCalls = 0;
+  const mediator = createTier2EgressMediator({
+    pack: admittedPack(),
+    instanceEpoch: 1,
+    resolveSecret: () => 'Bearer x',
+    resolveHost: async () => [PUBLIC_IP, '127.0.0.1'],
+    transport: async () => {
+      transportCalls += 1;
+      return { statusCode: 200, headers: {}, body: new Uint8Array(0) };
+    },
+    journal,
+  });
+  await assert.rejects(
+    () => mediator.mediateEgress({ target: 'api.example.com:443' }),
+    (error) => error instanceof SdkWireError && error.code === 'E_CAP_DENIED',
+  );
+  const records = journal.snapshot();
+  assert.deepEqual(
+    records.map((record) => record.decision),
+    ['granted', 'denied'],
+  );
+  assert.equal('scope' in records[1] ? records[1].scope : null, 'net.egress api.example.com:443');
+  assert.equal(transportCalls, 0);
+});
+
+test('a reserved guest header denial is journaled before secret resolution or transport', async () => {
+  const journal = createDecisionJournal();
+  let secretCalls = 0;
+  let transportCalls = 0;
+  const mediator = createTier2EgressMediator({
+    pack: admittedPack(),
+    instanceEpoch: 1,
+    resolveSecret: () => {
+      secretCalls += 1;
+      return 'Bearer x';
+    },
+    resolveHost: async () => [PUBLIC_IP],
+    transport: async () => {
+      transportCalls += 1;
+      return { statusCode: 200, headers: {}, body: new Uint8Array(0) };
+    },
+    journal,
+  });
+  await assert.rejects(
+    () =>
+      mediator.mediateEgress({
+        target: 'api.example.com:443',
+        headers: { Connection: 'keep-alive' },
+      }),
+    (error) => error instanceof SdkWireError && error.code === 'E_CAP_DENIED',
+  );
+  const records = journal.snapshot();
+  assert.deepEqual(
+    records.map((record) => record.decision),
+    ['granted', 'granted', 'denied'],
+  );
+  assert.equal(
+    'scope' in records[2] ? records[2].scope : null,
+    'secrets.proxyHeaders api.example.com',
+  );
+  assert.equal(secretCalls, 0);
+  assert.equal(transportCalls, 0);
+});
+
+test('a protected guest header denial is journaled before secret resolution or transport', async () => {
+  const journal = createDecisionJournal();
+  let secretCalls = 0;
+  let transportCalls = 0;
+  const mediator = createTier2EgressMediator({
+    pack: admittedPack(),
+    instanceEpoch: 1,
+    resolveSecret: () => {
+      secretCalls += 1;
+      return 'Bearer x';
+    },
+    resolveHost: async () => [PUBLIC_IP],
+    transport: async () => {
+      transportCalls += 1;
+      return { statusCode: 200, headers: {}, body: new Uint8Array(0) };
+    },
+    journal,
+  });
+  await assert.rejects(
+    () =>
+      mediator.mediateEgress({
+        target: 'api.example.com:443',
+        headers: { Authorization: 'guest-forged' },
+      }),
+    (error) => error instanceof SdkWireError && error.code === 'E_CAP_DENIED',
+  );
+  assert.deepEqual(
+    journal.snapshot().map((record) => record.decision),
+    ['granted', 'granted', 'denied'],
+  );
+  assert.equal(secretCalls, 0);
+  assert.equal(transportCalls, 0);
 });
 
 test('a malformed resolved secret refuses without leaking the value', async () => {
