@@ -115,6 +115,14 @@ struct ProcessHandleSnapshotInformation {
 }
 
 #[cfg(target_os = "windows")]
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct FileTime {
+    low: u32,
+    high: u32,
+}
+
+#[cfg(target_os = "windows")]
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn GetCurrentProcess() -> Handle;
@@ -124,6 +132,53 @@ unsafe extern "system" {
         path_length: u32,
         flags: u32,
     ) -> u32;
+    fn OpenProcess(desired_access: u32, inherit_handle: i32, process_id: u32) -> Handle;
+    fn GetProcessTimes(
+        handle: Handle,
+        creation: *mut FileTime,
+        exit: *mut FileTime,
+        kernel: *mut FileTime,
+        user: *mut FileTime,
+    ) -> i32;
+    fn CloseHandle(handle: Handle) -> i32;
+}
+
+/// Encode a FILETIME (100ns ticks since 1601-01-01) as a decimal string so it
+/// survives 64-bit-safe string comparison in the harness. `None` when the
+/// process cannot be queried.
+#[cfg(target_os = "windows")]
+fn creation_filetime(pid: u32) -> Option<u64> {
+    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if handle.is_null() {
+        return None;
+    }
+    let mut creation = FileTime { low: 0, high: 0 };
+    let mut exit = creation;
+    let mut kernel = creation;
+    let mut user = creation;
+    let ok = unsafe { GetProcessTimes(handle, &mut creation, &mut exit, &mut kernel, &mut user) };
+    unsafe { CloseHandle(handle) };
+    if ok == 0 {
+        return None;
+    }
+    Some(((creation.high as u64) << 32) | creation.low as u64)
+}
+
+/// ` CREATED:<filetime>` suffix for the guest-reported child line, or an
+/// empty string off Windows. A missing tag on the Windows harness fails the
+/// identity check rather than passing it.
+#[cfg(target_os = "windows")]
+fn creation_tag(pid: u32) -> String {
+    match creation_filetime(pid) {
+        Some(filetime) => format!(" CREATED:{filetime}"),
+        None => String::new(),
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn creation_tag(_pid: u32) -> String {
+    String::new()
 }
 
 #[cfg(target_os = "windows")]
@@ -308,7 +363,7 @@ fn probe_sleep() -> i32 {
     };
     match child {
         Some(child) => {
-            println!("CHILD:{} DEPTH:{}", child.id(), depth);
+            println!("CHILD:{} DEPTH:{}{}", child.id(), depth, creation_tag(child.id()));
             std::io::stdout().flush().ok();
             #[cfg(target_os = "linux")]
             if depth > 0 {
@@ -575,7 +630,7 @@ fn main() {
     #[cfg(target_os = "windows")]
     let child = child.arg("sleep");
     let mut child = child.spawn().expect("spawn helper child");
-    println!("GRANDCHILD:{}", child.id());
+    println!("GRANDCHILD:{}{}", child.id(), creation_tag(child.id()));
     std::io::stdout().flush().expect("flush grandchild id");
     std::thread::sleep(std::time::Duration::from_secs(60));
     let _ = child.kill();
