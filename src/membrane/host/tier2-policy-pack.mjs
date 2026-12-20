@@ -565,6 +565,19 @@ export function loadTier2PolicyPack(input) {
 }
 
 /**
+ * Derive the approved per-job CPU budget in whole seconds from the manifest's
+ * initialization timeout. Exported so the Tier 2 Windows harness can verify
+ * charged user CPU against the same budget the launch authorization grants,
+ * instead of an unrelated wall-clock or arbitrary threshold.
+ *
+ * @param {number} initTimeoutMs
+ * @returns {number} whole seconds of approved CPU budget
+ */
+export function deriveCpuSeconds(initTimeoutMs) {
+  return Math.max(1, Math.ceil(initTimeoutMs / 1000));
+}
+
+/**
  * Issue a branded, one-use authorization from an admitted pack. No caller-
  * supplied paths, argv, limits, or lookalike pack records are accepted.
  *
@@ -607,7 +620,7 @@ export function authorizeTier2Launch(pack) {
       artifacts: pack.artifacts,
       memoryBytes,
       timeoutMs,
-      cpuSeconds: Math.max(1, Math.ceil(initTimeoutMs / 1000)),
+      cpuSeconds: deriveCpuSeconds(initTimeoutMs),
       sandboxProfile: pack.sandboxProfile,
       tier2PolicyDigest: pack.tier2PolicyDigest,
     })

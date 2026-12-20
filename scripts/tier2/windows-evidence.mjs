@@ -22,6 +22,8 @@ import {
   prepareNativeFixture,
   runDirectNativeFixture,
 } from './native-fixture.mjs';
+import { cpuBudgetFromManifest, evaluateCpuBudget, formatExitCode } from './windows-cpu-budget.mjs';
+import { parseSleepProbeIdentities, verifyProcessesGone } from './windows-process-absence.mjs';
 
 const REPORT_DIR = fileURLToPath(new URL('../../reports/tier2/raw/', import.meta.url));
 const LAUNCHER =
@@ -49,23 +51,6 @@ const REQUIRED = process.env.TIER2_EVIDENCE_REQUIRED === '1';
  */
 function result(caseId, ok, detail) {
   return { caseId, status: ok ? 'pass' : 'fail', detail };
-}
-
-/**
- * @param {number} pid
- */
-function windowsProcessPresent(pid) {
-  const checked = spawnSync(
-    'powershell.exe',
-    [
-      '-NoProfile',
-      '-NonInteractive',
-      '-Command',
-      `if (Get-Process -Id ${pid} -ErrorAction SilentlyContinue) { 'present' }`,
-    ],
-    { encoding: 'utf8', timeout: 10000 },
-  );
-  return checked.status !== 0 || String(checked.stdout).trim() === 'present';
 }
 
 /**
@@ -479,23 +464,40 @@ async function main() {
     );
 
     const killed = await run({ TIER2_PROBE: 'sleep', TIER2_SLEEP_DEPTH: '2' });
-    const childMatches = [...killed.stdout.matchAll(/(?:CHILD|GRANDCHILD):(\d+)(?: DEPTH:\d+)?/g)];
-    const childPids = childMatches.map((match) => Number(match[1]));
-    const childGone =
-      childPids.length === 2 && childPids.every((pid) => !windowsProcessPresent(pid));
+    // On Windows each guest-reported child line also carries the creation time
+    // the child recorded for itself. Absence is then verified by an
+    // identity-aware bounded poll: the same PID owned by a process with a
+    // different creation time means the original child is gone (PID reuse),
+    // while a process still alive with the recorded creation time after the
+    // deadline is a survivor and fails the case.
+    const childIdentities = parseSleepProbeIdentities(killed.stdout);
+    const identitiesComplete =
+      childIdentities.length === 2 &&
+      childIdentities.every((identity) => identity.created !== null);
+    const absence = identitiesComplete
+      ? await verifyProcessesGone(
+          childIdentities.map((identity) => ({
+            pid: identity.pid,
+            created: identity.created ?? '',
+          })),
+          { deadlineMs: 5000, pollMs: 100 },
+        )
+      : { gone: false, entries: [], waitedMs: 0, error: 'missing creation identities' };
+    const childGone = absence.gone;
+    const childPids = childIdentities.map((identity) => identity.pid);
     const killedControl = killed.control ?? null;
     const killOk =
       killed.status === 'timeout' &&
       killedControl?.disposition === 'timeout' &&
       killed.exitCode === 124 &&
-      childPids.length === 2 &&
+      childIdentities.length === 2 &&
       childGone &&
       killed.observedExit;
     cases.push(
       result(
         'TIER2-KILL-TREE',
         killOk,
-        `status=${killed.status} disposition=${killedControl?.disposition ?? 'missing'} exit=${killed.exitCode} children=${JSON.stringify(childPids)} childGone=${childGone} observed=${killed.observedExit} stdout=${JSON.stringify(killed.stdout.slice(0, 400))} stderr=${JSON.stringify(killed.stderr.slice(0, 400))}`,
+        `status=${killed.status} disposition=${killedControl?.disposition ?? 'missing'} exit=${killed.exitCode} children=${JSON.stringify(childPids)} childGone=${childGone} absence=${absence.entries.map((entry) => `${entry.pid}:${entry.state}`).join(',') || 'none'} waitedMs=${absence.waitedMs} absenceError=${absence.error ?? 'none'} observed=${killed.observedExit} stdout=${JSON.stringify(killed.stdout.slice(0, 400))} stderr=${JSON.stringify(killed.stderr.slice(0, 400))}`,
       ),
     );
 
@@ -559,14 +561,21 @@ async function main() {
       memory.observedExit &&
       memoryControl !== null &&
       memoryControl.peakJobMemoryBytes >= 400_000_000;
-    const cpuOk =
-      cpu.status !== 'timeout' &&
-      cpu.exitCode !== 0 &&
-      cpu.exitCode !== null &&
-      cpu.stdout.includes('CPU-STARTED') &&
-      cpu.observedExit &&
-      cpuControl !== null &&
-      cpuControl.totalUserTime100ns >= 50_000_000;
+    // The CPU budget comes from the same fixture manifest the launch
+    // authorization used (initTimeoutMs -> whole seconds). Windows job
+    // accounting can overshoot the configured budget before the quota
+    // terminates the job, so the assertion proves quota termination plus
+    // charged CPU at least the approved budget — not a wall-clock CPU cap —
+    // and the case detail carries the budget, duration, and raw exit code.
+    const cpuBudget = cpuBudgetFromManifest(fixture.manifestText);
+    const cpuEvaluation = evaluateCpuBudget({
+      status: cpu.status,
+      exitCode: cpu.exitCode,
+      observedExit: cpu.observedExit,
+      totalUserTime100ns: cpuControl?.totalUserTime100ns,
+      cpuSeconds: cpuBudget.cpuSeconds,
+    });
+    const cpuOk = cpu.stdout.includes('CPU-STARTED') && cpuEvaluation.ok;
     const fanoutMatch = /FANOUT:(\d+) LIMITED:(true|false)/.exec(fanout.stdout);
     const fanoutChildren = fanoutMatch === null ? -1 : Number.parseInt(fanoutMatch[1] ?? '-1', 10);
     const fanoutLimited = fanoutMatch !== null && fanoutMatch[2] === 'true';
@@ -582,7 +591,7 @@ async function main() {
       result(
         'TIER2-RESOURCE-LIMITS',
         memoryOk && cpuOk && fanoutOk,
-        `memory=${memory.status}/${memory.exitCode} peakJob=${memoryControl?.peakJobMemoryBytes ?? 'missing'} cpu=${cpu.status}/${cpu.exitCode} userTime100ns=${cpuControl?.totalUserTime100ns ?? 'missing'} fanout=${fanout.exitCode} children=${fanoutChildren} limited=${fanoutLimited}`,
+        `memory=${memory.status}/${memory.exitCode} peakJob=${memoryControl?.peakJobMemoryBytes ?? 'missing'} cpu=${cpu.status}/${cpu.exitCode}(${formatExitCode(cpu.exitCode)}) userTime100ns=${cpuControl?.totalUserTime100ns ?? 'missing'} budget100ns=${cpuBudget.budget100ns} cpuSeconds=${cpuBudget.cpuSeconds} durationMs=${cpu.durationMs} fanout=${fanout.exitCode} children=${fanoutChildren} limited=${fanoutLimited}`,
       ),
     );
 
