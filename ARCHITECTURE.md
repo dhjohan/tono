@@ -30,7 +30,7 @@ directly. All dependencies are pinned exactly; lifecycle scripts are disabled.
 | Type checking         | TypeScript `7.0.2`                                 | `tsc --noEmit`; `allowJs`, `checkJs`, `strict`, `target: ES2023`   |
 | Lint                  | ESLint `10.16.0`, `@eslint/js` `10.0.1`            | Flat config `eslint.config.mjs`; `no-console: error` in all `.mjs` |
 | Formatting            | Prettier `3.10.2`                                  | `printWidth: 100`, `singleQuote: true`, `trailingComma: "all"`     |
-| Node type definitions | `@types/node` `26.6.11`                            | Dev dependency                                                     |
+| Node type definitions | `@types/node` `26.6.12`                            | Dev dependency                                                     |
 | Rust toolchain        | `1.100.1`                                          | Pinned in `rust-toolchain.toml`; `clippy` and `rustfmt` components |
 
 ### Node dependencies (`package.json`)
