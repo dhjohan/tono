@@ -428,6 +428,8 @@ and network behavior remain `not-run`. The Phase E kernel harness, the persisten
 the startup/tool/reload smoke harnesses are not runtime capability evidence. DSH/Cordis
 remains excluded pending its own reconnaissance and composition proof.
 
+Status (2026-12-21): the retained pi fixture remains intentionally pinned at `1.8.0`. The `1.10.0` bump (PR #92) was closed after its CI failed host-version mismatch and requires a dedicated migration gate, not a routine bump. No Phase F evidence changed since this status.
+
 Implementation slices:
 
 1. pi adapter.
@@ -489,6 +491,8 @@ Linux launch remains `not-run`; Windows 11 x64 is `not-run`; real public egress
 and renderer evidence remain unavailable. Full adversarial matrix expansion,
 `membrane trace`/`membrane quarantine`, and Tier 2 guest compatibility evidence
 also remain outside the harness result. No support or production claim follows.
+
+Status (2026-12-21): the Windows harness stability fixes from PR #89 (`ed02352`) landed without touching `runtime/tier2-appcontainer/**` or the launcher pin. `TIER2-KILL-TREE` now uses a bounded identity-aware absence poll (a recycled PID counts as gone; a matching-creation-time survivor at the deadline fails), and `TIER2-RESOURCE-LIMITS` derives its CPU assertion from the approved budget (`deriveCpuSeconds`, 10% accounting tolerance) with quota termination required before the wall deadline. The approved 2 s budget and 13 Windows / 15 Linux case counts are unchanged; Windows evidence still requires Windows Server 2025 x64.
 
 ---
 
