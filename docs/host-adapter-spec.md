@@ -48,8 +48,12 @@ Collision evidence: Windows QuickJS `PI-HOST-ADAPTER-TOOL-COLLISION-0f4c7b6b`, W
 The lifecycle cases are fixture-scoped smoke cases, not general guest cleanup evidence; the
 crash case completes the host-adapter scope of `MI-CRASH-001` for the exercised tool
 registration only, and the two tool cases together complete the host-adapter scope of
-`MI-TOOL-001` for the exercised registration boundary. `PI-LIFECYCLE-RELOAD` and the other
-Phase F runtime cases in §15 remain `not-run`.
+`MI-TOOL-001` for the exercised registration boundary. The remaining Phase F runtime cases in
+§15 remain `not-run`; the `PI-LIFECYCLE-RELOAD` row there is the Phase F real-adapter case and
+also remains `not-run`. It is distinct from the bootstrap-layer `PI-LIFECYCLE-RELOAD` harness
+case, which passes on both retained targets and is recorded in
+`docs/bootstrap-verification-contract.md`; the Phase F host-adapter-scope reload cases are
+`PI-HOST-ADAPTER-RELOAD-ORDER` and `PI-HOST-ADAPTER-LIFECYCLE-RELOAD` above.
 
 Code-audit remediation reran every real-pi case on the retained targets from implementation head
 `74997d1f196f57bc39e8855717839b748c8882c2`. These records replace the preceding IDs as the
@@ -414,6 +418,10 @@ paths, sessions, canary content, or secrets.
 | `INV-HOST-011` | The wrapper and adapter verify the exact adapter import closure and canonical bundle digest before guest start.                        |
 
 ## 15. Required Phase F evidence
+
+Note: the `PI-LIFECYCLE-RELOAD` row below is the Phase F real-adapter case and remains
+`not-run`. It is not the same case as the bootstrap-layer `PI-LIFECYCLE-RELOAD` harness case,
+which passes on both retained targets and is recorded in `docs/bootstrap-verification-contract.md`.
 
 | Case                               | Required evidence                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

@@ -77,16 +77,16 @@ Every finding has a stable ID, a severity, and at most one bounded evidence reco
 number, column, and a sanitized single line of at most 200 bytes with no host absolute
 path). Raw source dumps are not findings and are not recorded.
 
-| ID                  | Severity   | Class                                                                                                       |
-| ------------------- | ---------- | ----------------------------------------------------------------------------------------------------------- |
-| `SA-IMPORT-BUILTIN` | block      | `node:` specifier in import, export-from, require, or dynamic form                                          |
-| `SA-DYNAMIC-EVAL`   | block      | `eval`, `new Function`                                                                                      |
-| `SA-DYNAMIC-IMPORT` | block      | dynamic `import()` with a non-literal specifier                                                             |
-| `SA-PROCESS-GLOBAL` | block      | `process` identifier access as a global                                                                     |
-| `SA-NATIVE-ADDON`   | tier-gated | `.node` artifact path in a string literal, `process.dlopen` call sequence                                   |
-| `SA-NETWORK-DIRECT` | block      | direct `fetch`, `XMLHttpRequest`, `WebSocket`; guest egress goes through the host boundary in a later phase |
-| `SA-WORKER-THREAD`  | block      | `node:worker_threads`, `node:vm`                                                                            |
-| `SA-LEX-FAILED`     | block      | scan ambiguity per §3                                                                                       |
+| ID                  | Severity   | Class                                                                                                                                                   |
+| ------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SA-IMPORT-BUILTIN` | block      | `node:` specifier in import, export-from, require, or dynamic form                                                                                      |
+| `SA-DYNAMIC-EVAL`   | block      | `eval`, `new Function`                                                                                                                                  |
+| `SA-DYNAMIC-IMPORT` | block      | dynamic `import()` with a non-literal specifier                                                                                                         |
+| `SA-PROCESS-GLOBAL` | block      | `process` identifier access as a global                                                                                                                 |
+| `SA-NATIVE-ADDON`   | tier-gated | `.node` artifact path in a string literal, `process.dlopen` call sequence                                                                               |
+| `SA-NETWORK-DIRECT` | block      | direct `fetch`, `XMLHttpRequest`, `WebSocket`; guest egress goes through the host boundary in a later phase                                             |
+| `SA-WORKER-THREAD`  | block      | `Worker` and `MessageChannel` identifiers (bare or global-object aliases); `node:worker_threads` / `node:vm` imports are blocked as `SA-IMPORT-BUILTIN` |
+| `SA-LEX-FAILED`     | block      | scan ambiguity per §3                                                                                                                                   |
 
 Global-alias access is class membership for direct, optional, and computed forms. Ordinary
 client or object property access remains silent.

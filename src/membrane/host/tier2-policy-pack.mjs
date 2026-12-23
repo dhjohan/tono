@@ -138,7 +138,7 @@ export const LINUX_BWRAP_PROFILE = buildSandboxProfile(
   ],
 );
 
-/** Windows profile: AppContainer on Windows 11 x64 (ADR 0005 §3). */
+/** Windows profile: AppContainer on Windows Server 2025 x64 (ADR 0005 §3, build >= 26100). */
 export const WINDOWS_APPCONTAINER_PROFILE = buildSandboxProfile(
   {
     profileId: 'windows-appcontainer-v2',

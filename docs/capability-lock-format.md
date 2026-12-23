@@ -44,7 +44,7 @@ changes the approved digest.
       "tier": 1,
       "entrySha256": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
       "manifestSha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-      "capabilitiesSha256": "89abcdef0123456789abcdef0123456789abcdef0123456789abcdef012345",
+      "capabilitiesSha256": "89abcdef0123456789abcdef0123456789abcdef0123456789abcdef01234567",
       "hostContracts": { "piExtensionApi": "^1.1.0" },
       "approvalId": "appr-2026-12-09-0001"
     }

@@ -62,7 +62,7 @@ secret protection, egress enforcement, or host support. Those remain later roadm
 | `INV-POL-007`    | Policy      | A real secret never crosses into a guest payload: the guest receives a placeholder reference and substitution happens only inside the host egress call.                                                                                                                 |
 | `INV-POL-008`    | Policy      | The egress firewall denies non-allowlisted hosts, IP literals, and private/reserved ranges at the host boundary; the pure matching layer performs no IO.                                                                                                                |
 | `INV-GUEST-001`  | Guest sess. | The guest session validates outgoing and incoming frames, proves request identity before abort, cleans pending state, and keeps schema failures and wire denials distinct.                                                                                              |
-| `INV-BOOT-003`   | Bootstrap   | The bootstrap source graph is acyclic, ootstrap-error.mjs remains a dependency leaf, and lower-level modules never import the launch planner.                                                                                                                           |
+| `INV-BOOT-003`   | Bootstrap   | The bootstrap source graph is acyclic, `bootstrap-error.mjs` remains a dependency leaf, and lower-level modules never import the launch planner.                                                                                                                        |
 
 ## 3. Canonicalization invariants
 
