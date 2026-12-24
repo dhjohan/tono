@@ -91,6 +91,18 @@ function seedUntrustedExtensionSurfaces(runRoot) {
     join(repoRoot, 'src', 'bootstrap', 'trace.mjs'),
     join(runRoot, 'src', 'bootstrap', 'trace.mjs'),
   );
+  // The copied trace.mjs statically imports the strict-JSON leaf, which imports the
+  // schema-error leaf; copy both so the canary's import closure is complete inside
+  // the sandboxed run root.
+  mkdirSync(join(runRoot, 'src', 'membrane', 'json'), { recursive: true });
+  copyFileSync(
+    join(repoRoot, 'src', 'membrane', 'json', 'strict-json.mjs'),
+    join(runRoot, 'src', 'membrane', 'json', 'strict-json.mjs'),
+  );
+  copyFileSync(
+    join(repoRoot, 'src', 'membrane', 'schema-error.mjs'),
+    join(runRoot, 'src', 'membrane', 'schema-error.mjs'),
+  );
   writeFileSync(
     join(packageRoot, 'package.json'),
     `${JSON.stringify(
