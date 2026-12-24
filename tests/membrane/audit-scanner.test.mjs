@@ -303,3 +303,69 @@ test('sanitizeEvidenceLine caps length and redacts absolute paths', () => {
   assert.equal(sanitized.includes('C:\\Users'), false);
   assert.equal(sanitized.includes('/home/user'), false);
 });
+
+test('line comments terminate at CR, U+2028, and U+2029', () => {
+  assert.deepEqual(signalsIn('// nothing here\reval("1")'), ['SA-DYNAMIC-EVAL']);
+  assert.deepEqual(signalsIn('// nothing here\r\neval("1")'), ['SA-DYNAMIC-EVAL']);
+  assert.deepEqual(signalsIn('// nothing here\u2028eval("1")'), ['SA-DYNAMIC-EVAL']);
+  assert.deepEqual(signalsIn('// nothing here\u2029eval("1")'), ['SA-DYNAMIC-EVAL']);
+});
+
+test('a line continuation in a string literal cannot smuggle a forbidden specifier', () => {
+  for (const nl of ['\n', '\r', '\r\n', '\u2028', '\u2029']) {
+    const builtin = 'const x = "no\\' + nl + 'de:fs";';
+    assert.deepEqual(signalsIn(builtin), ['SA-IMPORT-BUILTIN'], JSON.stringify(nl));
+    const addon = 'const x = "./addon.no\\' + nl + 'de";';
+    assert.deepEqual(signalsIn(addon), ['SA-NATIVE-ADDON'], JSON.stringify(nl));
+  }
+});
+
+test('require with a non-plain-string argument fails closed', () => {
+  assert.deepEqual(signalsIn('const u = "./local.mjs"; require(u);'), ['SA-IMPORT-BUILTIN']);
+  assert.deepEqual(signalsIn('require(name);'), ['SA-IMPORT-BUILTIN']);
+  assert.deepEqual(signalsIn('require("node:fs");'), ['SA-IMPORT-BUILTIN']);
+  assert.deepEqual(signalsIn('require(`node:fs`);'), ['SA-IMPORT-BUILTIN']);
+  assert.deepEqual(signalsIn('require("./local.mjs");'), []);
+  assert.deepEqual(signalsIn('export const x = obj.require("./local.mjs");'), []);
+  // A plain non-`node:` string argument stays silent even on a global alias.
+  assert.deepEqual(signalsIn('globalThis.require("./local.mjs");'), []);
+  assert.deepEqual(signalsIn('globalThis.require(u);'), ['SA-IMPORT-BUILTIN']);
+});
+
+test('Function is flagged with or without new, bare or global-aliased', () => {
+  assert.deepEqual(signalsIn('const f = Function("return 1");'), ['SA-DYNAMIC-EVAL']);
+  assert.deepEqual(signalsIn('const f = globalThis.Function("return 1");'), ['SA-DYNAMIC-EVAL']);
+  assert.deepEqual(signalsIn('const f = globalThis["Function"]("return 1");'), ['SA-DYNAMIC-EVAL']);
+  assert.deepEqual(signalsIn('const f = globalThis[`Function`]("return 1");'), ['SA-DYNAMIC-EVAL']);
+  assert.deepEqual(signalsIn('const f = window?.Function("return 1");'), ['SA-DYNAMIC-EVAL']);
+  assert.deepEqual(signalsIn('const f = self.Function("return 1");'), ['SA-DYNAMIC-EVAL']);
+  assert.deepEqual(signalsIn('const f = global.Function("return 1");'), ['SA-DYNAMIC-EVAL']);
+  assert.deepEqual(signalsIn('const f = (globalThis).Function("return 1");'), ['SA-DYNAMIC-EVAL']);
+  assert.deepEqual(signalsIn('const f = (globalThis)["Function"]("return 1");'), [
+    'SA-DYNAMIC-EVAL',
+  ]);
+  assert.deepEqual(signalsIn('const f = obj.Function("return 1");'), []);
+});
+
+test('self and global are recognized as global-object aliases', () => {
+  assert.deepEqual(signalsIn('export const e = self.process.env;'), ['SA-PROCESS-GLOBAL']);
+  assert.deepEqual(signalsIn('export const e = global.process.env;'), ['SA-PROCESS-GLOBAL']);
+  assert.deepEqual(signalsIn('export const r = self.fetch("/x");'), ['SA-NETWORK-DIRECT']);
+  assert.deepEqual(signalsIn('export const r = global.fetch("/x");'), ['SA-NETWORK-DIRECT']);
+  assert.deepEqual(signalsIn('export const w = new global.Worker("w");'), ['SA-WORKER-THREAD']);
+  assert.deepEqual(signalsIn('export const e = self["process"];'), ['SA-PROCESS-GLOBAL']);
+});
+
+test('parenthesized global objects are unwrapped for alias detection', () => {
+  assert.deepEqual(signalsIn('export const r = (globalThis).fetch("/x");'), ['SA-NETWORK-DIRECT']);
+  assert.deepEqual(signalsIn('export const e = ((globalThis)).process;'), ['SA-PROCESS-GLOBAL']);
+  assert.deepEqual(signalsIn('export const e = (globalThis)["process"];'), ['SA-PROCESS-GLOBAL']);
+  assert.deepEqual(signalsIn('export const e = (globalThis)[`process`];'), ['SA-PROCESS-GLOBAL']);
+  assert.deepEqual(signalsIn('export const r = (window)?.fetch("/x");'), ['SA-NETWORK-DIRECT']);
+  assert.deepEqual(signalsIn('export const r = (client).fetch("/x");'), []);
+});
+
+test('an interpolation-free template key is decoded; interpolated keys are not guessed', () => {
+  assert.deepEqual(signalsIn('export const e = globalThis[`process`];'), ['SA-PROCESS-GLOBAL']);
+  assert.deepEqual(signalsIn('export const e = globalThis[`pro${"cess"}`];'), []);
+});

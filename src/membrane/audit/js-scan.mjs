@@ -71,6 +71,22 @@ const NUMBER_PATTERN =
   /^(?:0[xX][0-9a-fA-F_]+|0[oO][0-7_]+|0[bB][01_]+|(?:[0-9][0-9_]*)?(?:\.[0-9][0-9_]*)?(?:[eE][+-]?[0-9_]+)?)[nN]?$/;
 
 /**
+ * ECMAScript line terminators: LF (U+000A), CR (U+000D), LINE SEPARATOR
+ * (U+2028), and PARAGRAPH SEPARATOR (U+2029). A CRLF sequence counts as a
+ * single line break.
+ *
+ * @param {string} char
+ * @returns {boolean}
+ */
+function isLineTerminator(char) {
+  if (char === undefined) {
+    return false;
+  }
+  const code = char.charCodeAt(0);
+  return code === 10 || code === 13 || code === 0x2028 || code === 0x2029;
+}
+
+/**
  * @param {string} text
  * @returns {number[]} offsets at which each line starts; index 0 is line 1
  */
@@ -78,7 +94,13 @@ function computeLineStarts(text) {
   /** @type {number[]} */
   const starts = [0];
   for (let index = 0; index < text.length; index += 1) {
-    if (text.charCodeAt(index) === 10) {
+    const code = text.charCodeAt(index);
+    if (code === 13 && text.charCodeAt(index + 1) === 10) {
+      starts.push(index + 2);
+      index += 1;
+      continue;
+    }
+    if (code === 10 || code === 13 || code === 0x2028 || code === 0x2029) {
       starts.push(index + 1);
     }
   }
@@ -189,7 +211,7 @@ export function scanJavaScriptSource(text) {
    */
   function skipLineComment(offset) {
     let cursor = offset;
-    while (cursor < text.length && text[cursor] !== '\n') {
+    while (cursor < text.length && !isLineTerminator(text[cursor])) {
       cursor += 1;
     }
     const start = locate(offset);
@@ -236,7 +258,13 @@ export function scanJavaScriptSource(text) {
     while (cursor < text.length) {
       const char = text[cursor];
       if (char === '\\') {
-        cursor += 2;
+        // A backslash followed by a line terminator is a line continuation,
+        // not an unterminated string: CRLF counts as one terminator.
+        if (text[cursor + 1] === '\r' && text[cursor + 2] === '\n') {
+          cursor += 3;
+        } else {
+          cursor += 2;
+        }
         continue;
       }
       if (char === quote) {
@@ -250,7 +278,7 @@ export function scanJavaScriptSource(text) {
         });
         return cursor;
       }
-      if (char === '\n' || char === '\r') {
+      if (isLineTerminator(char)) {
         const start = locate(cursor);
         throw new ScanAmbiguityError('unterminated string literal', start.line, start.column);
       }
@@ -270,7 +298,11 @@ export function scanJavaScriptSource(text) {
     while (cursor < text.length) {
       const char = text[cursor];
       if (char === '\\') {
-        cursor += 2;
+        if (text[cursor + 1] === '\r' && text[cursor + 2] === '\n') {
+          cursor += 3;
+        } else {
+          cursor += 2;
+        }
         continue;
       }
       if (char === '`') {
@@ -308,7 +340,7 @@ export function scanJavaScriptSource(text) {
         cursor += 2;
         continue;
       }
-      if (char === '\n' || char === '\r') {
+      if (isLineTerminator(char)) {
         throw new ScanAmbiguityError('unterminated regular expression', start.line, start.column);
       }
       if (char === '[') {

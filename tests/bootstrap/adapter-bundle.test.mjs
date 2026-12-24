@@ -138,3 +138,27 @@ test('a manifest that omits a closure module fails closed', () => {
     /must hash to/,
   );
 });
+
+test('adapter closure discovery accepts CR, CRLF, and U+2028/U+2029 line terminators in comments', () => {
+  const root = mkdtempSync(join(tmpdir(), 'tono-closure-terminators-'));
+  try {
+    mkdirSync(join(root, 'nested'), { recursive: true });
+    const entryPath = join(root, 'entry.mjs');
+    const payloadPath = join(root, 'nested', 'payload.mjs');
+    writeFileSync(payloadPath, 'export const payload = 1;\n', 'utf8');
+    for (const terminator of ['\r', '\n', '\r\n', '\u2028', '\u2029']) {
+      writeFileSync(
+        entryPath,
+        '// comment' + terminator + "import './nested/payload.mjs';" + terminator,
+        'utf8',
+      );
+      assert.deepEqual(
+        discoverAdapterClosure(entryPath).sort(),
+        [entryPath, payloadPath].sort(),
+        JSON.stringify(terminator),
+      );
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

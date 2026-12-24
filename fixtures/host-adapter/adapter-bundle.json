@@ -12,11 +12,11 @@
     },
     {
       "path": "src/membrane/audit/forbidden-signals.mjs",
-      "sha256": "73c1c5cead90263e1c1cf00182d214cae18a7b02bb0d9d8b3cc131e5ce777431"
+      "sha256": "613fea481711606bf7248d2145142bf38d6338e2b3d216a222743907dfc366d2"
     },
     {
       "path": "src/membrane/audit/js-scan.mjs",
-      "sha256": "fc67b9079be27db75a1dd8d83400a7053a7b53d9af56b28689c7061287136107"
+      "sha256": "db8ec669439db53d103fca162e1c8b3534d1389dc7166391973e91a75bfaddbf"
     },
     {
       "path": "src/membrane/audit/mount-preflight.mjs",
