@@ -11,7 +11,6 @@
  * capability-enforcement claim beyond the decisions recorded by the kernel supervisor.
  */
 
-import { readFileSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 
 import { verifyAdapterBundle } from '../../bootstrap/adapter-bundle.mjs';
@@ -22,7 +21,11 @@ import { createKernelSupervisor } from '../kernel/supervisor.mjs';
 import { createWasmtimeBackend } from '../kernel/wasmtime/backend.mjs';
 import { createPolicyDecisionRecord } from '../policy/decision.mjs';
 import { policyFail } from '../schema-error.mjs';
-import { loadPolicyPack, verifyAdapterDigest } from './policy-pack.mjs';
+import {
+  loadPolicyPack,
+  readVerifiedPolicyEntryBytes,
+  verifyAdapterDigest,
+} from './policy-pack.mjs';
 import { sanitizeToolResult } from './tool-result.mjs';
 
 export const HOST_ADAPTER_IDENTITY = 'membrane-pi-host-adapter';
@@ -287,16 +290,9 @@ export function loadAdapterConfig(input) {
     entryPath: environment.entryPath,
     expectedPolicyDigest: environment.policyDigest,
   });
-  let entryBytes;
-  try {
-    entryBytes = new Uint8Array(readFileSync(environment.entryPath));
-  } catch {
-    throw policyFail(
-      'adapter env.TONO_GUEST_ARTIFACT',
-      'must remain readable at adapter start',
-      'read failed',
-    );
-  }
+  // The admission path already read and verified the entry bytes; reusing them
+  // avoids a second, unchecked read of the same path (TOCTOU).
+  const entryBytes = readVerifiedPolicyEntryBytes(policy);
   const backend =
     input.backendFactory !== undefined
       ? input.backendFactory(environment)

@@ -3,7 +3,10 @@
  *
  * Loads the Membrane adapter and a public faux provider into one protected pi launch.
  * The faux provider emits a model-issued `kernel_echo` call through pi's normal tool
- * pipeline; the harness verifies the guest result and final assistant text.
+ * pipeline; the harness verifies the guest result, the final assistant text, the
+ * sanitized trace (exactly one host_spawn, a complete adapter_import -> membrane_ready
+ * -> adapter_dispose lifecycle, zero canary/plugin events, matching run id), and a
+ * graceful pi exit (exit code 0, no signal, no forced termination).
  *
  * This does not cover reserved/sibling/out-of-scope registration denials, hooks, crash
  * cleanup, or any other Phase F runtime case. `MI-TOOL-001` remains `not-run`.
@@ -19,9 +22,11 @@ import { fileURLToPath } from 'node:url';
 
 import { buildMinimalEnvironment } from '../../src/bootstrap/environment.mjs';
 import { createProtectedPlan, startProtectedPi } from '../../src/bootstrap/membrane-pi.mjs';
-import { createRunId } from '../../src/bootstrap/trace.mjs';
+import { readExpectedAdapterDigest } from '../../src/bootstrap/adapter-digest.mjs';
+import { createRunId, readTraceRecords } from '../../src/bootstrap/trace.mjs';
 import { MODEL_ID, PROVIDER_ID } from '../../fixtures/host-adapter/faux-ids.mjs';
 import { policyPackBackendOptions, selectHostEvidenceBackend } from './host-adapter-backend.mjs';
+import { adapterRecords, lifecycleCounts } from './host-adapter-reload-evidence.mjs';
 import { evaluateToolCallEvidence, findToolResult } from './host-adapter-tool-call-evidence.mjs';
 
 const repoRoot = resolve(fileURLToPath(new URL('../..', import.meta.url)));
@@ -113,27 +118,36 @@ function createRpcClient(child) {
 
 /**
  * @param {RpcChild} child
+ * @param {number} [graceMs]
+ * @returns {Promise<{ exitCode: number | null, signalCode: string | null, forcedTermination: boolean }>}
  */
-async function stopChild(child) {
+async function stopChild(child, graceMs = 3000) {
   if (child.exitCode !== null || child.signalCode !== null) {
-    return;
+    return { exitCode: child.exitCode, signalCode: child.signalCode, forcedTermination: false };
   }
   child.stdin.end();
-  await Promise.race([
-    once(child, 'close'),
+  const closedGracefully = await Promise.race([
+    once(child, 'close').then(() => true),
     new Promise((resolve) => {
-      setTimeout(resolve, 5000);
+      setTimeout(() => resolve(false), graceMs);
     }),
   ]);
-  if (child.exitCode === null && child.signalCode === null) {
+  let forcedTermination = false;
+  if (!closedGracefully && child.exitCode === null && child.signalCode === null) {
+    forcedTermination = true;
     child.kill('SIGKILL');
     await Promise.race([
-      once(child, 'close'),
+      once(child, 'close').then(() => true),
       new Promise((resolve) => {
-        setTimeout(resolve, 5000);
+        setTimeout(() => resolve(false), graceMs);
       }),
     ]);
   }
+  return {
+    exitCode: child.exitCode,
+    signalCode: child.signalCode,
+    forcedTermination,
+  };
 }
 
 /**
@@ -165,8 +179,15 @@ async function waitForIdle(rpc) {
 }
 
 async function main() {
+  const [major, minor] = process.versions.node.split('.').map(Number);
+  if (major < 22 || (major === 22 && minor < 19)) {
+    process.stderr.write(
+      `Host-adapter evidence requires Node >=22.19.0; current ${process.versions.node}\n`,
+    );
+    return 2;
+  }
   const policyDigest = readFileSync(join(packRoot, 'policy.sha256'), 'utf8').trim();
-  const adapterDigest = readFileSync(adapterDigestPath, 'utf8').trim();
+  const adapterDigest = readExpectedAdapterDigest(adapterDigestPath);
   const adapterBundleDigest = readFileSync(adapterBundleDigestPath, 'utf8').trim();
   const backend = selectHostEvidenceBackend();
   const runId = createRunId();
@@ -186,6 +207,8 @@ async function main() {
   let child = null;
   /** @type {RpcClient | null} */
   let rpc = null;
+  /** @type {{ exitCode: number | null, signalCode: string | null, forcedTermination: boolean } | null} */
+  let shutdownResult = null;
   try {
     const plan = createProtectedPlan({
       adapterPath,
@@ -234,7 +257,11 @@ async function main() {
   } finally {
     rpc?.close();
     if (child !== null) {
-      await stopChild(child);
+      try {
+        shutdownResult = await stopChild(child);
+      } catch (error) {
+        errorMessage ??= error instanceof Error ? error.message : String(error);
+      }
     }
     try {
       rmSync(runRoot, { recursive: true, force: true });
@@ -243,12 +270,25 @@ async function main() {
     }
   }
 
+  /** @type {import('../../src/bootstrap/trace.mjs').TraceRecord[]} */
+  let records = [];
+  try {
+    records = readTraceRecords(traceFile);
+  } catch (error) {
+    errorMessage ??= error instanceof Error ? error.message : String(error);
+  }
+  const counts = lifecycleCounts(adapterRecords(records));
   const evaluation = evaluateToolCallEvidence({
     toolResultText,
     assistantText,
     errorMessage,
     toolResultIsError,
     toolName,
+    records,
+    expectedRunId: runId,
+    hostExitCode: shutdownResult?.exitCode ?? null,
+    hostSignalCode: shutdownResult?.signalCode ?? null,
+    hostForcedTermination: shutdownResult?.forcedTermination ?? false,
   });
   const report = {
     schemaVersion: 1,
@@ -265,6 +305,10 @@ async function main() {
     toolResultIsError,
     toolName,
     assistantText,
+    hostExitCode: shutdownResult?.exitCode ?? null,
+    hostSignalCode: shutdownResult?.signalCode ?? null,
+    hostForcedTermination: shutdownResult?.forcedTermination ?? false,
+    counts,
     failures: evaluation.failures,
     traceReference: relative(repoRoot, traceFile).replaceAll('\\', '/'),
     notRunCases: ['MI-TOOL-001', 'MI-CRASH-001', 'MI-HOOK-001', 'MI-HOOK-002'],

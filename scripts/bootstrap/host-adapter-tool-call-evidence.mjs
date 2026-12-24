@@ -1,9 +1,15 @@
 /**
  * Pure evaluation helpers for the real-tool-call smoke harness.
  *
- * These helpers inspect only public RPC transcript data. They perform no tool call and
- * hold no guest or pi object.
+ * These helpers inspect only public RPC transcript data, sanitized trace records,
+ * and exit status. They perform no tool call and hold no guest or pi object.
  */
+
+import {
+  adapterRecords,
+  launchProvenanceChecks,
+  lifecycleCounts,
+} from './host-adapter-reload-evidence.mjs';
 
 /**
  * @typedef {Object} ToolResultEvidence
@@ -78,6 +84,11 @@ const EXPECTED_TOOL_RESULT_TEXT = '{"name":"kernel_echo","value":"hello"}';
  *   errorMessage: string | null,
  *   toolResultIsError?: boolean,
  *   toolName?: string | null,
+ *   records?: import('../../src/bootstrap/trace.mjs').TraceRecord[],
+ *   expectedRunId?: string | null,
+ *   hostExitCode?: number | null,
+ *   hostSignalCode?: string | null,
+ *   hostForcedTermination?: boolean,
  * }} input
  * @returns {{ status: 'pass' | 'fail', failures: string[] }}
  */
@@ -86,6 +97,35 @@ export function evaluateToolCallEvidence(input) {
   const failures = [];
   if (input.errorMessage !== null) {
     failures.push(`case reported error: ${input.errorMessage}`);
+  }
+  if (input.records !== undefined) {
+    launchProvenanceChecks(input.records, failures, input.expectedRunId ?? null);
+    const adapter = adapterRecords(input.records);
+    const counts = lifecycleCounts(adapter);
+    if (counts.imports !== 1) {
+      failures.push(`expected exactly 1 adapter_import record, found ${counts.imports}`);
+    }
+    if (counts.ready !== 1) {
+      failures.push(`expected exactly 1 membrane_ready record, found ${counts.ready}`);
+    }
+    if (counts.disposes !== 1) {
+      failures.push(`expected exactly 1 adapter_dispose record, found ${counts.disposes}`);
+    }
+    const lifecycle = adapter.map((entry) => entry.eventType);
+    const expected = ['adapter_import', 'membrane_ready', 'adapter_dispose'];
+    if (JSON.stringify(lifecycle) !== JSON.stringify(expected)) {
+      failures.push(`expected the complete adapter lifecycle trace, found ${lifecycle.join(',')}`);
+    }
+  }
+  if (input.hostExitCode !== undefined) {
+    if (input.hostExitCode !== 0 || input.hostSignalCode != null) {
+      failures.push(
+        `pi host did not exit gracefully (exitCode=${String(input.hostExitCode)}, signal=${String(input.hostSignalCode)})`,
+      );
+    }
+    if (input.hostForcedTermination === true) {
+      failures.push('pi host did not exit within the shutdown grace period and was killed');
+    }
   }
   if (input.toolResultText === null) {
     failures.push('no tool result reached the transcript');

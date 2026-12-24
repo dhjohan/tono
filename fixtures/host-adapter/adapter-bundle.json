@@ -8,7 +8,7 @@
     },
     {
       "path": "src/bootstrap/trace.mjs",
-      "sha256": "cbe59a3f80e01a99f3ee0f582c20a290bbb55eafe53e91d5751885c893d899a1"
+      "sha256": "c1fcbf01a82840b79ecade21709c01d3a71500ccbe40bc5e7a8160183cef1327"
     },
     {
       "path": "src/membrane/audit/forbidden-signals.mjs",
@@ -36,7 +36,7 @@
     },
     {
       "path": "src/membrane/host/adapter.mjs",
-      "sha256": "3a637707cf253346a8b911a21b04acd84aeda078ea56dc920e599f583169178e"
+      "sha256": "0699b29e021a007eb6a15c1315075e95c92ef46c548768fe2da3181db027d977"
     },
     {
       "path": "src/membrane/host/host-evidence.mjs",
@@ -48,11 +48,11 @@
     },
     {
       "path": "src/membrane/host/policy-pack.mjs",
-      "sha256": "2a69cab2313c38f047e6809728a5e834288da31f506ecd9fe0d1e49ba5eb944c"
+      "sha256": "3f6f55de42b977ea32547a923a464f3bf22da6c201f1429f6950d2a92f8c825b"
     },
     {
       "path": "src/membrane/host/tool-result.mjs",
-      "sha256": "20cab529e64b06e85bee944af22a06fd3b00bd257ac8d73c6afc1ca307ae10fa"
+      "sha256": "d0a63845695f5967a432aca18f5d0af5e26604400edec29e0a11528cd969223a"
     },
     {
       "path": "src/membrane/json/strict-json.mjs",
@@ -132,7 +132,7 @@
     },
     {
       "path": "src/membrane/rpc/sanitize-diagnostic.mjs",
-      "sha256": "aaf9b26ed4f9a4a805abd2fa9b6d093716dfe69487c1b1f4beef1074670492f1"
+      "sha256": "434900c526b0270778e6b929a26dd12f6f42fd55f12974c3ae4b95529563e6e9"
     },
     {
       "path": "src/membrane/rpc/wire-schema.mjs",
@@ -165,6 +165,10 @@
     {
       "path": "src/membrane/secret-reference.mjs",
       "sha256": "223f522f0b4aecfff9bc10c3499988373daff07161f037ae46a1c8bae82f73ea"
+    },
+    {
+      "path": "src/membrane/text-safety.mjs",
+      "sha256": "00508b6c757c927b0caa3efe1b1e19e4c35af74fc696e070b45824007e8ad564"
     }
   ]
 }

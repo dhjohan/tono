@@ -22,6 +22,7 @@ import { fileURLToPath } from 'node:url';
 
 import { buildMinimalEnvironment } from '../../src/bootstrap/environment.mjs';
 import { createProtectedPlan, startProtectedPi } from '../../src/bootstrap/membrane-pi.mjs';
+import { readExpectedAdapterDigest } from '../../src/bootstrap/adapter-digest.mjs';
 import {
   createRunId,
   readTraceRecords as readSharedTraceRecords,
@@ -315,7 +316,7 @@ async function main() {
   }
 
   const policyDigest = readFileSync(join(packRoot, 'policy.sha256'), 'utf8').trim();
-  const adapterDigest = readFileSync(adapterDigestPath, 'utf8').trim();
+  const adapterDigest = readExpectedAdapterDigest(adapterDigestPath);
   const adapterBundleDigest = readFileSync(adapterBundleDigestPath, 'utf8').trim();
   const backend = selectHostEvidenceBackend();
   const runId = createRunId();

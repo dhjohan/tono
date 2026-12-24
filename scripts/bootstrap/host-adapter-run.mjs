@@ -19,6 +19,7 @@ import { fileURLToPath } from 'node:url';
 
 import { buildMinimalEnvironment } from '../../src/bootstrap/environment.mjs';
 import { createProtectedPlan, startProtectedPi } from '../../src/bootstrap/membrane-pi.mjs';
+import { readExpectedAdapterDigest } from '../../src/bootstrap/adapter-digest.mjs';
 import { createRunId, readTraceRecords } from '../../src/bootstrap/trace.mjs';
 import { HOST_ADAPTER_IDENTITY } from '../../src/membrane/host/adapter.mjs';
 import { policyPackBackendOptions, selectHostEvidenceBackend } from './host-adapter-backend.mjs';
@@ -224,7 +225,7 @@ async function main() {
     return 2;
   }
   const policyDigest = readFileSync(join(packRoot, 'policy.sha256'), 'utf8').trim();
-  const adapterDigest = readFileSync(adapterDigestPath, 'utf8').trim();
+  const adapterDigest = readExpectedAdapterDigest(adapterDigestPath);
   const bundleDigest = readFileSync(
     join(repoRoot, 'fixtures', 'host-adapter', 'adapter-bundle.sha256'),
     'utf8',

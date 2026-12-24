@@ -49,6 +49,17 @@ function parseArguments(argv) {
       process.exit(2);
     }
 
+    // Last-wins parsing silently drops an earlier trusted value; repeated flags
+    // are a wrapper-argument error instead.
+    if (Object.prototype.hasOwnProperty.call(values, argument)) {
+      process.stderr.write(
+        `${JSON.stringify(
+          createBootstrapFailure('wrapper-arguments', `single occurrence of ${argument}`, argument),
+        )}\n`,
+      );
+      process.exit(2);
+    }
+
     values[argument] = value;
     index += 1;
   }

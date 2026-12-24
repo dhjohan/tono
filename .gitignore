@@ -70,3 +70,6 @@ HANDOFF.md
 Thumbs.db
 Desktop.ini
 $RECYCLE.BIN/
+
+# Local audit scratch (never commit)
+repomix-output.xml
