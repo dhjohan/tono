@@ -2,7 +2,15 @@ import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -439,6 +447,123 @@ test('concurrent approvals preserve every plugin entry and release the approval 
       'concurrent-two',
     ]);
     assert.equal(existsSync(`${lockPath}.approval-mutex`), false);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('the CLI rejects artifacts that resolve outside the manifest root', (t) => {
+  const directory = mkdtempSync(join(tmpdir(), 'tono-tier2-cli-paths-'));
+  const outsideDir = mkdtempSync(join(tmpdir(), 'tono-tier2-cli-outside-'));
+  try {
+    const entryBytes = new Uint8Array(NATIVE_ENTRY);
+    const outsideEntryPath = join(outsideDir, 'outside.mjs');
+    writeFileSync(outsideEntryPath, entryBytes);
+
+    const root = join(directory, 'root');
+    const nativePath = join(root, 'build', 'Release', 'fast-addon.node');
+    mkdirSync(dirname(nativePath), { recursive: true });
+    writeFileSync(nativePath, NATIVE_PAYLOAD);
+    const entryPath = join(root, 'native-addon.mjs');
+    writeFileSync(entryPath, entryBytes);
+    const manifestPath = join(root, 'membrane.manifest.json');
+    writeFileSync(manifestPath, tier2ManifestText(entryBytes));
+
+    // A sibling file whose name starts with '..' is a valid artifact name and
+    // must be accepted when it stays inside the root.
+    const dottedEntry = join(root, '..dotted.mjs');
+    writeFileSync(dottedEntry, entryBytes);
+    const dottedManifest = join(root, 'dotted.manifest.json');
+    writeFileSync(
+      dottedManifest,
+      tier2ManifestText(entryBytes).replace('native-addon.mjs', '..dotted.mjs'),
+    );
+    const dotted = spawnSync(
+      process.execPath,
+      [
+        CLI_ENTRY,
+        'approve',
+        '--manifest',
+        dottedManifest,
+        '--entry',
+        dottedEntry,
+        '--lock',
+        join(root, 'dotted.lock'),
+        '--approval-id',
+        'dotted-entry-approval',
+        '--artifact',
+        nativePath,
+      ],
+      { encoding: 'utf8' },
+    );
+    assert.equal(dotted.status, 0, dotted.stderr);
+
+    // A symlink inside the root pointing outside of it must be rejected.
+    const linkPath = join(root, 'linked.mjs');
+    let symlinkOk = true;
+    try {
+      symlinkSync(outsideEntryPath, linkPath, 'file');
+    } catch (error) {
+      symlinkOk = false;
+      t.skip(
+        `symlink creation unavailable: ${/** @type {{ message?: string }} */ (error).message}`,
+      );
+    }
+    if (symlinkOk) {
+      const linked = spawnSync(
+        process.execPath,
+        [
+          CLI_ENTRY,
+          'inspect',
+          '--manifest',
+          manifestPath,
+          '--entry',
+          linkPath,
+          '--lock',
+          join(root, 'membrane.lock'),
+          '--artifact',
+          nativePath,
+        ],
+        { encoding: 'utf8' },
+      );
+      assert.equal(linked.status, 2);
+      assert.match(linked.stderr, /symlink|inside the manifest root/);
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+    rmSync(outsideDir, { recursive: true, force: true });
+  }
+});
+
+test('the CLI rejects a directory as the entry artifact', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'tono-tier2-cli-dir-'));
+  try {
+    const entryBytes = new Uint8Array(NATIVE_ENTRY);
+    const nativePath = join(directory, 'build', 'Release', 'fast-addon.node');
+    mkdirSync(dirname(nativePath), { recursive: true });
+    writeFileSync(nativePath, NATIVE_PAYLOAD);
+    const entryPath = join(directory, 'native-addon.mjs');
+    writeFileSync(entryPath, entryBytes);
+    const manifestPath = join(directory, 'membrane.manifest.json');
+    writeFileSync(manifestPath, tier2ManifestText(entryBytes));
+    const result = spawnSync(
+      process.execPath,
+      [
+        CLI_ENTRY,
+        'inspect',
+        '--manifest',
+        manifestPath,
+        '--entry',
+        dirname(nativePath),
+        '--lock',
+        join(directory, 'membrane.lock'),
+        '--artifact',
+        nativePath,
+      ],
+      { encoding: 'utf8' },
+    );
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /regular file/);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

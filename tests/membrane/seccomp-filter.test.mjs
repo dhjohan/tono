@@ -59,7 +59,7 @@ test('clone rejects every namespace flag while ordinary process and thread clone
   assert.equal(evaluate(filter, 56, 0), SECCOMP_RET_ALLOW);
   assert.equal(evaluate(filter, 56, 0x00000100 | 0x00000200), SECCOMP_RET_ALLOW);
   for (const flag of [
-    0x00020000, 0x02000000, 0x04000000, 0x08000000, 0x10000000, 0x20000000, 0x40000000,
+    0x00020000, 0x02000000, 0x04000000, 0x08000000, 0x10000000, 0x20000000, 0x40000000, 0x7e020000,
   ]) {
     assert.equal(evaluate(filter, 56, flag), SECCOMP_RET_ERRNO_EPERM);
   }

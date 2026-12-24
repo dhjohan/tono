@@ -83,7 +83,7 @@ export const RUNTIME_MOUNT = '/runtime/node';
  * @returns {string | null}
  */
 export function readBwrapVersion() {
-  const result = childProcess.spawnSync('bwrap', ['--version'], {
+  const result = childProcess.spawnSync('/usr/bin/bwrap', ['--version'], {
     encoding: 'utf8',
     timeout: 5000,
   });
@@ -239,10 +239,12 @@ export function buildLinuxBwrapArgs(options) {
 
 /**
  * @param {Uint8Array} bytes
+ * @param {boolean} [fatal] when false, truncated multi-byte sequences at the
+ *   output cap decode with the replacement character instead of throwing
  * @returns {string}
  */
-function decodeOutput(bytes) {
-  return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+function decodeOutput(bytes, fatal = true) {
+  return new TextDecoder('utf-8', { fatal }).decode(bytes);
 }
 
 /**
@@ -259,7 +261,7 @@ export function buildLinuxCgroupShellArgs(cgroupPath, bwrapArgs) {
     'printf "%s\\n" "$$" > "$1/cgroup.procs" || exit 126\nshift\nexec "$@"',
     'tier2-cgroup',
     cgroupPath,
-    'bwrap',
+    '/usr/bin/bwrap',
     ...bwrapArgs,
   ];
 }
@@ -481,11 +483,15 @@ async function runLinuxBwrap(authorization, options = {}, host = {}) {
     let stdout = '';
     let stderr = '';
     try {
-      stdout = decodeOutput(Buffer.concat(stdoutChunks));
-      stderr = decodeOutput(Buffer.concat(stderrChunks));
+      stdout = decodeOutput(Buffer.concat(stdoutChunks), !outputLimitHit);
+      stderr = decodeOutput(Buffer.concat(stderrChunks), !outputLimitHit);
     } catch {
-      status = 'malformed-output';
-      terminate('disposed');
+      // An output cap can split a multi-byte sequence at the truncation point;
+      // that is the output limit, not a malformed guest protocol.
+      status = outputLimitHit ? 'output-limit' : 'malformed-output';
+      if (!outputLimitHit) {
+        terminate('disposed');
+      }
     }
     let cgroupCpuStat = null;
     try {
@@ -495,8 +501,11 @@ async function runLinuxBwrap(authorization, options = {}, host = {}) {
       // absent rather than invented, and the evidence harness fails closed.
       cgroupCpuStat = null;
     }
-    await disposeLinuxCgroup(cgroupPath);
+    // Hand the cgroup to the disposal below exactly once: the finally block
+    // must not re-enter disposal (each attempt costs a bounded settle wait).
+    const cgroupToDispose = cgroup;
     cgroup = null;
+    await disposeLinuxCgroup(cgroupToDispose.path);
     lifecycle?.processStopped(admitted, status);
     return {
       status,
