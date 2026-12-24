@@ -263,8 +263,11 @@ Verified against `runtime/wasmtime-daemon/src/main.rs` at this pin:
   states are unaffected even where fibers are used.
 - The Winch compiler is not compiled: `wasmtime-internal-winch` is absent from the resolved
   lockfile graph, so `GHSA-pjcp-54pf-p75p` cannot occur.
-- The daemon's only auxiliary thread is the epoch watchdog: it holds an `Engine` clone and
-  an `Arc<AtomicBool>` and calls only `increment_epoch`. No host function passes a
+- The daemon's only auxiliary thread is the epoch watchdog: a single thread
+  shared by the whole process that holds an `Engine` clone plus a `Mutex`/`Condvar`-guarded
+  deadline slot, and calls only `increment_epoch`. The increment happens under the same
+  lock that arms and disarms the deadline, so a stale deadline can never interrupt the
+  next guest invocation. No host function passes a
   `Caller`/`Store` to another thread, so `GHSA-2fwf-9c8x-wc25` cannot occur. The pinned
   QuickJS-NG guest also does not emit Wasm GC references.
 
