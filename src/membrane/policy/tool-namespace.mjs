@@ -4,7 +4,8 @@
  *
  * The guard evaluates each registration in the fixed order of §4, so the same
  * input always yields the same frozen code: structural validation, then reserved
- * name, then the approved `tools.register` allowlist, then ownership by
+ * name, then entry identity (`pluginId` + `instanceEpoch` must match the mounted
+ * instance), then the approved `tools.register` allowlist, then ownership by
  * `pluginId` + `instanceEpoch`, then override of a live registration (which no
  * `membrane.v1` lockfile can authorize — `allowOverrideBuiltins` admits only
  * `false`, and the lockfile pins those exact bytes by digest).
@@ -16,7 +17,9 @@
  * verbatim, so a structurally invalid entry fails at stage `sdk` even when it is
  * also reserved — the frozen order holds. Reserved-name and allowlist codes are
  * this policy layer's, so they surface at stage `policy` (spec §10), never at the
- * SDK stage.
+ * SDK stage. Each entry must also carry the mounted instance's own `pluginId` and
+ * `instanceEpoch`; a mismatch is denied `E_CAP_DENIED` here at the policy layer, so a
+ * caller can never mint a valid registration under another instance's identity.
  *
  * Pure decision layer: no IO — no timers, sockets, DNS, filesystem, or guest
  * evaluation — and caller inputs are never mutated or frozen (shared
@@ -69,7 +72,7 @@ import { createPolicyDecisionRecord, POLICY_STAGE } from './decision.mjs';
 /**
  * The fixed evaluation order of `docs/host-policy-spec.md` §4 with the frozen
  * wire code each step denies with, so the order is inspectable and testable:
- * structural validation, then `reserved`, then `notAllowed`, then `ownership`,
+ * structural validation, then `reserved`, then entry identity, then `notAllowed`, then `ownership`,
  * then `override`.
  *
  * @type {NamespaceGuardCodes}
@@ -318,7 +321,7 @@ function compareEntries(left, right) {
 /**
  * Evaluate ONE already structurally validated registration against the live
  * registry and the approved manifest, in the fixed order of
- * `docs/host-policy-spec.md` §4 (steps 2-5):
+ * `docs/host-policy-spec.md` §4 (steps 2-6):
  *
  * 1. Structural validation through the shared guest-side validator: a malformed
  *    entry is an `E_SCHEMA_INVALID` validation failure at stage `sdk`,
@@ -326,11 +329,15 @@ function compareEntries(left, right) {
  * 2. Reserved name (`host`, `membrane`, `system`, `admin`): denial
  *    `E_RESERVED_TOOL` at stage `policy`; reserved names are host-owned whether
  *    or not the host currently defines a tool by that name.
- * 3. Name outside the approved `tools.register` allowlist: denial
+ * 3. Entry identity: a `pluginId` or `instanceEpoch` that does not match the
+ *    mounted instance: denial `E_CAP_DENIED` at stage `policy`. A guest must not
+ *    mint a registration under another instance's identity; reserved names keep
+ *    their higher-priority `E_RESERVED_TOOL` (step 2 runs first).
+ * 4. Name outside the approved `tools.register` allowlist: denial
  *    `E_CAP_DENIED` at stage `policy`.
- * 4. A live registration with the same name owned by another `pluginId` or
+ * 5. A live registration with the same name owned by another `pluginId` or
  *    `instanceEpoch`: denial `E_TOOL_OWNERSHIP` at stage `policy`.
- * 5. The instance's own live registration targeted as an override: denial
+ * 6. The instance's own live registration targeted as an override: denial
  *    `E_CAP_DENIED` at stage `policy`, because no `membrane.v1` lockfile can
  *    authorize an override. A batch that committed nothing leaves no live
  *    registration, so a conforming retry is not an override.
@@ -359,7 +366,21 @@ function evaluateEntryPolicy(entry, mounted, registry) {
     };
   }
 
-  // Step 3: the approved manifest allowlist is the only source of registrable
+  // Step 3: the entry must belong to the mounted instance. A guest may never
+  // mint a registration under another plugin's identity or epoch.
+  if (entry.pluginId !== mounted.pluginId || entry.instanceEpoch !== mounted.instanceEpoch) {
+    return {
+      decision: createPolicyDecisionRecord('denied', scope),
+      denial: {
+        code: NAMESPACE_GUARD_CODES.notAllowed,
+        field: `${ENTRY_FIELD}.pluginId`,
+        expectation: 'must match the mounted pluginId and instanceEpoch',
+        actual: `${entry.pluginId}#${entry.instanceEpoch}`,
+      },
+    };
+  }
+
+  // Step 4: the approved manifest allowlist is the only source of registrable
   // names. No default grants and no empty-means-all widening.
   if (!mounted.allowedNames.has(entry.name)) {
     return {
@@ -373,7 +394,7 @@ function evaluateEntryPolicy(entry, mounted, registry) {
     };
   }
 
-  // Steps 4 and 5: ownership, then override of a live registration.
+  // Steps 5 and 6: ownership, then override of a live registration.
   const liveMatches = registry.filter((live) => live.name === entry.name);
   for (const live of liveMatches) {
     if (live.pluginId !== mounted.pluginId || live.instanceEpoch !== mounted.instanceEpoch) {

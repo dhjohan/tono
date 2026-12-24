@@ -84,7 +84,7 @@
     },
     {
       "path": "src/membrane/kernel/supervisor.mjs",
-      "sha256": "9c56613cde8bb2ff01aaec9dc347a43ba32b7ff76baf1f5587bf0116e05019ee"
+      "sha256": "911984ae09786c2281b22106f036d703731a58ecfd2ede806fb2c3467623944c"
     },
     {
       "path": "src/membrane/kernel/wasmtime/backend.mjs",
@@ -120,11 +120,11 @@
     },
     {
       "path": "src/membrane/policy/group-evaluation.mjs",
-      "sha256": "4a219cda0622c878b29099170ab710b678e71fabbe761d9a0a923bc89a5e79de"
+      "sha256": "2cbf5981191971e1624fd3bc89e4a375d6a412243de24b3ca0d6448dfc719e3e"
     },
     {
       "path": "src/membrane/policy/tool-namespace.mjs",
-      "sha256": "7035125f64142839e17361533a6bc46fc53b4d62ac8c6b0fc11357e681ed6514"
+      "sha256": "60188b8de8f5d6cb2d48494b0f666c08c614e5be62cc1e9bf2429c4a9bfa6724"
     },
     {
       "path": "src/membrane/policy/ui-decision.mjs",

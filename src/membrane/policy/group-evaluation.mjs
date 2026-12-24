@@ -306,6 +306,24 @@ function readBooleanFlag(value, field) {
 }
 
 /**
+ * `membrane.v1` admits only `false` for the no-true-exception flags
+ * (`allowOverrideBuiltins`, `canMutateToolArgs`, `allowPrivateIps`). The
+ * manifest stage rejects `true` for the same reason; the policy layer repeats
+ * the check so a manifest bypassing that layer cannot smuggle an escalation
+ * through `deriveApprovedScopes` directly.
+ *
+ * @param {unknown} value
+ * @param {string} field
+ * @returns {false}
+ */
+function readFalseOnlyFlag(value, field) {
+  if (value !== false) {
+    throw policyFail(field, 'must be exactly false; true grants are not supported', value);
+  }
+  return false;
+}
+
+/**
  * @param {unknown} value
  * @param {string} field
  * @returns {number}
@@ -338,11 +356,14 @@ function readDerivationIdentity(value) {
 }
 
 /**
- * Validate the non-target keys a present group carries. Only structural shape is
- * checked here (closed key sets, booleans, positive integers); the value
- * grammars and per-key ranges of §4/§5 (tool names, DNS hosts, ports, enums,
- * numeric bounds) are validated at the manifest stage and are deliberately not
- * re-derived in this layer.
+ * Validate the non-target keys a present group carries. Structural shape is
+ * checked here (closed key sets, booleans, positive integers), and the three
+ * no-true-exception flags of `membrane.v1` (`tools.allowOverrideBuiltins`,
+ * `hooks.canMutateToolArgs`, `net.allowPrivateIps`) must be exactly `false`;
+ * `true` is rejected here even if a caller bypasses the manifest stage. The
+ * value grammars and per-key ranges of §4/§5 (tool names, DNS hosts, ports,
+ * enums, numeric bounds) are validated at the manifest stage and are
+ * deliberately not re-derived in this layer.
  *
  * @param {CapabilityGroup} groupName
  * @param {Record<string, unknown>} group
@@ -352,14 +373,15 @@ function validateGroupAuxKeys(groupName, group, field) {
   switch (groupName) {
     case 'tools':
       if (hasOwn(group, 'allowOverrideBuiltins')) {
-        readBooleanFlag(group.allowOverrideBuiltins, `${field}.allowOverrideBuiltins`);
+        readFalseOnlyFlag(group.allowOverrideBuiltins, `${field}.allowOverrideBuiltins`);
       }
       break;
     case 'hooks':
-      for (const key of ['canMutateToolArgs', 'canBlockToolCall']) {
-        if (hasOwn(group, key)) {
-          readBooleanFlag(group[key], `${field}.${key}`);
-        }
+      if (hasOwn(group, 'canMutateToolArgs')) {
+        readFalseOnlyFlag(group.canMutateToolArgs, `${field}.canMutateToolArgs`);
+      }
+      if (hasOwn(group, 'canBlockToolCall')) {
+        readBooleanFlag(group.canBlockToolCall, `${field}.canBlockToolCall`);
       }
       break;
     case 'ui':
@@ -372,7 +394,7 @@ function validateGroupAuxKeys(groupName, group, field) {
       break;
     case 'net':
       if (hasOwn(group, 'allowPrivateIps')) {
-        readBooleanFlag(group.allowPrivateIps, `${field}.allowPrivateIps`);
+        readFalseOnlyFlag(group.allowPrivateIps, `${field}.allowPrivateIps`);
       }
       break;
     case 'kv':
