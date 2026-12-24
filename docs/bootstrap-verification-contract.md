@@ -59,6 +59,12 @@ PI-LIFECYCLE-RELOAD
 
 This is evidence for managed pi bootstrap ordering and RPC lifecycle preservation on the tested host/Node/OS combination. It does not prove capability policy, guest confinement, UI safety, network isolation, Tier 1/2 compatibility, DSH support, or `dsh-Go` support.
 
+The `PI-LIFECYCLE-RELOAD` case in the list above is the bootstrap-layer harness case implemented in
+`scripts/bootstrap/lifecycle-run.mjs`; CI reports `pass` on both retained targets. It is bootstrap
+evidence, not Phase F host-adapter evidence. The Phase F host-adapter reload cases are
+`PI-HOST-ADAPTER-RELOAD-ORDER` and `PI-HOST-ADAPTER-LIFECYCLE-RELOAD`, recorded in the Phase F
+section below, and they do not rename or satisfy the bootstrap-layer case.
+
 ## Executable as schema-layer integration tests
 
 The static-audit, tier-classification, guest SDK payload-schema, and host-policy cases below
@@ -128,7 +134,7 @@ cases recorded below.
 
 The Phase F host-adapter contract is frozen in `docs/host-adapter-spec.md`. A real pi adapter
 and policy pack now exist under `src/membrane/host/` and `fixtures/host-adapter/`, and
-The protected startup harness now also verifies the wrapper-owned adapter import-closure
+the protected startup harness now also verifies the wrapper-owned adapter import-closure
 manifest and canonical bundle digest before launch; an entrypoint digest alone is not the
 complete trusted-adapter boundary.
 
@@ -248,8 +254,8 @@ MI-TIER-002
 ```
 
 `PI-PROTECTED-001` and `PI-LIFECYCLE-RELOAD` retain their existing bootstrap evidence but
-must not be reported as Phase F host-adapter passes until the real adapter satisfies the
-extended readiness, disposal, and reload requirements.
+must not be reported as Phase F host-adapter passes; they are bootstrap-layer cases and the
+Phase F host-adapter cases are recorded separately above.
 
 ---
 
@@ -536,18 +542,18 @@ These cases are schema-layer integration tests, not host launches. They execute 
 pre-flight analysis fails closed on the listed conditions. They do not prove capability
 enforcement, guest confinement, isolation, tier enforcement, or host support.
 
-| Test case         | Simulated condition                                        | Expected result                                                 |
-| ----------------- | ---------------------------------------------------------- | --------------------------------------------------------------- |
-| `MI-STATIC-001`   | Entry bytes tampered after approval                        | `E_INTEGRITY_MISMATCH` at stage `static-audit` before scanning  |
-| `MI-STATIC-002`   | Guest bundle imports `node:child_process`                  | `E_AUDIT_BLOCKED` with finding `SA-IMPORT-BUILTIN`              |
-| `MI-STATIC-003`   | Bundle uses `eval`, `new Function`, non-literal `import()` | `E_AUDIT_BLOCKED` with `SA-DYNAMIC-EVAL` or `SA-DYNAMIC-IMPORT` |
-| `MI-STATIC-004`   | Bundle omits all forbidden signals                         | Audit passes with zero findings                                 |
-| `MI-STATIC-005`   | Bundle is lexically ambiguous (unterminated template)      | `E_AUDIT_BLOCKED` with `SA-LEX-FAILED`                          |
-| `MI-STATIC-006`   | Forbidden token appears only inside a string or comment    | No finding raised (string/comment immunity)                     |
-| `MI-STATIC-007`   | Bundle references an unlisted native addon artifact        | `E_AUDIT_BLOCKED` with `SA-NATIVE-ADDON`                        |
-| `MI-CLASSIFY-001` | Tier 0 manifest whose bundle carries native-addon signals  | `E_TIER_MISMATCH`; required tier 2 with explainable reasons     |
-| `MI-CLASSIFY-002` | Native fixture declared as Tier 2                          | Audit passes; required tier equals declared tier 2              |
-| `MI-CLASSIFY-003` | Lock entry does not match the manifest (tier or digest)    | `E_INTEGRITY_MISMATCH` at stage `lockfile`                      |
+| Test case         | Simulated condition                                        | Expected result                                                                                                       |
+| ----------------- | ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `MI-STATIC-001`   | Entry bytes tampered after approval                        | `E_INTEGRITY_MISMATCH` at stage `static-audit` before scanning                                                        |
+| `MI-STATIC-002`   | Guest bundle imports `node:child_process`                  | `E_AUDIT_BLOCKED` with finding `SA-IMPORT-BUILTIN`                                                                    |
+| `MI-STATIC-003`   | Bundle uses `eval`, `new Function`, non-literal `import()` | `E_AUDIT_BLOCKED` with `SA-DYNAMIC-EVAL` or `SA-DYNAMIC-IMPORT`                                                       |
+| `MI-STATIC-004`   | Bundle omits all forbidden signals                         | Audit passes with zero findings                                                                                       |
+| `MI-STATIC-005`   | Bundle is lexically ambiguous (unterminated template)      | `E_AUDIT_BLOCKED` with `SA-LEX-FAILED`                                                                                |
+| `MI-STATIC-006`   | Forbidden token appears only inside a string or comment    | No finding raised (string/comment immunity)                                                                           |
+| `MI-STATIC-007`   | Bundle references an unlisted native addon artifact        | `E_TIER_MISMATCH` for declared Tier 0/1; audit passes with the `SA-NATIVE-ADDON` finding recorded for declared Tier 2 |
+| `MI-CLASSIFY-001` | Tier 0 manifest whose bundle carries native-addon signals  | `E_TIER_MISMATCH`; required tier 2 with explainable reasons                                                           |
+| `MI-CLASSIFY-002` | Native fixture declared as Tier 2                          | Audit passes; required tier equals declared tier 2                                                                    |
+| `MI-CLASSIFY-003` | Lock entry does not match the manifest (tier or digest)    | `E_INTEGRITY_MISMATCH` at stage `lockfile`                                                                            |
 
 ## Guest SDK payload-schema cases
 

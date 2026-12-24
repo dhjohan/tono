@@ -61,6 +61,37 @@ function assertAuditFail(fn, code) {
   });
 }
 
+test('MI-STATIC-007: an unlisted native addon artifact is tier-gated, not block-severity', () => {
+  const bytes = fixtureBytes('native-addon.mjs');
+
+  for (const declaredTier of [0, 1]) {
+    try {
+      auditGuestBundle({
+        manifest: manifest({ entrySha256: digestOf(bytes), tier: declaredTier }),
+        entryBytes: bytes,
+      });
+      assert.fail(`expected a Tier ${declaredTier} declaration to fail closed`);
+    } catch (error) {
+      const failure = /** @type {SchemaError} */ (error);
+      assert.equal(failure.code, 'E_TIER_MISMATCH');
+      assert.equal(failure.stage, 'static-audit');
+      assert.match(
+        String(failure.actual),
+        new RegExp(`declared tier ${declaredTier}, required tier 2`),
+      );
+    }
+  }
+
+  const tier2 = auditGuestBundle({
+    manifest: manifest({ entrySha256: digestOf(bytes), tier: 2 }),
+    entryBytes: bytes,
+  });
+  assert.equal(tier2.status, 'pass');
+  assert.deepEqual([...tier2.findingIds], ['SA-NATIVE-ADDON']);
+  assert.equal(tier2.tier.requiredTier, 2);
+  assert.equal(tier2.tier.matches, true);
+});
+
 test('MI-STATIC-004: a bundle without forbidden signals passes with zero findings', () => {
   const bytes = fixtureBytes('benign-tier0/dist/bundle.mjs');
   const result = auditGuestBundle({

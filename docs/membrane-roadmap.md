@@ -48,7 +48,7 @@ fix/bootstrap-evidence-contract bootstrap evidence contract: merged
 The `feat/guest-sdk-core` guest SDK schema slice is merged into `main`
 (`sec/membrane-regression-hardening`, PR #19).
 
-Current lifecycle evidence covers:
+Current bootstrap-layer lifecycle evidence covers:
 
 ```text
 PI-LIFECYCLE-NEW
@@ -422,8 +422,10 @@ completing the host-adapter scope of `MI-TOOL-001` for the exercised registratio
 Code-audit remediation reran these seven cases on the retained targets from implementation head
 `74997d1f196f57bc39e8855717839b748c8882c2`; `docs/host-adapter-spec.md` and
 `docs/bootstrap-verification-contract.md` record the refreshed per-target case IDs.
-The lifecycle cases are smoke cases, not `PI-LIFECYCLE-RELOAD`:
-result-bound attacks, general guest cleanup, hooks, UI,
+The `PI-HOST-ADAPTER-RELOAD-ORDER` and `PI-HOST-ADAPTER-LIFECYCLE-RELOAD` cases are
+fixture-scoped smoke cases; the bootstrap-layer `PI-LIFECYCLE-RELOAD` case is separate
+and passes on both retained targets (see `docs/bootstrap-verification-contract.md`).
+Result-bound attacks, general guest cleanup, hooks, UI,
 and network behavior remain `not-run`. The Phase E kernel harness, the persistent session, and
 the startup/tool/reload smoke harnesses are not runtime capability evidence. DSH/Cordis
 remains excluded pending its own reconnaissance and composition proof.
