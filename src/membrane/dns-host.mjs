@@ -91,10 +91,13 @@ export function isNumericIpv4Host(host) {
   return last !== undefined && last < 256 ** (5 - values.length);
 }
 
+/** The RFC 1035 maximum total length of a domain name, excluding the root dot. */
+export const DNS_HOST_MAX_LENGTH = 253;
+
 /**
  * @param {string} host
  * @returns {boolean}
  */
 export function matchesDnsHostPattern(host) {
-  return DNS_HOST_PATTERN.test(host);
+  return host.length <= DNS_HOST_MAX_LENGTH && DNS_HOST_PATTERN.test(host);
 }

@@ -20,6 +20,7 @@
  */
 
 import { randomBytes } from 'node:crypto';
+import { performance } from 'node:perf_hooks';
 
 import { deepFreeze } from '../manifest/canonical-json.mjs';
 import { RPC_FRAME_VERSION, validateFrame } from '../rpc/wire-schema.mjs';
@@ -622,8 +623,22 @@ export function createGuestSession(options) {
         );
       }
     }
-    await sendRequest('tool.register', { registrations: batch });
+    // Fail closed on a name that has already committed in this instance: the
+    // host would deny the override, and the guest must not depend on that
+    // alone. A second registration of the same name is rejected before any
+    // frame is sent.
     const merged = new Map(committedRegistrations.map((entry) => [entry.name, entry]));
+    for (const registration of batch) {
+      if (merged.has(registration.name)) {
+        throw wireDenial(
+          'E_CAP_DENIED',
+          'tool register',
+          'must not override an already-committed registration',
+          registration.name,
+        );
+      }
+    }
+    await sendRequest('tool.register', { registrations: batch });
     for (const registration of batch) {
       merged.set(registration.name, registration);
     }
@@ -797,7 +812,9 @@ export function createGuestSession(options) {
       lastRevision: 0,
       recentCommitTimestamps: [],
     };
-    const now = Date.now();
+    // Rate accounting uses a monotonic reading so a wall-clock jump (or a
+    // frozen/adjusted clock) can never open or close the rate window early.
+    const now = Math.floor(performance.now());
     const recentCommitTimestamps = slotState.recentCommitTimestamps.filter(
       (timestamp) => now - timestamp < UI_RATE_WINDOW_MS,
     );

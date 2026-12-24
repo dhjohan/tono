@@ -874,3 +874,67 @@ test(
     }
   },
 );
+
+test('a body on HEAD is rejected before any transport effect', async () => {
+  const pack = admittedPack();
+  let transportCalls = 0;
+  const mediator = createTier2EgressMediator({
+    pack,
+    instanceEpoch: 1,
+    resolveSecret: () => 'Bearer secret',
+    resolveHost: async () => [PUBLIC_IP],
+    transport: async () => {
+      transportCalls += 1;
+      return { statusCode: 200, headers: {}, body: new Uint8Array(0) };
+    },
+  });
+  await assert.rejects(
+    () => mediator.mediateEgress({ target: 'api.example.com:443', method: 'HEAD', body: 'nope' }),
+    /must be absent for GET and HEAD/,
+  );
+  assert.equal(transportCalls, 0);
+});
+
+test('a path containing control characters is rejected', async () => {
+  const pack = admittedPack();
+  const mediator = createTier2EgressMediator({
+    pack,
+    instanceEpoch: 1,
+    resolveSecret: () => 'Bearer secret',
+    resolveHost: async () => [PUBLIC_IP],
+    transport: async () => {
+      throw new Error('transport must not be reached for a rejected path');
+    },
+  });
+  for (const path of ['/a\nb', '/a\rb', '/a\u0000b', '/a\u001fb', '/a\u007fb', '/a\u0095b']) {
+    await assert.rejects(
+      () => mediator.mediateEgress({ target: 'api.example.com:443', path }),
+      /single-line absolute path/,
+      JSON.stringify(path),
+    );
+  }
+});
+
+test('a secret reflected in a mixed-case response header name is rejected', async () => {
+  const secret = 'SeCrEtMixedCaseValue123';
+  const mediator = createTier2EgressMediator({
+    pack: admittedPack(),
+    instanceEpoch: 1,
+    resolveSecret: () => secret,
+    resolveHost: async () => [PUBLIC_IP],
+    transport: async () => ({
+      statusCode: 200,
+      headers: { 'x-secretmixedcasevalue123': 'ok' },
+      body: new Uint8Array(0),
+    }),
+  });
+  await assert.rejects(
+    () => mediator.mediateEgress({ target: 'api.example.com:443', path: '/' }),
+    (error) => {
+      assert.ok(error instanceof SchemaError, 'expected a SchemaError');
+      assert.equal(error.actual, '"protected response"');
+      assertErrorOmits(error, [secret]);
+      return true;
+    },
+  );
+});

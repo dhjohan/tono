@@ -4,6 +4,7 @@ import {
   isNumericIpv4Host,
   matchesDnsHostPattern,
 } from '../dns-host.mjs';
+import { isWindowsDeviceSegment } from '../windows-paths.mjs';
 import { SchemaError, schemaFail } from '../schema-error.mjs';
 import { parseStrictJson } from '../json/strict-json.mjs';
 import { SECRET_HEADER_NAME_PATTERN, SECRET_REF_PATTERN } from '../secret-reference.mjs';
@@ -445,6 +446,14 @@ function validateEntryPath(value, stage) {
         stage,
         'entry',
         'must not contain empty, current, or parent segments',
+        entry,
+      );
+    }
+    if (segment.endsWith('.') || isWindowsDeviceSegment(segment)) {
+      throw schemaFail(
+        stage,
+        'entry',
+        'must not contain a trailing-dot or Windows device-name segment',
         entry,
       );
     }

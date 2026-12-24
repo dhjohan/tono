@@ -32,7 +32,7 @@
     },
     {
       "path": "src/membrane/dns-host.mjs",
-      "sha256": "35f8ca5b9d1557e97e2b1ff546b10fde07aecec4f28995d13b159872c4e08f92"
+      "sha256": "bb3c7f52ba1194c740015bb2411d1d1fc23b585e6fa8e4b25583ac0833ef1b5d"
     },
     {
       "path": "src/membrane/host/adapter.mjs",
@@ -100,7 +100,7 @@
     },
     {
       "path": "src/membrane/manifest/manifest-schema.mjs",
-      "sha256": "2d4e308616c02d7b4aab032e7642c56dda283d0e520769fd0ca66737f7405c5c"
+      "sha256": "3658983af8ddae08e120e29829af6411d534b58d0733601205bffb61af6f59fe"
     },
     {
       "path": "src/membrane/policy/circuit-breaker.mjs",
@@ -169,6 +169,10 @@
     {
       "path": "src/membrane/text-safety.mjs",
       "sha256": "00508b6c757c927b0caa3efe1b1e19e4c35af74fc696e070b45824007e8ad564"
+    },
+    {
+      "path": "src/membrane/windows-paths.mjs",
+      "sha256": "605bd31fb4bd208f65ed460a3f52a275b237680605c74b7caa1f05b46e9490dd"
     }
   ]
 }

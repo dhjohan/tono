@@ -170,3 +170,18 @@ test('absence check stays bounded and fails closed on persistent query errors', 
   // t=0,100,...,500: one query per tick, deadline inclusive, never unbounded.
   assert.equal(calls, 6);
 });
+
+test('a duplicate PID line or duplicate expected identity fails closed', () => {
+  const entries = [
+    { pid: 6996, created: '134112345678901234' },
+    { pid: 8708, created: '134112345678901235' },
+  ];
+  const duplicatedLine =
+    '{"pid":6996,"state":"absent"}\n{"pid":6996,"state":"present"}\n{"pid":8708,"state":"absent"}\n';
+  assert.equal(parseProcessQueryOutput(duplicatedLine, entries).ok, false);
+  const duplicatedExpected = [entries[0], { ...entries[0] }];
+  assert.equal(
+    parseProcessQueryOutput('{"pid":6996,"state":"absent"}\n', duplicatedExpected).ok,
+    false,
+  );
+});

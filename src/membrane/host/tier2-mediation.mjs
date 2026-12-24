@@ -85,6 +85,23 @@ import { wireDenial } from '../sdk/errors.mjs';
 
 const REQUEST_KEYS = new Set(['target', 'method', 'path', 'headers', 'body']);
 const ALLOWED_METHODS = new Set(['GET', 'HEAD', 'POST']);
+
+/**
+ * Detect C0 controls and DEL without a control-character regular expression,
+ * which the lint configuration forbids.
+ *
+ * @param {string} text
+ * @returns {boolean}
+ */
+function hasControlCharacters(text) {
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.charCodeAt(index);
+    if (code <= 0x1f || (code >= 0x7f && code <= 0x9f)) {
+      return true;
+    }
+  }
+  return false;
+}
 const DEFAULT_TIMEOUT_MS = 10000;
 const MAX_TIMEOUT_MS = 60000;
 const DEFAULT_MAX_RESPONSE_BYTES = 65536;
@@ -352,9 +369,12 @@ function assertNoReflectedSecrets(headers, body, secrets) {
   // form as well as UTF-8 also covers a non-ASCII value reflected into a body.
   const latin1Secrets = secrets.map((secret) => Buffer.from(secret, 'latin1'));
   const bodyBuffer = Buffer.from(body.buffer, body.byteOffset, body.byteLength);
+  // Node lowercases incoming header names, so compare names case-insensitively:
+  // a mixed-case reflection of a secret in a header name must not pass.
   for (const [name, value] of Object.entries(headers)) {
+    const loweredName = name.toLowerCase();
     for (const secret of secrets) {
-      if (name.includes(secret) || value.includes(secret)) {
+      if (loweredName.includes(secret.toLowerCase()) || value.includes(secret)) {
         throw policyFail(
           'tier2 egress response',
           'must not return injected secret material to the guest',
@@ -467,7 +487,7 @@ export function createTier2EgressMediator(options) {
     if (
       typeof path !== 'string' ||
       !path.startsWith('/') ||
-      /[\r\n \t]/.test(path) ||
+      hasControlCharacters(path) ||
       path.length > 2048
     ) {
       throw policyFail(
@@ -487,11 +507,11 @@ export function createTier2EgressMediator(options) {
         'oversized request body',
       );
     }
-    if (body !== null && method === 'GET') {
+    if (body !== null && (method === 'GET' || method === 'HEAD')) {
       throw policyFail(
         'tier2 egress request.body',
-        'must be absent for GET requests',
-        'body on GET',
+        'must be absent for GET and HEAD requests',
+        `body on ${method}`,
       );
     }
 

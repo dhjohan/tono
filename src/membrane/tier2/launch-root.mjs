@@ -87,6 +87,55 @@ export function stageTier2Launch(authorization, platform) {
   }
 }
 
+// Environment names that commonly carry credentials or host identity. The
+// Windows launcher rejects these in `--env` as well; the wrapper refuses them
+// before any spawn on either platform so a mistake fails closed before the OS
+// ever sees the value.
+const DENIED_NAME_PARTS = Object.freeze([
+  'SECRET',
+  'TOKEN',
+  'PASSWORD',
+  'PASSWD',
+  'CREDENTIAL',
+  'AUTH',
+  'COOKIE',
+  'SESSION',
+  'PRIVATE',
+  'API_KEY',
+  'APIKEY',
+  'ACCESS_KEY',
+  'HOST',
+  'USER',
+  'PROFILE',
+  'HOME',
+  'APPDATA',
+  'SYSTEMROOT',
+  'WINDIR',
+  'PATH',
+  'TEMP',
+  'TMP',
+]);
+
+const ENVIRONMENT_KEY_PATTERN = /^TIER2_[A-Z0-9_]{1,40}$/;
+
+/**
+ * Detect C0 controls, DEL, and C1 controls without a control-character regular
+ * expression, which the lint configuration forbids. Mirrors the Rust launcher's
+ * `is_control`.
+ *
+ * @param {string} text
+ * @returns {boolean}
+ */
+function hasControlCharacters(text) {
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.charCodeAt(index);
+    if (code <= 0x1f || (code >= 0x7f && code <= 0x9f)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Validate explicit wrapper-supplied probe/launch environment entries. No host
  * environment is enumerated or inherited by either Tier 2 adapter.
@@ -108,10 +157,13 @@ export function readTier2Environment(value) {
   /** @type {Record<string, string>} */
   const result = {};
   for (const [key, item] of entries) {
-    if (!/^TIER2_[A-Z0-9_]{1,40}$/.test(key)) {
+    if (!ENVIRONMENT_KEY_PATTERN.test(key)) {
       throw new Error(`Tier 2 environment key is not wrapper-allowlisted: ${key}`);
     }
-    if (typeof item !== 'string' || item.length > 4096 || item.includes('\0')) {
+    if (DENIED_NAME_PARTS.some((part) => key.includes(part))) {
+      throw new Error(`Tier 2 environment key is not allowed: ${key}`);
+    }
+    if (typeof item !== 'string' || item.length > 4096 || hasControlCharacters(item)) {
       throw new Error(`Tier 2 environment value is invalid for ${key}`);
     }
     result[key] = item;

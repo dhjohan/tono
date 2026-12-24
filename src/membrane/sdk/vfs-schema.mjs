@@ -9,6 +9,7 @@
 
 import { deepFreeze } from '../manifest/canonical-json.mjs';
 import { sdkFail } from '../schema-error.mjs';
+import { isWindowsDeviceSegment } from '../windows-paths.mjs';
 import { wireDenial } from './errors.mjs';
 import { isPlainObject, readSdkPayloadObject } from './json-payload.mjs';
 
@@ -145,6 +146,9 @@ function readVfsPath(value, field) {
         'must not contain Windows drive, alternate-data-stream, trailing-dot, or trailing-space segments',
         value,
       );
+    }
+    if (isWindowsDeviceSegment(segment)) {
+      throw sdkFail(field, 'must not contain a Windows device-name segment', value);
     }
   }
   return value;
