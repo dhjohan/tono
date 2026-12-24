@@ -162,6 +162,19 @@ function copyCanaryLayout(extensionsDir, traceRoot) {
   copyFileSync(join(bootstrapDir, 'canary-pi.mjs'), join(extensionsDir, 'canary-pi.js'));
   copyFileSync(join(bootstrapDir, 'trace-event.mjs'), join(extensionsDir, 'trace-event.mjs'));
   copyFileSync(join(repoRoot, 'src', 'bootstrap', 'trace.mjs'), join(moduleDir, 'trace.mjs'));
+  // The copied trace.mjs statically imports the strict-JSON leaf, which imports the
+  // schema-error leaf; copy both so the canary's import closure is complete inside
+  // the sandboxed run root.
+  const membraneDir = join(traceRoot, 'src', 'membrane');
+  mkdirSync(join(membraneDir, 'json'), { recursive: true });
+  copyFileSync(
+    join(repoRoot, 'src', 'membrane', 'json', 'strict-json.mjs'),
+    join(membraneDir, 'json', 'strict-json.mjs'),
+  );
+  copyFileSync(
+    join(repoRoot, 'src', 'membrane', 'schema-error.mjs'),
+    join(membraneDir, 'schema-error.mjs'),
+  );
 }
 
 /**
