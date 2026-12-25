@@ -17,11 +17,13 @@ import test from 'node:test';
 import { createDisposerArena } from '../../src/membrane/policy/disposer-arena.mjs';
 import {
   assertCapabilityRequestApproved,
+  deriveApprovedScopes,
   evaluateCapabilityRequest,
 } from '../../src/membrane/policy/group-evaluation.mjs';
 import {
   assertRegistrationAllowed,
   assertRegistrationBatchAllowed,
+  evaluateRegistrationAllowed,
 } from '../../src/membrane/policy/tool-namespace.mjs';
 import { SchemaError } from '../../src/membrane/schema-error.mjs';
 import { SdkWireError } from '../../src/membrane/sdk/errors.mjs';
@@ -182,6 +184,92 @@ test('MI-POL-003: every reserved tool name is denied at the policy stage with ze
     );
     assertPolicyWireErrorShape(batched, 'E_RESERVED_TOOL');
   }
+});
+
+test('a registration naming a foreign pluginId or epoch is denied before the allowlist', () => {
+  const approval = {
+    pluginId: PLUGIN_ID,
+    instanceEpoch: INSTANCE_EPOCH,
+    allowedNames: ['run_task', 'activity_status'],
+  };
+  // A reserved name keeps its higher-priority code even with a foreign identity.
+  const reserved = captureThrow(() =>
+    assertRegistrationAllowed(
+      { ...registration('admin'), pluginId: OTHER_PLUGIN_ID },
+      [],
+      approval,
+    ),
+  );
+  assertPolicyWireErrorShape(reserved, 'E_RESERVED_TOOL');
+
+  // A foreign pluginId denies with E_CAP_DENIED even for an allowlisted name.
+  const foreignPlugin = captureThrow(() =>
+    assertRegistrationAllowed(
+      { ...registration('run_task'), pluginId: OTHER_PLUGIN_ID },
+      [],
+      approval,
+    ),
+  );
+  assertPolicyWireErrorShape(foreignPlugin, 'E_CAP_DENIED');
+
+  // A foreign epoch denies likewise.
+  const foreignEpoch = captureThrow(() =>
+    assertRegistrationAllowed(
+      { ...registration('run_task'), instanceEpoch: INSTANCE_EPOCH + 1 },
+      [],
+      approval,
+    ),
+  );
+  assertPolicyWireErrorShape(foreignEpoch, 'E_CAP_DENIED');
+
+  // The denial metadata names the pluginId field, not the allowlist.
+  const evaluated = evaluateRegistrationAllowed(
+    { ...registration('run_task'), pluginId: OTHER_PLUGIN_ID },
+    [],
+    approval,
+  );
+  assert.equal(evaluated.denial?.field, 'tool register params.registrations[0].pluginId');
+  assert.equal(evaluated.denial?.code, 'E_CAP_DENIED');
+  assert.equal(evaluated.registration, null);
+
+  // A batch mixing a foreign identity is denied atomically with zero registrations.
+  const batch = captureThrow(() =>
+    assertRegistrationBatchAllowed(
+      [registration('run_task'), { ...registration('activity_status'), instanceEpoch: 2 }],
+      [],
+      approval,
+    ),
+  );
+  assertPolicyWireErrorShape(batch, 'E_CAP_DENIED');
+});
+
+test('the manifest groups reject true for the no-true-exception flags', () => {
+  for (const caps of [
+    { tools: { allowOverrideBuiltins: true } },
+    { hooks: { canMutateToolArgs: true } },
+    { net: { egress: ['api.example.com:443'], allowPrivateIps: true } },
+  ]) {
+    assertSchemaErrorShape(
+      captureThrow(() => deriveApprovedScopes(caps, IDENTITY)),
+      'E_SCHEMA_INVALID',
+      'policy',
+    );
+  }
+
+  // `canBlockToolCall` is a general boolean: true is accepted.
+  const blocking = deriveApprovedScopes({ hooks: { canBlockToolCall: true } }, IDENTITY);
+  assert.deepEqual(blocking, {});
+
+  // The explicitly false flags are accepted.
+  const ok = deriveApprovedScopes(
+    {
+      tools: { allowOverrideBuiltins: false },
+      hooks: { canMutateToolArgs: false, canBlockToolCall: false },
+      net: { egress: ['api.example.com:443'], allowPrivateIps: false },
+    },
+    IDENTITY,
+  );
+  assert.deepEqual(ok, { 'net.egress': ['api.example.com:443'] });
 });
 
 test('MI-POL-004: a reload or crash sweep is deterministic, zero-retained, and final', () => {

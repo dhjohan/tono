@@ -425,7 +425,9 @@ export function createEgressFirewall(options) {
   /**
    * Authorize one host-supplied resolution result. Every candidate must be a
    * well-formed, safe address. Empty results and any unsafe candidate deny the
-   * entire target before connection.
+   * entire target before connection. The permit is single-use: it is consumed
+   * as soon as it matches an issued target, before the result is evaluated, so
+   * a caller cannot retry a denied resolution with different addresses.
    *
    * @param {unknown} permitValue
    * @param {unknown} resolvedValue
@@ -441,6 +443,11 @@ export function createEgressFirewall(options) {
         permit.targetDecisionId,
       );
     }
+    // Permits are single-use: consume it as soon as it matches an issued
+    // target, before any resolution outcome is evaluated, so a denied
+    // resolution (empty result or unsafe address) can never be retried with
+    // different addresses under the same permit.
+    issuedPermits.delete(permit.targetDecisionId);
     const addresses = readHostJson(resolvedValue, 'egress resolved addresses');
     if (!Array.isArray(addresses)) {
       throw policyFail(
@@ -480,7 +487,6 @@ export function createEgressFirewall(options) {
         );
       }
     }
-    issuedPermits.delete(permit.targetDecisionId);
     return Object.freeze({
       decision: createPolicyDecisionRecord('granted', `net.egress ${permit.target}`),
       permit: null,

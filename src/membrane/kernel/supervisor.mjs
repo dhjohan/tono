@@ -626,31 +626,6 @@ export function createKernelSupervisor(options) {
         allowedNames: allowedToolNames,
       });
 
-      const identityMismatch = registrations.find(
-        (entry) =>
-          isRecord(entry) &&
-          (entry.pluginId !== identity.pluginId || entry.instanceEpoch !== identity.instanceEpoch),
-      );
-      if (identityMismatch !== undefined) {
-        const name =
-          isRecord(identityMismatch) && typeof identityMismatch.name === 'string'
-            ? identityMismatch.name
-            : 'unknown';
-        const denied = createPolicyDecisionRecord('denied', `tools.register ${name}`);
-        const recorded = journal.append(denied);
-        emit('capability_denied', {
-          decisionId: recorded.decisionId,
-          code: 'E_CAP_DENIED',
-          stage: 'policy',
-        });
-        return encodeKernelResponse({
-          decision: 'denied',
-          code: 'E_CAP_DENIED',
-          decisionId: recorded.decisionId,
-          scope: recorded.scope,
-        });
-      }
-
       const recorded = journal.append(batch.decision);
       if (batch.denial !== null) {
         emit('capability_denied', {

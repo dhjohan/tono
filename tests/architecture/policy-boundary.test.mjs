@@ -506,6 +506,35 @@ test('the tool namespace guard evaluates in the fixed frozen order', () => {
   ]);
 });
 
+test('the registration guard denies entries whose pluginId or instanceEpoch is foreign', () => {
+  const approval = {
+    pluginId: PLUGIN_ID,
+    instanceEpoch: INSTANCE_EPOCH,
+    allowedNames: ['activity_status'],
+  };
+  const entry = {
+    name: 'activity_status',
+    description: 'status',
+    parameters: { type: 'object' },
+    pluginId: PLUGIN_ID,
+    instanceEpoch: INSTANCE_EPOCH,
+  };
+
+  for (const foreign of [
+    { ...entry, pluginId: OTHER_PLUGIN_ID },
+    { ...entry, instanceEpoch: INSTANCE_EPOCH + 1 },
+  ]) {
+    const denial = captureThrow(() => assertRegistrationAllowed(foreign, [], approval));
+    assertWireErrorShape(denial, 'E_CAP_DENIED', 'policy');
+  }
+
+  // A reserved name keeps its higher-priority code even with a foreign identity.
+  const reserved = captureThrow(() =>
+    assertRegistrationAllowed({ ...entry, name: 'admin', pluginId: OTHER_PLUGIN_ID }, [], approval),
+  );
+  assertWireErrorShape(reserved, 'E_RESERVED_TOOL', 'policy');
+});
+
 test('a capability request evaluates against the manifest-derived approved scopes', () => {
   const manifest = { net: { egress: ['api.example.com:443'] } };
   const decision = evaluateCapabilityRequest(CAPABILITY_REQUEST, manifest, IDENTITY);

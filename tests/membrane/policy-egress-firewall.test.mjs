@@ -210,9 +210,12 @@ test('exact target matching never widens or repairs host and port grammar', () =
 
 test('resolved-address failures, malformed inputs, and forged permits fail closed', () => {
   const fw = firewall();
-  const target = fw.authorizeTarget(TARGET);
-  assert.ok(target.permit !== null);
-  const permit = target.permit;
+  const freshPermit = () => {
+    const target = fw.authorizeTarget(TARGET);
+    assert.ok(target.permit !== null);
+    return target.permit;
+  };
+  const permit = freshPermit();
 
   for (const addresses of [
     ['not-an-ip'],
@@ -222,10 +225,10 @@ test('resolved-address failures, malformed inputs, and forged permits fail close
     'not-an-array',
     [() => '1.1.1.1'],
   ]) {
-    assertPolicySchemaError(captureThrow(() => fw.authorizeResolved(permit, addresses)));
+    assertPolicySchemaError(captureThrow(() => fw.authorizeResolved(freshPermit(), addresses)));
   }
 
-  const privateWire = captureThrow(() => fw.assertResolvedAllowed(permit, ['192.168.1.1']));
+  const privateWire = captureThrow(() => fw.assertResolvedAllowed(freshPermit(), ['192.168.1.1']));
   assertCapDenied(privateWire);
 
   for (const forged of [
@@ -255,6 +258,35 @@ test('resolved-address failures, malformed inputs, and forged permits fail close
 
   // A successful resolved-address grant consumes the permit.
   assertPolicySchemaError(captureThrow(() => fw.authorizeResolved(permit, ['1.1.1.1'])));
+});
+
+test('a permit denied on one resolution cannot be reused for another', () => {
+  const fw = firewall();
+
+  // An empty resolution denies and consumes the permit.
+  const empty = fw.authorizeTarget(TARGET);
+  assert.ok(empty.permit !== null);
+  const emptyDenied = fw.authorizeResolved(empty.permit, []);
+  assert.equal(emptyDenied.decision.decision, 'denied');
+  assert.equal(emptyDenied.denial?.code, 'E_CAP_DENIED');
+  assertPolicySchemaError(captureThrow(() => fw.authorizeResolved(empty.permit, ['1.1.1.1'])));
+
+  // An unsafe resolved address denies and consumes the permit.
+  const unsafe = fw.authorizeTarget(TARGET);
+  assert.ok(unsafe.permit !== null);
+  const unsafeDenied = fw.authorizeResolved(unsafe.permit, ['10.0.0.1']);
+  assert.equal(unsafeDenied.decision.decision, 'denied');
+  assert.equal(unsafeDenied.denial?.code, 'E_CAP_DENIED');
+  assertPolicySchemaError(captureThrow(() => fw.authorizeResolved(unsafe.permit, ['1.1.1.1'])));
+
+  // A mixed result denies and consumes the permit.
+  const mixed = fw.authorizeTarget(TARGET);
+  assert.ok(mixed.permit !== null);
+  const mixedDenied = fw.authorizeResolved(mixed.permit, ['1.1.1.1', '127.0.0.1']);
+  assert.equal(mixedDenied.decision.decision, 'denied');
+  assertPolicySchemaError(
+    captureThrow(() => fw.authorizeResolved(mixed.permit, ['1.1.1.1', '8.8.8.8'])),
+  );
 });
 
 test('firewall configuration rejects private-IP intent and malformed allowlists', () => {

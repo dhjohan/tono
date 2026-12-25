@@ -77,10 +77,15 @@ same frozen code:
 1. Reserved name (`host`, `membrane`, `system`, `admin`): `E_RESERVED_TOOL`. Reserved names
    are host-owned whether or not the host currently defines a tool by that name (manifest
    spec §5.1).
-2. Name outside the approved `tools.register` allowlist: `E_CAP_DENIED`.
-3. A live registration with the same name owned by another `pluginId` or `instanceEpoch`:
+2. Entry identity: a registration whose `pluginId` or `instanceEpoch` does not equal the
+   mounted instance's: `E_CAP_DENIED`. Reserved names keep their higher-priority
+   `E_RESERVED_TOOL` (step 1 runs first); nothing about identity relaxes the reserved rule,
+   and a reserved name is never reached by a foreign-identity entry undetected — the entry is
+   denied either way, at the earliest step.
+3. Name outside the approved `tools.register` allowlist: `E_CAP_DENIED`.
+4. A live registration with the same name owned by another `pluginId` or `instanceEpoch`:
    `E_TOOL_OWNERSHIP`.
-4. The instance's own live registration targeted as an override: `E_CAP_DENIED` without
+5. The instance's own live registration targeted as an override: `E_CAP_DENIED` without
    signed lockfile authorization.
 
 An override is any registration targeting a name that has a live registration, including the
