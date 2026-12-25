@@ -35,6 +35,17 @@ const MAX_OUTPUT_BYTES = 65536;
 const MAX_CONTROL_BYTES = 8192;
 
 const CONTROL_DISPOSITIONS = new Set(['natural', 'timeout', 'output-limit']);
+const CONTROL_KEYS = new Set([
+  'disposition',
+  'exitCode',
+  'peakJobMemoryBytes',
+  'peakProcessMemoryBytes',
+  'totalUserTime100ns',
+  'totalKernelTime100ns',
+  'totalProcesses',
+  'totalTerminatedProcesses',
+  'profileDeleted',
+]);
 
 /**
  * @typedef {Object} Tier2LauncherControl
@@ -69,6 +80,18 @@ export function parseTier2LauncherControl(text) {
     throw new Error('Tier 2 launcher control file must be a JSON object');
   }
   const record = /** @type {Record<string, unknown>} */ (parsed);
+  // The schema is closed: unexpected keys are rejected so a launcher that
+  // smuggles extra fields cannot pass as honest.
+  for (const key of Object.keys(record)) {
+    if (!CONTROL_KEYS.has(key)) {
+      throw new Error(`Tier 2 launcher control has an unexpected field: ${key}`);
+    }
+  }
+  for (const key of CONTROL_KEYS) {
+    if (!Object.prototype.hasOwnProperty.call(record, key)) {
+      throw new Error(`Tier 2 launcher control is missing field: ${key}`);
+    }
+  }
   if (typeof record.disposition !== 'string' || !CONTROL_DISPOSITIONS.has(record.disposition)) {
     throw new Error('Tier 2 launcher control disposition is not a known value');
   }

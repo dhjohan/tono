@@ -136,7 +136,19 @@ export function parseProcessQueryOutput(stdout, entries) {
     if (typeof record.state !== 'string' || !PROCESS_STATES.has(record.state)) {
       return { ok: false, states: new Map() };
     }
+    if (states.has(pid)) {
+      // Duplicate lines for one pid make the determination ambiguous; fail closed.
+      return { ok: false, states: new Map() };
+    }
     states.set(pid, /** @type {'absent' | 'present' | 'recycled'} */ (record.state));
+  }
+  /** @type {Set<number>} */
+  const expectedPids = new Set();
+  for (const entry of entries) {
+    if (expectedPids.has(entry.pid)) {
+      return { ok: false, states: new Map() };
+    }
+    expectedPids.add(entry.pid);
   }
   for (const entry of entries) {
     if (!states.has(entry.pid)) {

@@ -1446,3 +1446,35 @@ test('console entries reject ANSI, bidi, and 8-bit C1 introducers, and file: URL
     assertSchemaErrorShape(attempt(message), 'E_SCHEMA_INVALID', 'sdk');
   }
 });
+
+test('a second registration of an already-committed name fails locally with E_CAP_DENIED', async () => {
+  const transport = createTransport(successResponse);
+  const session = createSession(transport);
+  await session.registerTools([
+    {
+      name: 'activity_status',
+      description: 'status',
+      parameters: { type: 'object' },
+      pluginId: PLUGIN_ID,
+      instanceEpoch: INSTANCE_EPOCH,
+    },
+  ]);
+  const framesBefore = transport.frames.length;
+  const duplicate = await captureThrowAsync(() =>
+    session.registerTools([
+      {
+        name: 'activity_status',
+        description: 'status again',
+        parameters: { type: 'object' },
+        pluginId: PLUGIN_ID,
+        instanceEpoch: INSTANCE_EPOCH,
+      },
+    ]),
+  );
+  assertWireErrorShape(duplicate, 'E_CAP_DENIED');
+  assert.equal(transport.frames.length, framesBefore, 'no frame is sent for a local override');
+  assert.deepEqual(
+    session.getCommittedRegistrations().map((entry) => entry.name),
+    ['activity_status'],
+  );
+});

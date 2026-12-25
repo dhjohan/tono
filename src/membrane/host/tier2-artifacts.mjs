@@ -12,6 +12,7 @@ import { createHash } from 'node:crypto';
 
 import { canonicalJsonStringify, computeDigest, deepFreeze } from '../manifest/canonical-json.mjs';
 import { policyFail } from '../schema-error.mjs';
+import { isWindowsDeviceSegment } from '../windows-paths.mjs';
 
 export const TIER2_ARTIFACT_CLOSURE_SCHEMA = 'membrane.tier2-artifact-closure.v1';
 export const TIER2_MAX_ARTIFACT_BYTES = 16 * 1024 * 1024;
@@ -19,7 +20,6 @@ export const TIER2_MAX_CLOSURE_BYTES = 64 * 1024 * 1024;
 export const TIER2_MAX_ARTIFACTS = 64;
 
 const PATH_SEGMENT_PATTERN = /^[A-Za-z0-9._-]+$/;
-const WINDOWS_DEVICE_PATTERN = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
 
 /**
  * @typedef {Object} Tier2ArtifactInput
@@ -79,7 +79,8 @@ function readArtifactPath(value) {
       segment === '.' ||
       segment === '..' ||
       segment.endsWith('.') ||
-      WINDOWS_DEVICE_PATTERN.test(segment)
+      segment.endsWith(' ') ||
+      isWindowsDeviceSegment(segment)
     ) {
       throw policyFail('tier2 artifact path', 'contains an unsafe path segment', value);
     }

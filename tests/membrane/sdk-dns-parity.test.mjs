@@ -247,3 +247,18 @@ test('the manifest and guest sdk dns grammars agree on the shared host corpus', 
     assert.equal(sdkError.code, 'E_SCHEMA_INVALID');
   }
 });
+
+test('a DNS host of exactly 253 characters is accepted; 254 is rejected', () => {
+  /** @param {number} length */
+  const label = (length) => 'a'.repeat(length);
+  // 63 + 1 + 63 + 1 + 63 + 1 + 61 = 253 characters, all labels <= 63 and non-numeric.
+  const atLimit = [label(63), label(63), label(63), label(61)].join('.');
+  assert.equal(atLimit.length, 253);
+  assert.equal(validateDnsHost(atLimit, 'host', true, 'manifest'), atLimit);
+  assert.equal(validateSdkDnsHost(atLimit, 'host'), atLimit);
+
+  const overLimit = [label(63), label(63), label(63), label(62)].join('.');
+  assert.equal(overLimit.length, 254);
+  assert.throws(() => validateDnsHost(overLimit, 'host', true, 'manifest'), SchemaError);
+  assert.throws(() => validateSdkDnsHost(overLimit, 'host'), SchemaError);
+});
