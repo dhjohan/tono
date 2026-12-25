@@ -157,11 +157,16 @@ idle -> starting -> ready -> running -> live -> disposed
   Wasmtime daemon implement it; each harness proves boot, one host-to-guest call, and
   disposal with zero retained resources. The daemon resets fuel and the epoch deadline per
   invocation, and a trapped or timed-out call is terminal. When the failure is fuel
-  exhaustion, epoch interruption, or memory exhaustion, the backend reports the trap class
-  (`fuel`, `deadline`, or `memory`) on the internal `invocation_error` frame so the
-  supervisor can journal it accurately; any other invocation failure remains `backend`. The
-  `trapClass` field is backend-to-supervisor diagnostics only; it never crosses the guest
-  wire and the host still observes the terminal `E_TRAP_DESTROYED` outcome.
+  exhaustion or epoch interruption, the backend reports the trap class (`fuel` or
+  `deadline`) on the internal `invocation_error` frame; any other invocation failure remains
+  `backend`, except that the Wasmtime daemon labels a guest exception as `memory` when its
+  message contains `"out of memory"`. That `memory` label is best-effort diagnostics inferred
+  from guest-controlled exception text, not authenticated proof that the memory ceiling was
+  reached; a guest can trigger the label without exhausting memory. The memory ceiling is
+  enforced independently, and the label never changes containment: any trap is terminal and
+  resolves with `E_TRAP_DESTROYED`. The `trapClass` field is backend-to-supervisor
+  diagnostics only; it never crosses the guest wire and the host still observes the terminal
+  `E_TRAP_DESTROYED` outcome.
 - Disposal in `live` is a normal `complete` outcome, but it still sweeps the epoch and must
   report zero retained resources. This extension adds no new `membrane.v1` method or error
   code, and it does not by itself provide host-adapter or pi evidence.
@@ -212,6 +217,11 @@ Hard guest-memory ceiling.
 - Exceeding the ceiling must trap or make the allocation fail closed; it must not be handled
   by retrying with a larger limit.
 - RSS sampling may be recorded for diagnostics but is not the enforcement mechanism.
+- Trap-class labels such as `memory` are diagnostics, not authenticated proof of the failure
+  cause. Where a backend derives the label from an exception message (the Wasmtime daemon's
+  `"out of memory"` check and the QuickJS worker's run-path checks), guest code can influence
+  the label. The enforced memory ceiling and terminal trap-disposal behavior do not depend on
+  that label.
 
 ### 5.5 `maxInflightHostCalls`
 
@@ -275,8 +285,11 @@ Persistent sessions add two frames to the same direction of flow. `host -> daemo
 `daemon -> host {"type":"invocation","id":N,"result":"..."}` answers it. A failed call answers
 `{"type":"invocation_error","id":N,"code":"E_TRAP_DESTROYED"}` with an optional
 `"trapClass"` keyword (`fuel`, `memory`, `deadline`, or `backend`) so the supervisor can
-record an accurate trap class; only the fixed keyword crosses the boundary, never a raw
-engine message. The daemon then exits; the instance is terminal.
+record a best-effort trap label; only the fixed keyword crosses the boundary, never a raw
+engine message. The daemon's `memory` label is inferred from guest-controlled exception text
+containing `"out of memory"`, so it is not authenticated evidence that the memory limit was
+exhausted; containment is the same for every trap class. The daemon then exits; the instance
+is terminal.
 
 The daemon writes no guest source or raw payload to stderr, and the wrapper never forwards
 stderr content into evidence. A malformed control frame, protocol-version mismatch,

@@ -349,7 +349,12 @@ npm run kernel:parity
 
 Parity result: 10/10 scenario keys. The QuickJS and Wasmtime protected suites each cover
 `MI-CPU-001`, `MI-MEM-001`, and `MI-CRASH-001`; every protected case has a direct negative
-baseline, and the Rust dependency graph passes RustSec `cargo audit`.
+baseline, and the Rust dependency graph passes RustSec `cargo audit`. Trap-class labels are
+best-effort diagnostics rather than authenticated cause evidence: the Wasmtime daemon infers
+`memory` from guest-controlled exception text containing `"out of memory"`, and the QuickJS
+worker's run-path checks are also message-based. The memory ceiling and terminal
+trap-disposal containment do not depend on the label, so `MI-MEM-001` does not authenticate
+the cause of every `memory` label.
 
 This gate is kernel-harness evidence only. It does not establish pi/DSH host support,
 arbitrary plugin compatibility, real rendering/network/secret/filesystem behavior, Tier 2,

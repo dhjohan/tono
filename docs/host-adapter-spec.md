@@ -399,7 +399,10 @@ For the one-reload smoke case, the accepted sequence is exactly `host_ready:1`,
 zero retained supervisor resources, no final registrations, and no trap class. The second
 readiness must not list the first epoch's guest tool as already registered. These records
 contain no guest source, tool arguments, tool results, environment values, absolute host
-paths, sessions, canary content, or secrets.
+paths, sessions, canary content, or secrets. `trapClass` is backend diagnostics, not
+authenticated cause evidence: the Wasmtime daemon's `memory` label is inferred from
+guest-controlled exception text, while containment and terminal disposal are identical for
+every trap class.
 
 ## 14. Invariants
 

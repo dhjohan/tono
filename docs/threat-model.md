@@ -120,6 +120,11 @@ Rules:
 - The trapped instance is never resumed.
 - Host records the trap and increments the circuit breaker.
 - A compromised instance cannot be reused after preemption.
+- Trap-class labels are backend diagnostics, not authenticated cause evidence. The Wasmtime
+  daemon's `memory` label is inferred from guest-controlled exception text containing
+  `"out of memory"`, and the QuickJS worker's run-path checks are likewise message-based; a
+  guest can influence the label without exhausting memory. The enforced memory ceiling and
+  terminal trap-disposal behavior do not depend on the label, so containment is unaffected.
 
 The previously unnamed “preemption-trap concern” has now been checked against the exact
 upstream advisories for the selected runtime. The material CPU advisory is

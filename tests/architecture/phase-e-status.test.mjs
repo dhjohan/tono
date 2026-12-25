@@ -10,6 +10,8 @@ const read = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), '
 const roadmap = read('docs/membrane-roadmap.md');
 const contract = read('docs/bootstrap-verification-contract.md');
 const threatModel = read('docs/threat-model.md');
+const kernelSpec = read('docs/kernel-runtime-spec.md');
+const hostSpec = read('docs/host-adapter-spec.md');
 const targets = read('docs/supported-host-targets.md');
 const agents = read('AGENTS.md');
 
@@ -38,6 +40,30 @@ test('the threat model qualifies CPU, memory, and crash evidence to the kernel h
     threatModel,
     /exercised host-adapter tool registration; broader resource classes `not-run`/,
   );
+});
+
+test('kernel evidence docs qualify trap-class labels as best-effort diagnostics', () => {
+  assert.match(
+    kernelSpec,
+    /best-effort diagnostics inferred\s+from guest-controlled exception text/,
+  );
+  assert.match(kernelSpec, /not authenticated proof that the memory ceiling was\s+reached/);
+  assert.match(
+    kernelSpec,
+    /memory ceiling and terminal trap-disposal behavior do not depend on\s+that label/,
+  );
+  assert.match(
+    threatModel,
+    /Trap-class labels are backend diagnostics, not authenticated cause evidence/,
+  );
+  assert.match(threatModel, /containment is unaffected/);
+  assert.match(contract, /not authenticated failure-cause evidence/);
+  assert.match(contract, /do not depend on the label/);
+  assert.match(
+    roadmap,
+    /Trap-class labels are\s+best-effort diagnostics rather than authenticated cause evidence/,
+  );
+  assert.match(hostSpec, /`trapClass` is backend diagnostics, not\s+authenticated cause evidence/);
 });
 
 test('supported targets remain unclaimed after the kernel-harness gate', () => {
