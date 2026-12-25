@@ -121,7 +121,12 @@ MI-CRASH-001   QuickJS worker + Wasmtime process termination and disposer sweep
 `npm run kernel:parity` additionally proves normalized decisions, scopes, effects, trace
 sequence, trap class, and disposal parity for paired fixture scenarios. The retained kernel
 matrix is Ubuntu 24.04 x64 and the Windows x64 CI environment, Node 22.19.0 and 24.9.0, and
-Rust 1.100.1 for the Wasmtime daemon.
+Rust 1.100.1 for the Wasmtime daemon. Trap-class labels are best-effort backend diagnostics,
+not authenticated failure-cause evidence: the Wasmtime daemon infers `memory` from
+guest-controlled exception text containing `"out of memory"`, and the QuickJS worker's
+run-path checks are also message-based. The memory ceiling and terminal trap-disposal
+containment do not depend on the label, so `MI-MEM-001` remains a containment/disposal result
+rather than proof that every `memory` label reflects actual exhaustion.
 
 This evidence is **kernel-harness runtime evidence**, not host-launch or supported-guest
 evidence. It does not prove pi/DSH adapter integration, arbitrary plugin compatibility, real
