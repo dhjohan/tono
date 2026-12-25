@@ -24,7 +24,7 @@
     },
     {
       "path": "src/membrane/audit/forbidden-signals.mjs",
-      "sha256": "613fea481711606bf7248d2145142bf38d6338e2b3d216a222743907dfc366d2"
+      "sha256": "784c7f8c1468765001dca74e274b09b38c4b8c9c74d8df29475b72350bd4d0b1"
     },
     {
       "path": "src/membrane/audit/js-scan.mjs",
@@ -60,7 +60,7 @@
     },
     {
       "path": "src/membrane/host/tool-result.mjs",
-      "sha256": "d0a63845695f5967a432aca18f5d0af5e26604400edec29e0a11528cd969223a"
+      "sha256": "9b9daa5193c39367a3a913230afe9e4150928452ca01641bf48d965501eaf4c7"
     },
     {
       "path": "src/membrane/json/strict-json.mjs",
