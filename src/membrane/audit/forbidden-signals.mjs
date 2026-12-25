@@ -41,7 +41,7 @@ const NATIVE_ARTIFACT_PATTERN = /(^|[/\\])[\w.-]+\.node($|[/\\"'])/;
 const TEMPLATE_NATIVE_PATTERN = /(^|[`\s"'({,=:/\\])[\w.-]+\.node($|[`\s"')\]}<>,;:?\\])/;
 
 /** Global-object aliases through which host globals remain reachable. */
-const GLOBAL_OBJECT_NAMES = new Set(['globalThis', 'window']);
+const GLOBAL_OBJECT_NAMES = new Set(['globalThis', 'window', 'self', 'global']);
 
 /**
  * A global alias still reaches the host globals, so `globalThis.fetch` and
@@ -112,8 +112,20 @@ function decodeCodePointEscape(codePointText) {
 function stringValue(token) {
   const body = token.value.slice(1, -1);
   return body.replace(
-    /\\(u\{[0-9a-fA-F]+\}|u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|[\s\S])/g,
+    /\\(\r\n|u\{[0-9a-fA-F]+\}|u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|[\s\S])/g,
     (_match, escape) => {
+      // ECMAScript line continuations: a backslash immediately before a line
+      // terminator (CRLF, LF, CR, U+2028, U+2029) contributes nothing to the
+      // string value.
+      if (
+        escape === '\n' ||
+        escape === '\r' ||
+        escape === '\r\n' ||
+        escape === '\u2028' ||
+        escape === '\u2029'
+      ) {
+        return '';
+      }
       if (escape.startsWith('u{')) {
         return decodeCodePointEscape(escape.slice(2, -1));
       }
@@ -188,6 +200,47 @@ export function detectForbiddenSignals(tokens, sourceLines) {
     return index >= 0 && index < significantTokens.length ? significantTokens[index] : null;
   }
 
+  /**
+   * Step back over closing parentheses. `(globalThis).fetch` lexes with a
+   * `)` immediately before the `.`; the base expression for alias purposes
+   * is the token before that closing paren chain.
+   *
+   * @param {number} index
+   * @returns {number}
+   */
+  function skipCloseParensBack(index) {
+    let cursor = index;
+    while (cursor >= 0) {
+      const token = at(cursor);
+      if (token !== null && token.type === 'punct' && token.value === ')') {
+        cursor -= 1;
+        continue;
+      }
+      return cursor;
+    }
+    return -1;
+  }
+
+  /**
+   * Step forward over closing parentheses. `(globalThis)['fetch']` lexes with
+   * a `)` where `[` is expected; skip it (and any nested closes) before the
+   * computed-access check.
+   *
+   * @param {number} index
+   * @returns {number}
+   */
+  function skipCloseParensForward(index) {
+    let cursor = index;
+    for (;;) {
+      const token = at(cursor);
+      if (token !== null && token.type === 'punct' && token.value === ')') {
+        cursor += 1;
+        continue;
+      }
+      return cursor;
+    }
+  }
+
   for (let index = 0; index < significantTokens.length; index += 1) {
     const token = significantTokens[index];
     const evidenceLine = sourceLines[token.line - 1] ?? '';
@@ -249,39 +302,13 @@ export function detectForbiddenSignals(tokens, sourceLines) {
         return false;
       }
       const beforeDot = at(index - 2);
-      if (isGlobalObject(beforeDot)) {
+      if (isGlobalObject(at(skipCloseParensBack(index - 2)))) {
         return true;
       }
       if (beforeDot !== null && beforeDot.type === 'punct' && beforeDot.value === '?') {
-        return isGlobalObject(at(index - 3));
+        return isGlobalObject(at(skipCloseParensBack(index - 3)));
       }
       return false;
-    }
-
-    /**
-     * True when this `Function` identifier is the constructor operand of `new`,
-     * including `new globalThis.Function` and `new window?.Function`.
-     *
-     * @returns {boolean}
-     */
-    function constructsFromGlobalAlias() {
-      if (!precededByDot()) {
-        return false;
-      }
-      const beforeDot = at(index - 2);
-      const globalIndex =
-        beforeDot !== null && beforeDot.type === 'punct' && beforeDot.value === '?'
-          ? index - 3
-          : index - 2;
-      if (!isGlobalObject(at(globalIndex))) {
-        return false;
-      }
-      let newIndex = globalIndex - 1;
-      while (at(newIndex)?.type === 'punct' && at(newIndex)?.value === '(') {
-        newIndex -= 1;
-      }
-      const newToken = at(newIndex);
-      return newToken !== null && newToken.type === 'identifier' && newToken.value === 'new';
     }
 
     /**
@@ -297,7 +324,7 @@ export function detectForbiddenSignals(tokens, sourceLines) {
         return null;
       }
 
-      let bracketIndex = tokenIndex + 1;
+      let bracketIndex = skipCloseParensForward(tokenIndex + 1);
       const optionalToken = at(bracketIndex);
       if (optionalToken !== null && optionalToken.type === 'punct' && optionalToken.value === '?') {
         bracketIndex += 1;
@@ -315,34 +342,27 @@ export function detectForbiddenSignals(tokens, sourceLines) {
         bracket.type !== 'punct' ||
         bracket.value !== '[' ||
         property === null ||
-        property.type !== 'string' ||
         close === null ||
         close.type !== 'punct' ||
         close.value !== ']'
       ) {
         return null;
       }
-
-      return stringValue(property);
-    }
-
-    /**
-     * True when a computed `Function` access is the operand of `new`.
-     *
-     * @param {number} tokenIndex
-     * @returns {boolean}
-     */
-    function constructsComputedFromGlobal(tokenIndex) {
-      const globalToken = at(tokenIndex);
-      if (!isGlobalObject(globalToken)) {
-        return false;
+      if (property.type === 'string') {
+        return stringValue(property);
       }
-      let newIndex = tokenIndex - 1;
-      while (at(newIndex)?.type === 'punct' && at(newIndex)?.value === '(') {
-        newIndex -= 1;
+      // An interpolation-free template literal decodes to a plain property
+      // name (for example `globalThis[`fetch`]`); multi-chunk templates with
+      // expressions are not statically known and yield no property.
+      if (
+        property.type === 'template-chunk' &&
+        property.value.length >= 2 &&
+        property.value.startsWith('`') &&
+        property.value.endsWith('`')
+      ) {
+        return stringValue(property);
       }
-      const newToken = at(newIndex);
-      return newToken !== null && newToken.type === 'identifier' && newToken.value === 'new';
+      return null;
     }
 
     /**
@@ -356,9 +376,6 @@ export function detectForbiddenSignals(tokens, sourceLines) {
     function computedGlobalPropertyFinding(tokenIndex) {
       const property = computedGlobalProperty(tokenIndex);
       if (property === null) {
-        return null;
-      }
-      if (property === 'Function' && !constructsComputedFromGlobal(tokenIndex)) {
         return null;
       }
       return GLOBAL_PROPERTY_FINDING_IDS.get(property) ?? null;
@@ -376,19 +393,14 @@ export function detectForbiddenSignals(tokens, sourceLines) {
           findings.push(finding('SA-DYNAMIC-EVAL', token, evidenceLine));
         }
         break;
-      case 'Function': {
-        let newIndex = index - 1;
-        while (at(newIndex)?.type === 'punct' && at(newIndex)?.value === '(') {
-          newIndex -= 1;
-        }
-        const newToken = at(newIndex);
-        const directNew =
-          newToken !== null && newToken.type === 'identifier' && newToken.value === 'new';
-        if (directNew || constructsFromGlobalAlias()) {
+      case 'Function':
+        // In JavaScript, `Function(...)`, `window.Function(...)`, and
+        // `new Function(...)` are all code creation. Only an ordinary
+        // property access on a non-global receiver (`obj.Function`) is inert.
+        if (!precededByDot() || aliasedFromGlobal()) {
           findings.push(finding('SA-DYNAMIC-EVAL', token, evidenceLine));
         }
         break;
-      }
       case 'process': {
         // `process.dlopen(...)` is the native-addon class, not the process-global
         // class: the Tier 2 positive fixture must classify, not fail globally.
@@ -423,6 +435,24 @@ export function detectForbiddenSignals(tokens, sourceLines) {
           findings.push(finding('SA-NATIVE-ADDON', token, evidenceLine));
         }
         break;
+      case 'require': {
+        // `obj.require(...)` on a non-global receiver is not the sandbox
+        // escape. Anything other than a plain non-`node:` string literal is
+        // fail-closed: only a plain local string is accepted — `node:` strings
+        // are already caught by the string scan, and a template or computed
+        // argument can resolve to a builtin at evaluation time.
+        if (precededByDot() && !aliasedFromGlobal()) {
+          break;
+        }
+        if (next === null || next.type !== 'punct' || next.value !== '(') {
+          break;
+        }
+        if (afterNext !== null && afterNext.type === 'string') {
+          break;
+        }
+        findings.push(finding('SA-IMPORT-BUILTIN', token, evidenceLine));
+        break;
+      }
       case 'fetch':
       case 'XMLHttpRequest':
       case 'WebSocket':
