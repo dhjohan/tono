@@ -915,6 +915,31 @@ test('a path containing control characters is rejected', async () => {
   }
 });
 
+test('a path with a raw space is rejected before any transport effect', async () => {
+  const pack = admittedPack();
+  let transportCalls = 0;
+  const mediator = createTier2EgressMediator({
+    pack,
+    instanceEpoch: 1,
+    resolveSecret: () => 'Bearer secret',
+    resolveHost: async () => [PUBLIC_IP],
+    transport: async () => {
+      transportCalls += 1;
+      return { statusCode: 200, headers: {}, body: new Uint8Array(0) };
+    },
+  });
+  // A raw space is the request-line field delimiter: an unencoded space is a
+  // request-smuggling vector and must be rejected before the transport is reached.
+  for (const path of ['/a b', '/ leading', '/trailing ', '/a  b']) {
+    await assert.rejects(
+      () => mediator.mediateEgress({ target: 'api.example.com:443', path }),
+      /single-line absolute path/,
+      JSON.stringify(path),
+    );
+  }
+  assert.equal(transportCalls, 0, 'a rejected path must never reach the transport');
+});
+
 test('a secret reflected in a mixed-case response header name is rejected', async () => {
   const secret = 'SeCrEtMixedCaseValue123';
   const mediator = createTier2EgressMediator({

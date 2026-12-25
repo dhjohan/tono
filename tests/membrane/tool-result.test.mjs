@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { SchemaError } from '../../src/membrane/schema-error.mjs';
 import {
   MAX_TOOL_RESULT_BYTES,
   sanitizeToolResult,
@@ -70,4 +71,40 @@ test('over-limit results are truncated with a marker', () => {
   const big = { blob: 'x'.repeat(MAX_TOOL_RESULT_BYTES + 100) };
   const result = sanitizeToolResult(big);
   assert.ok(result.endsWith('[truncated: byte limit]'));
+});
+
+test('a __proto__ key survives as an own property and never pollutes the prototype', () => {
+  const input = JSON.parse('{"__proto__": {"polluted": true}, "ok": "yes"}');
+  const serialized = sanitizeToolResult(input);
+
+  assert.equal(
+    Object.prototype.hasOwnProperty.call(Object.prototype, 'polluted'),
+    false,
+    'Object.prototype must not be polluted',
+  );
+  assert.equal(serialized.includes('"__proto__"'), true, 'the key must not be silently dropped');
+  const reparsed = JSON.parse(serialized);
+  assert.equal(Object.prototype.hasOwnProperty.call(reparsed, '__proto__'), true);
+  assert.equal(reparsed.ok, 'yes');
+});
+
+test('object keys that collide after scrubbing are rejected, not overwritten', () => {
+  // Two distinct keys that scrub to one name must fail closed instead of letting
+  // the later value silently replace the earlier one.
+  for (const input of [
+    { visible: 'first', 'vis\u200bible': 'second' },
+    JSON.parse('{"a": 1, "a\\u0000": 2}'),
+    { nested: { x: 1, 'x\u202E': 2 } },
+  ]) {
+    assert.throws(
+      () => sanitizeToolResult(input),
+      (error) => {
+        assert.ok(error instanceof SchemaError, `expected a SchemaError, got ${String(error)}`);
+        assert.equal(error.code, 'E_SCHEMA_INVALID');
+        assert.equal(error.stage, 'policy');
+        return true;
+      },
+      JSON.stringify(input),
+    );
+  }
 });
