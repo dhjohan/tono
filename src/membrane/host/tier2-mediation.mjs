@@ -484,10 +484,16 @@ export function createTier2EgressMediator(options) {
       throw policyFail('tier2 egress request.method', 'must be GET, HEAD, or POST', method);
     }
     const path = requestInput.path ?? '/';
+    // A raw space is not permitted in an HTTP request target: it is the field
+    // delimiter of the request line, so an unencoded space is a request-smuggling
+    // vector. Spaces must arrive percent-encoded (%20). CR, LF, and tab are already
+    // rejected as control characters; this restores the space rejection that the
+    // control-character helper does not cover.
     if (
       typeof path !== 'string' ||
       !path.startsWith('/') ||
       hasControlCharacters(path) ||
+      path.includes(' ') ||
       path.length > 2048
     ) {
       throw policyFail(
