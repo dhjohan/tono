@@ -342,6 +342,14 @@ export function createQuickJSBackend(options = {}) {
         try {
           responseText = await config.onRequest(requestText);
         } catch {
+          if (runResolve === null && persistent) {
+            // The host side failed inside a live invocation, so the guest's
+            // epoch can no longer be trusted: destroy it fail closed rather
+            // than hand back a routine protocol error.
+            failPendingInvocations('E_TRAP_DESTROYED', 'protocol');
+            await terminate('protocol');
+            return;
+          }
           responseText = '{"error":{"code":"E_SCHEMA_INVALID","message":"request rejected"}}';
           finishRun({ outcome: 'trap', trapClass: 'backend' });
         }

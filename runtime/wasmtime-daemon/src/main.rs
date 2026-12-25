@@ -8,9 +8,9 @@
 
 use std::fs;
 use std::io::{self, BufRead, BufReader, Write};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -45,6 +45,105 @@ struct HostState {
     input: BufReader<io::Stdin>,
     next_call_id: u64,
     rng_state: u64,
+}
+
+// One process-wide watchdog for epoch interrupts. The epoch deadline is the
+// guest's only wall-clock boundary, so a stale increment must never land in the
+// next invocation: the deadline is stored here, cleared when the invocation
+// ends, and the increment happens under the same lock that arms and disarms,
+// which makes incrementing for an expired deadline and arming the next one
+// mutually exclusive. One thread serves the whole daemon instead of one thread
+// per invocation.
+struct WatchdogState {
+    deadline: Option<Instant>,
+    shutdown: bool,
+}
+
+struct Watchdog {
+    state: Mutex<WatchdogState>,
+    condvar: Condvar,
+    handle: Mutex<Option<JoinHandle<()>>>,
+}
+
+impl Watchdog {
+    fn spawn(engine: Engine) -> Arc<Self> {
+        let watchdog = Arc::new(Watchdog {
+            state: Mutex::new(WatchdogState {
+                deadline: None,
+                shutdown: false,
+            }),
+            condvar: Condvar::new(),
+            handle: Mutex::new(None),
+        });
+        let worker = Arc::clone(&watchdog);
+        let handle = std::thread::spawn(move || {
+            let mut guard = worker
+                .state
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            loop {
+                if guard.shutdown {
+                    return;
+                }
+                match guard.deadline {
+                    Some(deadline) => {
+                        let now = Instant::now();
+                        if now >= deadline {
+                            // Holding the lock across the increment and the
+                            // deadline reset is what prevents a stale fire.
+                            engine.increment_epoch();
+                            guard.deadline = None;
+                            continue;
+                        }
+                        let wait = deadline - now;
+                        let (next, _timeout) = worker
+                            .condvar
+                            .wait_timeout(guard, wait)
+                            .unwrap_or_else(|error| error.into_inner());
+                        guard = next;
+                    }
+                    None => {
+                        guard = worker
+                            .condvar
+                            .wait(guard)
+                            .unwrap_or_else(|error| error.into_inner());
+                    }
+                }
+            }
+        });
+        if let Ok(mut slot) = watchdog.handle.lock() {
+            *slot = Some(handle);
+        }
+        watchdog
+    }
+
+    fn arm(&self, timeout: Duration) {
+        let mut guard = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        guard.deadline = Some(Instant::now() + timeout);
+        drop(guard);
+        self.condvar.notify_one();
+    }
+
+    fn disarm(&self) {
+        let mut guard = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        guard.deadline = None;
+        drop(guard);
+        self.condvar.notify_one();
+    }
+
+    fn shutdown(&self) {
+        {
+            let mut guard = self.state.lock().unwrap_or_else(|error| error.into_inner());
+            guard.shutdown = true;
+            guard.deadline = None;
+        }
+        self.condvar.notify_all();
+        if let Ok(mut slot) = self.handle.lock()
+            && let Some(handle) = slot.take()
+        {
+            let _ = handle.join();
+        }
+    }
 }
 
 fn fail(message: &str) -> ! {
@@ -479,8 +578,19 @@ fn eval_store_script(
         .call(&mut *store, result_ptr)
         .map_err(|_| "exception classification failed".to_string())?;
     if is_exception != 0 {
+        // Distinguish an out-of-memory exception (QuickJS reports "out of
+        // memory") from an ordinary thrown JS Error: the former is the
+        // `memory` trap class the harness expects for memory pressure, the
+        // latter stays `backend` so exceptional guest code is not confused
+        // with resource exhaustion.
+        let is_out_of_memory = exception_message(store, instance)
+            .is_some_and(|message| message.to_lowercase().contains("out of memory"));
         let _ = qjs_free_export(store, instance, result_ptr);
-        return Err("guest exception".to_string());
+        return Err(if is_out_of_memory {
+            "guest out of memory".to_string()
+        } else {
+            "guest exception".to_string()
+        });
     }
     Ok(result_ptr)
 }
@@ -488,7 +598,7 @@ fn eval_store_script(
 fn invoke_guest_handler(
     store: &mut Store<HostState>,
     instance: &wasmtime::Instance,
-    engine: &Engine,
+    watchdog: &Watchdog,
     args: &DaemonArgs,
     method: &str,
     params: &str,
@@ -506,36 +616,32 @@ fn invoke_guest_handler(
     } else {
         store.set_fuel(args.fuel).map_err(|_| "fuel setup failed")?;
         store.set_epoch_deadline(1);
-        let finished = Arc::new(AtomicBool::new(false));
-        let engine_clone = engine.clone();
-        let finished_clone = Arc::clone(&finished);
-        let timeout = args.timeout_ms;
-        std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(timeout));
-            if !finished_clone.load(Ordering::SeqCst) {
-                engine_clone.increment_epoch();
-            }
-        });
+        watchdog.arm(Duration::from_millis(args.timeout_ms));
         let script = format!(
             "globalThis.membraneHandle({}, {})",
             js_string_literal(method),
             js_string_literal(params)
         );
         let result = eval_store_script(store, instance, &script, "invoke.mjs");
-        finished.store(true, Ordering::SeqCst);
+        watchdog.disarm();
         result
     };
     let result_ptr = result_ptr?;
-    let text = read_guest_string_from_store(store, instance, result_ptr)
-        .ok_or_else(|| "guest handler did not return a string".to_string());
+    let text = read_guest_string_from_store(store, instance, result_ptr);
     let _ = qjs_free_export(store, instance, result_ptr);
-    text
+    let text = text.ok_or_else(|| "guest handler did not return a string".to_string())?;
+    if text.len() > MAX_GUEST_PAYLOAD_BYTES {
+        // Never put more than the protocol payload bound on the wire, even if
+        // the guest produced it.
+        return Err("guest invocation result exceeded the payload limit".to_string());
+    }
+    Ok(text)
 }
 
 fn persistent_loop(
     store: &mut Store<HostState>,
     instance: &wasmtime::Instance,
-    engine: &Engine,
+    watchdog: &Watchdog,
     args: &DaemonArgs,
 ) -> Result<(), String> {
     loop {
@@ -565,7 +671,7 @@ fn persistent_loop(
                     );
                     continue;
                 }
-                match invoke_guest_handler(store, instance, engine, args, method, params) {
+                match invoke_guest_handler(store, instance, watchdog, args, method, params) {
                     Ok(result) => {
                         write_message(json!({"type": "invocation", "id": id, "result": result}));
                     }
@@ -969,21 +1075,13 @@ fn run() -> Result<(), String> {
         return Err("unexpected pre-run command".to_string());
     }
 
-    let finished = Arc::new(AtomicBool::new(false));
+    let watchdog = Watchdog::spawn(engine.clone());
     if !args.baseline {
         store
             .set_fuel(args.fuel)
             .map_err(|_| "fuel limit initialization failed".to_string())?;
         store.set_epoch_deadline(1);
-        let engine_clone = engine.clone();
-        let finished_clone = Arc::clone(&finished);
-        let timeout = args.timeout_ms;
-        std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(timeout));
-            if !finished_clone.load(Ordering::SeqCst) {
-                engine_clone.increment_epoch();
-            }
-        });
+        watchdog.arm(Duration::from_millis(args.timeout_ms));
     } else {
         store
             .set_fuel(1_000_000_000_000)
@@ -1024,7 +1122,7 @@ fn run() -> Result<(), String> {
     );
     let _ = wasm_free.call(&mut store, source_ptr);
     let _ = wasm_free.call(&mut store, filename_ptr);
-    finished.store(true, Ordering::SeqCst);
+    watchdog.disarm();
 
     match eval_result {
         Err(error) => {
@@ -1049,17 +1147,20 @@ fn run() -> Result<(), String> {
                 } else {
                     "guest"
                 };
-                qjs_free_export(&mut store, &instance, result_ptr)?;
+                let _ = qjs_free_export(&mut store, &instance, result_ptr);
                 write_message(json!({"type": "trap", "trapClass": trap_class}));
             } else {
-                qjs_free_export(&mut store, &instance, result_ptr)?;
+                let _ = qjs_free_export(&mut store, &instance, result_ptr);
                 write_message(json!({"type": "complete"}));
                 if args.persistent {
-                    return persistent_loop(&mut store, &instance, &engine, &args);
+                    let result = persistent_loop(&mut store, &instance, &watchdog, &args);
+                    watchdog.shutdown();
+                    return result;
                 }
             }
         }
     }
+    watchdog.shutdown();
     Ok(())
 }
 

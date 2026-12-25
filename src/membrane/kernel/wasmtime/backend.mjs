@@ -285,6 +285,14 @@ export function createWasmtimeBackend(options) {
             try {
               response = await config.onRequest(payload);
             } catch {
+              if (runResolve === null && persistent) {
+                // The host side failed inside a live invocation, so the guest's
+                // epoch can no longer be trusted: destroy it fail closed rather
+                // than hand back a routine protocol error.
+                failPendingInvocations('E_TRAP_DESTROYED', 'protocol');
+                void terminate(false);
+                return;
+              }
               response = encodeKernelError('E_SCHEMA_INVALID');
               finishRun({ outcome: 'trap', trapClass: 'backend' });
             }
