@@ -13,7 +13,7 @@
  *   membrane inspect --manifest <path> --entry <path> --lock <path> [--artifact <path>]...
  */
 
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 
 import { approveTier2, inspectTier2 } from '../../src/membrane/cli/approval.mjs';
@@ -72,20 +72,36 @@ function requireFlag(flags, name) {
 function readClosureFlags(flags) {
   const manifestPath = requireFlag(flags, 'manifest');
   const entryPath = requireFlag(flags, 'entry');
-  const root = dirname(resolve(manifestPath));
+  const root = realpathSync.native(dirname(resolve(manifestPath)));
   /** @type {Array<{ path: string, bytes: Uint8Array }>} */
   const artifacts = [];
   for (const filePath of [entryPath, ...(flags.get('artifact') ?? [])]) {
-    const relativePath = relative(root, resolve(filePath));
-    if (relativePath.length === 0 || relativePath.startsWith('..') || isAbsolute(relativePath)) {
+    const candidate = resolve(filePath);
+    const stat = lstatSync(candidate);
+    if (stat.isSymbolicLink()) {
+      throw new Error(`artifact must not be a symlink: ${filePath}`);
+    }
+    if (!stat.isFile()) {
+      throw new Error(`artifact must be a regular file: ${filePath}`);
+    }
+    // Containment is checked against the fully resolved realpath, so a symlinked
+    // parent directory cannot smuggle an artifact in from outside the root.
+    const resolved = realpathSync.native(candidate);
+    const relativePath = relative(root, resolved);
+    if (
+      relativePath.length === 0 ||
+      relativePath === '..' ||
+      relativePath.startsWith(`..${sep}`) ||
+      isAbsolute(relativePath)
+    ) {
       throw new Error(`artifact must be inside the manifest root: ${filePath}`);
     }
-    const entryBytes = new Uint8Array(readFileSync(filePath));
-    artifacts.push({ path: relativePath.split(sep).join('/'), bytes: entryBytes });
+    const bytes = new Uint8Array(readFileSync(resolved));
+    artifacts.push({ path: relativePath.split(sep).join('/'), bytes });
   }
   return {
     manifestText: readFileSync(manifestPath, 'utf8'),
-    entryBytes: new Uint8Array(readFileSync(entryPath)),
+    entryBytes: artifacts[0].bytes,
     artifacts,
   };
 }

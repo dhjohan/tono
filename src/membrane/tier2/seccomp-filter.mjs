@@ -270,7 +270,7 @@ export function buildLinuxSeccompFilter(syscalls = LINUX_X86_64_SYSCALL_ALLOWLIS
     program.push(instruction(JUMP_IF_EQ, 0, 3, CLONE_SYSCALL));
     program.push(instruction(LOAD_ARG0_LOW, 0, 0, SECCOMP_DATA_ARG0_LOW_OFFSET));
     program.push(instruction(AND_WITH, 0, 0, CLONE_NAMESPACE_FLAGS));
-    program.push(instruction(JUMP_IF_EQ, allowIndex - (position + 4), 0, 0));
+    program.push(instruction(JUMP_IF_EQ, allowIndex - (position + 4), 1, 0));
   }
   // clone3 always reports ENOSYS so glibc falls back to the filtered clone
   // path; its pointer-based flags are never admitted directly.

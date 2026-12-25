@@ -135,6 +135,7 @@ export const LINUX_BWRAP_PROFILE = buildSandboxProfile(
     'src/membrane/tier2/linux-cgroup.mjs',
     'src/membrane/tier2/seccomp-filter.mjs',
     'src/membrane/tier2/launch-root.mjs',
+    'src/membrane/tier2/child-process.mjs',
   ],
 );
 
@@ -153,6 +154,10 @@ export const WINDOWS_APPCONTAINER_PROFILE = buildSandboxProfile(
     'runtime/tier2-appcontainer/Cargo.lock',
     'src/membrane/tier2/windows-appcontainer.mjs',
     'src/membrane/tier2/launch-root.mjs',
+    'src/membrane/tier2/child-process.mjs',
+    'src/membrane/tier2/launcher-pin.mjs',
+    'runtime/tier2-appcontainer/launcher.sha256.json',
+    '.cargo/config.toml',
   ],
 );
 
