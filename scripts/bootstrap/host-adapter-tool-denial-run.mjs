@@ -21,6 +21,7 @@ import { fileURLToPath } from 'node:url';
 
 import { buildMinimalEnvironment } from '../../src/bootstrap/environment.mjs';
 import { createProtectedPlan, startProtectedPi } from '../../src/bootstrap/membrane-pi.mjs';
+import { readExpectedAdapterDigest } from '../../src/bootstrap/adapter-digest.mjs';
 import { createRunId } from '../../src/bootstrap/trace.mjs';
 import { MODEL_ID, PROVIDER_ID } from '../../fixtures/host-adapter/faux-ids.mjs';
 import { policyPackBackendOptions, selectHostEvidenceBackend } from './host-adapter-backend.mjs';
@@ -199,7 +200,7 @@ async function main() {
     'host-adapter',
     isCollision ? 'pi-collision-adapter-bundle.sha256' : 'pi-test-adapter-bundle.sha256',
   );
-  const adapterDigest = readFileSync(adapterDigestPath, 'utf8').trim();
+  const adapterDigest = readExpectedAdapterDigest(adapterDigestPath);
   const adapterBundleDigest = readFileSync(adapterBundleDigestPath, 'utf8').trim();
   const backend = selectHostEvidenceBackend();
   const runId = createRunId();

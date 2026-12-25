@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { isAbsolute, join, parse, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { parseStrictJson } from '../membrane/json/strict-json.mjs';
 import { loadPolicyPack } from '../membrane/host/policy-pack.mjs';
 import { verifyAdapterBundle } from './adapter-bundle.mjs';
 import { fail } from './bootstrap-error.mjs';
@@ -124,10 +125,11 @@ function assertAbsolutePath(value, field) {
 
 /**
  * @param {string} filePath
+ * @param {'manifest' | 'lockfile'} stage
  * @returns {unknown}
  */
-function readJson(filePath) {
-  return JSON.parse(readFileSync(filePath, 'utf8'));
+function readJson(filePath, stage) {
+  return parseStrictJson(readFileSync(filePath, 'utf8'), stage);
 }
 
 /**
@@ -139,10 +141,10 @@ function assertHostInstallation(expectedHostVersion) {
   }
 
   const installed = /** @type {{ name?: string, version?: string }} */ (
-    readJson(hostPackageJsonPath)
+    readJson(hostPackageJsonPath, 'manifest')
   );
   const lock = /** @type {{ packages?: Record<string, { version?: string }> }} */ (
-    readJson(hostPackageLockPath)
+    readJson(hostPackageLockPath, 'lockfile')
   );
   const lockedHost = lock.packages?.['node_modules/@earendil-works/pi-coding-agent'];
 

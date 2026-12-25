@@ -1417,3 +1417,32 @@ test('getState reports frozen session data only', async () => {
   assert.deepEqual(state.committedRegistrations, []);
   assert.deepEqual(state.decisionIds, []);
 });
+
+test('console entries reject ANSI, bidi, and 8-bit C1 introducers, and file: URLs', () => {
+  const transport = createTransport(successResponse);
+  const session = createSession(transport);
+  /** @param {string} message */
+  const attempt = (message) =>
+    captureThrow(() =>
+      session.console({
+        level: 'info',
+        message,
+        pluginId: PLUGIN_ID,
+        instanceEpoch: INSTANCE_EPOCH,
+      }),
+    );
+  for (const message of [
+    'esc \u001b[31mred',
+    'csi \u009B31m',
+    'osc \u009D52;c;a2V5\u009C',
+    'dcs \u0090payload\u009C',
+    'bidi \u202Eevil\u202C',
+    'alm \u061Cisolated',
+    'zwsp \u200Bhidden',
+    'path file:///etc/passwd',
+    'path file:///C:/Users/PC/secret.txt',
+    'encoded path %2Fetc%2Fpasswd',
+  ]) {
+    assertSchemaErrorShape(attempt(message), 'E_SCHEMA_INVALID', 'sdk');
+  }
+});

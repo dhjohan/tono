@@ -15,6 +15,7 @@
 
 import { deepFreeze } from '../manifest/canonical-json.mjs';
 import { SchemaError, sdkFail, uiFail } from '../schema-error.mjs';
+import { hasUnsafeTextChars } from '../text-safety.mjs';
 import { wireDenial } from './errors.mjs';
 import {
   cloneSdkJsonValue,
@@ -68,32 +69,6 @@ const MAX_INPUT_DEPTH = 32;
 const MAX_INPUT_ARRAY_ITEMS = 256;
 const MAX_INPUT_VALUES = 2048;
 const MAX_INPUT_STRING_BYTES = 65536;
-// Explicit defense-in-depth set on top of the Unicode property check below:
-// it additionally rejects U+2028/U+2029 (line/paragraph separators, which are
-// not default-ignorable) and pins the historical boundary against runtime
-// table drift.
-const BIDI_OR_INVISIBLE_CODE_POINTS = new Set([
-  0x00ad, 0x034f, 0x180e, 0x200b, 0x200c, 0x200d, 0x200e, 0x200f, 0x2028, 0x2029, 0x2060, 0x2061,
-  0x2062, 0x2063, 0x2064, 0x206a, 0x206b, 0x206c, 0x206d, 0x206e, 0x206f, 0xfeff,
-]);
-
-// Unicode's Default_Ignorable_Code_Point property (the runtime's current
-// Unicode tables): the complete default-ignorable direction/format control
-// set, including U+061C ARABIC LETTER MARK and the invisible format, tag, and
-// musical controls used for text spoofing. Ordinary whitespace is not
-// default-ignorable and stays admissible.
-const DEFAULT_IGNORABLE_TEXT = /\p{Default_Ignorable_Code_Point}/u;
-
-/**
- * @param {number} codePoint
- * @returns {boolean}
- */
-function isBidiControl(codePoint) {
-  return (
-    (codePoint >= 0x202a && codePoint <= 0x202e) || (codePoint >= 0x2066 && codePoint <= 0x2069)
-  );
-}
-
 /**
  * Validate text that may reach a terminal or an interpolated label. C0/C1
  * controls include ESC, OSC, and DCS; explicit bidi controls and invisible
@@ -106,28 +81,12 @@ function isBidiControl(codePoint) {
  * @param {UiFrameFail} fail
  */
 function assertSafeUiText(text, field, fail) {
-  if (DEFAULT_IGNORABLE_TEXT.test(text)) {
+  if (hasUnsafeTextChars(text)) {
     throw fail(
       field,
       'must not contain control, escape, bidi, or invisible-formatting characters',
       text,
     );
-  }
-  for (const character of text) {
-    const codePoint = character.codePointAt(0);
-    if (
-      codePoint === undefined ||
-      codePoint <= 0x1f ||
-      (codePoint >= 0x7f && codePoint <= 0x9f) ||
-      isBidiControl(codePoint) ||
-      BIDI_OR_INVISIBLE_CODE_POINTS.has(codePoint)
-    ) {
-      throw fail(
-        field,
-        'must not contain control, escape, bidi, or invisible-formatting characters',
-        text,
-      );
-    }
   }
 }
 

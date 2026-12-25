@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { closeSync, mkdirSync, openSync, readFileSync, writeSync } from 'node:fs';
 import { dirname, isAbsolute } from 'node:path';
 
+import { parseStrictJson } from '../membrane/json/strict-json.mjs';
+
 /**
  * @typedef {'host_spawn' | 'canary_import' | 'canary_factory' | 'plugin_mount' | 'adapter_import' | 'membrane_ready' | 'adapter_dispose'} TraceEventType
  * @typedef {'pi' | 'dsh'} Host
@@ -260,10 +262,14 @@ export function readTraceRecords(filePath) {
   if (raw.trim().length === 0) {
     return [];
   }
-  return raw
-    .trim()
-    .split('\n')
-    .map((line) => validateTraceEvent(JSON.parse(line)));
+  return (
+    raw
+      .trim()
+      .split('\n')
+      // Trace JSONL is a strict wire format: duplicate keys are rejected rather
+      // than silently last-wins.
+      .map((line) => validateTraceEvent(parseStrictJson(line, 'rpc')))
+  );
 }
 
 /**

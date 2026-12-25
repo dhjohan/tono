@@ -68,3 +68,25 @@ test('rejects Windows absolute paths and UNC paths', () => {
     assertSchemaFail(() => sanitizeDiagnosticMessage(message));
   }
 });
+
+test('rejects file: URLs naming host paths', () => {
+  for (const message of [
+    'failed at file:///etc/passwd',
+    'failed at file:///C:/Users/PC/secret.txt',
+    'failed at FILE:///etc/passwd',
+    'failed at file:///c%3a/Users/PC/secret.txt',
+    'failed at file://server/share/trace.jsonl',
+    'failed at file:/etc/passwd',
+    'failed at path=%2Fetc%2Fpasswd',
+    'failed at note=file%3a%2f%2fetc%2fpasswd',
+  ]) {
+    assertSchemaFail(() => sanitizeDiagnosticMessage(message));
+  }
+});
+
+test('accepts non-file URL schemes', () => {
+  assert.equal(
+    sanitizeDiagnosticMessage('see https://example.com/docs/capability'),
+    'see https://example.com/docs/capability',
+  );
+});

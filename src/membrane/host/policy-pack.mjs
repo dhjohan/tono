@@ -8,7 +8,8 @@
  * registration; it is admission analysis for the Phase F host adapter.
  */
 
-import { createHash } from 'node:crypto';
+import { Buffer } from 'node:buffer';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 
@@ -23,6 +24,10 @@ const INPUT_KEYS = new Set(['manifestText', 'lockfileText', 'entryBytes', 'expec
 const PATH_INPUT_KEYS = new Set(['manifestPath', 'lockPath', 'entryPath', 'expectedPolicyDigest']);
 const SHA256_PATTERN = /^[0-9a-f]{64}$/;
 const MAX_ENTRY_BYTES = 16 * 1024 * 1024;
+
+/** Verified entry bytes kept per pack, so callers never re-read the entry path. */
+/** @type {WeakMap<object, Uint8Array>} */
+const packEntryBytes = new WeakMap();
 
 /**
  * @typedef {Object} PolicyPack
@@ -200,7 +205,7 @@ export function createPolicyPack(input) {
     );
   }
 
-  return /** @type {PolicyPack} */ (
+  const pack = /** @type {PolicyPack} */ (
     deepFreeze({
       pluginId,
       version,
@@ -215,6 +220,10 @@ export function createPolicyPack(input) {
       policyDigest,
     })
   );
+  // Retain the exact audited bytes so loading the adapter never re-reads the
+  // entry path; a re-read would be a TOCTOU window.
+  packEntryBytes.set(pack, new Uint8Array(input.entryBytes));
+  return pack;
 }
 
 /**
@@ -268,6 +277,25 @@ export function loadPolicyPack(input) {
 }
 
 /**
+ * Return a copy of the exact entry bytes that back an admitted policy pack, so
+ * the adapter never re-reads the entry path after admission. Fails closed on a
+ * pack that did not come from this module.
+ *
+ * @param {PolicyPack} pack
+ * @returns {Uint8Array}
+ */
+export function readVerifiedPolicyEntryBytes(pack) {
+  if (!isPlainRecord(pack)) {
+    throw policyFail('policy pack', 'must be an admitted pack from this module', pack);
+  }
+  const bytes = packEntryBytes.get(/** @type {PolicyPack} */ (pack));
+  if (bytes === undefined) {
+    throw policyFail('policy pack', 'must be an admitted pack from this module', 'unknown pack');
+  }
+  return bytes.slice();
+}
+
+/**
  * Verify the adapter's own bytes against the wrapper-owned adapter digest.
  *
  * @param {{ adapterBytes: Uint8Array, expectedAdapterDigest: string }} input
@@ -281,13 +309,17 @@ export function verifyAdapterDigest(input) {
     input.expectedAdapterDigest,
     'adapter digest expectedAdapterDigest',
   );
-  const adapterDigest = createHash('sha256').update(input.adapterBytes).digest('hex');
-  if (adapterDigest !== expectedAdapterDigest) {
+  const adapterDigest = createHash('sha256').update(input.adapterBytes).digest();
+  const expectedBytes = Buffer.from(expectedAdapterDigest, 'hex');
+  if (
+    adapterDigest.length !== expectedBytes.length ||
+    !timingSafeEqual(adapterDigest, expectedBytes)
+  ) {
     throw policyFail(
       'adapter digest',
       `must equal the wrapper-owned adapter digest ${expectedAdapterDigest}`,
-      adapterDigest,
+      adapterDigest.toString('hex'),
     );
   }
-  return adapterDigest;
+  return adapterDigest.toString('hex');
 }

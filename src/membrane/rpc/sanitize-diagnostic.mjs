@@ -1,11 +1,11 @@
 import { schemaFail } from '../schema-error.mjs';
+import { containsAbsolutePath } from '../text-safety.mjs';
 
 /**
  * @typedef {unknown} SanitizerInput
  */
 
 const MAX_MESSAGE_LENGTH = 256;
-const LEADING_PUNCTUATION = new Set(['"', "'", '(', '[', '{', '`', ',', ':', '=', '<']);
 
 /**
  * Fail closed with a structured `E_SCHEMA_INVALID` at stage `rpc`.
@@ -16,89 +16,6 @@ const LEADING_PUNCTUATION = new Set(['"', "'", '(', '[', '{', '`', ',', ':', '='
  */
 function fail(expected, actual) {
   throw schemaFail('rpc', 'error message', expected, actual);
-}
-
-/**
- * Remove leading punctuation so quoted diagnostic paths are still detected.
- *
- * @param {string} token
- * @returns {string}
- */
-function stripLeadingPunctuation(token) {
-  let index = 0;
-  while (index < token.length && LEADING_PUNCTUATION.has(token[index])) {
-    index += 1;
-  }
-  return token.slice(index);
-}
-
-/**
- * @param {string} token
- * @returns {boolean}
- */
-function isPosixAbsolutePath(token) {
-  const candidate = stripLeadingPunctuation(token);
-  return candidate.length > 1 && candidate.startsWith('/');
-}
-
-/**
- * @param {string} token
- * @returns {boolean}
- */
-function isUncPath(token) {
-  const candidate = stripLeadingPunctuation(token);
-  return candidate.startsWith('\\\\') && candidate.length > 2;
-}
-
-/**
- * @param {string} token
- * @returns {boolean}
- */
-function isWindowsAbsolutePath(token) {
-  const candidate = stripLeadingPunctuation(token);
-  if (candidate.length < 4) {
-    return false;
-  }
-  const driveLetter = candidate[0];
-  const isDriveLetter =
-    (driveLetter >= 'A' && driveLetter <= 'Z') || (driveLetter >= 'a' && driveLetter <= 'z');
-  if (!isDriveLetter || candidate[1] !== ':') {
-    return false;
-  }
-  const separator = candidate[2];
-  return separator === '\\' || separator === '/';
-}
-
-/**
- * @param {string} value
- * @returns {boolean}
- */
-function containsAbsolutePath(value) {
-  for (const rawToken of value.split(/\s+/)) {
-    /** @type {string[]} */
-    const candidates = [rawToken];
-    for (let index = 0; index < rawToken.length; index += 1) {
-      const delimiter = rawToken[index];
-      if (delimiter !== '=' && delimiter !== ':') {
-        continue;
-      }
-      if (
-        delimiter === ':' &&
-        /^[A-Za-z][A-Za-z0-9+.-]*$/.test(rawToken.slice(0, index)) &&
-        rawToken.startsWith('://', index)
-      ) {
-        continue;
-      }
-      candidates.push(rawToken.slice(index + 1));
-    }
-    for (const candidate of candidates) {
-      const token = stripLeadingPunctuation(candidate);
-      if (isPosixAbsolutePath(token) || isWindowsAbsolutePath(token) || isUncPath(token)) {
-        return true;
-      }
-    }
-  }
-  return false;
 }
 
 /**
