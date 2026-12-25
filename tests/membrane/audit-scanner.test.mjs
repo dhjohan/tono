@@ -332,6 +332,42 @@ test('require with a non-plain-string argument fails closed', () => {
   assert.deepEqual(signalsIn('globalThis.require(u);'), ['SA-IMPORT-BUILTIN']);
 });
 
+test('require optional calls and call/apply indirection fail closed', () => {
+  // An optional call is the same invocation as a direct call.
+  assert.deepEqual(signalsIn('require?.(name);'), ['SA-IMPORT-BUILTIN']);
+  assert.deepEqual(signalsIn('require?.("./local.mjs");'), []);
+  // `.call` / `.apply` hide the specifier behind the invocation methods.
+  assert.deepEqual(signalsIn('require.call(null, name);'), ['SA-IMPORT-BUILTIN']);
+  assert.deepEqual(signalsIn('require.apply(null, [name]);'), ['SA-IMPORT-BUILTIN']);
+  assert.deepEqual(signalsIn('require?.call(null, name);'), ['SA-IMPORT-BUILTIN']);
+  assert.deepEqual(signalsIn('require?.apply(null, [name]);'), ['SA-IMPORT-BUILTIN']);
+  // Computed `call` / `apply` members, direct and optional, string and template.
+  assert.deepEqual(signalsIn('require["call"](null, name);'), ['SA-IMPORT-BUILTIN']);
+  assert.deepEqual(signalsIn("require['apply'](null, [name]);"), ['SA-IMPORT-BUILTIN']);
+  assert.deepEqual(signalsIn('require[`call`](null, name);'), ['SA-IMPORT-BUILTIN']);
+  assert.deepEqual(signalsIn('require?.["call"](null, name);'), ['SA-IMPORT-BUILTIN']);
+  // Inert member reads and non-invoking members stay silent.
+  assert.deepEqual(signalsIn('require.resolve(name);'), []);
+  assert.deepEqual(signalsIn('require["resolve"](name);'), []);
+  assert.deepEqual(signalsIn('require.cache;'), []);
+  assert.deepEqual(signalsIn('require?.name;'), []);
+  // A dynamic computed member is not decoded, so it is not guessed.
+  assert.deepEqual(signalsIn('require[name](x);'), []);
+});
+
+test('a direct alias of require is invoked like require itself', () => {
+  assert.deepEqual(signalsIn('const r = require; r(name);'), ['SA-IMPORT-BUILTIN']);
+  assert.deepEqual(signalsIn('let r = require; r(name);'), ['SA-IMPORT-BUILTIN']);
+  assert.deepEqual(signalsIn('r = require; r(name);'), ['SA-IMPORT-BUILTIN']);
+  assert.deepEqual(signalsIn('const r = require; r.call(null, name);'), ['SA-IMPORT-BUILTIN']);
+  // A plain string argument through the alias is still acceptable.
+  assert.deepEqual(signalsIn('const r = require; r("./local.mjs");'), []);
+  // A property read of require is not a bare reference, so no alias is created.
+  assert.deepEqual(signalsIn('const r = require.resolve; r(name);'), []);
+  // A dot-preceded name is a property access, never the alias binding.
+  assert.deepEqual(signalsIn('const r = require; obj.r(name);'), []);
+});
+
 test('Function is flagged with or without new, bare or global-aliased', () => {
   assert.deepEqual(signalsIn('const f = Function("return 1");'), ['SA-DYNAMIC-EVAL']);
   assert.deepEqual(signalsIn('const f = globalThis.Function("return 1");'), ['SA-DYNAMIC-EVAL']);

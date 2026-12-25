@@ -90,6 +90,11 @@ path). Raw source dumps are not findings and are not recorded.
 
 Global-alias access is class membership for direct, optional, and computed forms. Ordinary
 client or object property access remains silent.
+A `require` reference is class membership for a direct call, an optional call, `.call` or
+`.apply` indirection, a statically known computed `call`/`apply` member, and a direct
+identifier alias of `require`. Only a plain non-`node:` string-literal argument and inert
+property reads remain silent; a `require` reference passed around as a value (for example
+`Reflect.apply(require, …)`) is not resolvable by a token scanner and stays silent.
 Severity `block` means the audit run fails closed. There is no `warn` severity in
 `membrane.v1`: a warning that does not block is indistinguishable from a miss.
 

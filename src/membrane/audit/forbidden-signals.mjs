@@ -150,6 +150,44 @@ function stringValue(token) {
 }
 
 /**
+ * Decode the static member name of a computed-access property token: a string
+ * literal or an interpolation-free template literal. Returns null for anything
+ * else (a dynamic expression or a missing token), which is never guessed.
+ *
+ * @param {ScanToken | null} token
+ * @returns {string | null}
+ */
+function staticMemberName(token) {
+  if (token === null) {
+    return null;
+  }
+  if (token.type === 'string') {
+    return stringValue(token);
+  }
+  // An interpolation-free template literal decodes to a plain member name; a
+  // multi-chunk template with expressions is not statically known.
+  if (
+    token.type === 'template-chunk' &&
+    token.value.length >= 2 &&
+    token.value.startsWith('`') &&
+    token.value.endsWith('`')
+  ) {
+    return stringValue(token);
+  }
+  return null;
+}
+
+/**
+ * True when the token is an opening-parenthesis punctuation token.
+ *
+ * @param {ScanToken | null} token
+ * @returns {boolean}
+ */
+function isCallToken(token) {
+  return token !== null && token.type === 'punct' && token.value === '(';
+}
+
+/**
  * @param {string} id
  * @param {ScanToken} token
  * @param {string} evidenceLine
@@ -191,6 +229,32 @@ export function detectForbiddenSignals(tokens, sourceLines) {
   // Comments are lexical separators, never grammatical adjacency. Detection
   // therefore runs over significant tokens while retaining original positions.
   const significantTokens = tokens.filter((token) => token.type !== 'comment');
+
+  // Collect identifiers that are directly assigned a bare `require` reference
+  // (`const r = require`, `r = require`), so a later call through the alias is
+  // flagged like a direct `require` call. This is a bounded single-assignment
+  // heuristic: it does not track reassignment, scope, or `require` reaching a
+  // variable as a property value (for example `Reflect.apply(require, ...)`),
+  // which a token scanner cannot resolve without data-flow analysis.
+  const requireAliases = new Set();
+  for (let cursor = 1; cursor + 1 < significantTokens.length; cursor += 1) {
+    const equals = significantTokens[cursor];
+    if (equals.type !== 'punct' || equals.value !== '=') {
+      continue;
+    }
+    const target = significantTokens[cursor - 1];
+    const source = significantTokens[cursor + 1];
+    const afterSource = significantTokens[cursor + 2];
+    if (
+      target.type === 'identifier' &&
+      source.type === 'identifier' &&
+      source.value === 'require' &&
+      // `require.resolve` and friends are property reads, not a bare reference.
+      !(afterSource !== undefined && afterSource.type === 'punct' && afterSource.value === '.')
+    ) {
+      requireAliases.add(target.value);
+    }
+  }
 
   /**
    * @param {number} index
@@ -381,6 +445,84 @@ export function detectForbiddenSignals(tokens, sourceLines) {
       return GLOBAL_PROPERTY_FINDING_IDS.get(property) ?? null;
     }
 
+    /**
+     * True when the current identifier — a `require` reference or a known direct
+     * alias of it — is invoked in a form whose module specifier is not statically
+     * a plain non-`node:` string literal, or through `.call`/`.apply` indirection
+     * that hides the specifier. A plain `require("./local")` call and an inert
+     * property access are not flagged.
+     *
+     * @returns {boolean}
+     */
+    function requireReferenceObscured() {
+      // An inert property access on a non-global receiver (`obj.require`) is not a
+      // sandbox escape; a global-object receiver (`globalThis.require`) still is.
+      if (precededByDot() && !aliasedFromGlobal()) {
+        return false;
+      }
+      let cursor = index + 1;
+      let optional = false;
+      const question = at(cursor);
+      if (question !== null && question.type === 'punct' && question.value === '?') {
+        const dot = at(cursor + 1);
+        if (dot !== null && dot.type === 'punct' && dot.value === '.') {
+          optional = true;
+          cursor += 2;
+        }
+      }
+      const access = at(cursor);
+      if (access === null) {
+        return false;
+      }
+      // Direct or optional call: `require(` / `require?.(`. Only a plain string
+      // argument is acceptable; a `node:` string is already caught by the string
+      // scan, and a template or expression argument can resolve to a builtin.
+      if (access.type === 'punct' && access.value === '(') {
+        const argument = at(cursor + 1);
+        return !(argument !== null && argument.type === 'string');
+      }
+      // Non-optional member access `.call` / `.apply` immediately invoked: the
+      // specifier travels through the function-invocation methods, so it is not a
+      // plain literal argument.
+      if (access.type === 'punct' && access.value === '.') {
+        const member = at(cursor + 1);
+        return (
+          member !== null &&
+          member.type === 'identifier' &&
+          (member.value === 'call' || member.value === 'apply') &&
+          isCallToken(at(cursor + 2))
+        );
+      }
+      // Computed `["call"]` / `["apply"]` immediately invoked, direct or optional,
+      // with a statically known member name. A dynamic computed member is not
+      // decoded and stays silent.
+      if (access.type === 'punct' && access.value === '[') {
+        const close = at(cursor + 2);
+        if (close === null || close.type !== 'punct' || close.value !== ']') {
+          return false;
+        }
+        if (!isCallToken(at(cursor + 3))) {
+          return false;
+        }
+        const name = staticMemberName(at(cursor + 1));
+        return name === 'call' || name === 'apply';
+      }
+      // Optional member access `?.call` / `?.apply` immediately invoked.
+      if (optional && access.type === 'identifier') {
+        return (access.value === 'call' || access.value === 'apply') && isCallToken(at(cursor + 1));
+      }
+      return false;
+    }
+
+    // A direct alias of `require` (`const r = require`) is invoked like require
+    // itself, but only when used as a free variable: a dot-preceded name is a
+    // property access, never the alias binding. This adds a finding without
+    // skipping the ordinary checks below, so an alias that also shadows a
+    // forbidden global name is still classified there (fail-closed).
+    if (requireAliases.has(token.value) && !precededByDot() && requireReferenceObscured()) {
+      findings.push(finding('SA-IMPORT-BUILTIN', token, evidenceLine));
+    }
+
     const globalPropertyFinding = computedGlobalPropertyFinding(index);
     if (globalPropertyFinding !== null) {
       findings.push(finding(globalPropertyFinding, token, evidenceLine));
@@ -439,18 +581,13 @@ export function detectForbiddenSignals(tokens, sourceLines) {
         // `obj.require(...)` on a non-global receiver is not the sandbox
         // escape. Anything other than a plain non-`node:` string literal is
         // fail-closed: only a plain local string is accepted — `node:` strings
-        // are already caught by the string scan, and a template or computed
-        // argument can resolve to a builtin at evaluation time.
-        if (precededByDot() && !aliasedFromGlobal()) {
-          break;
+        // are already caught by the string scan, and a template, computed, or
+        // `.call`/`.apply`-obscured argument can resolve to a builtin at
+        // evaluation time. Optional calls (`require?.(x)`) are the same invocation
+        // as `require(x)` and are covered by the same rule.
+        if (requireReferenceObscured()) {
+          findings.push(finding('SA-IMPORT-BUILTIN', token, evidenceLine));
         }
-        if (next === null || next.type !== 'punct' || next.value !== '(') {
-          break;
-        }
-        if (afterNext !== null && afterNext.type === 'string') {
-          break;
-        }
-        findings.push(finding('SA-IMPORT-BUILTIN', token, evidenceLine));
         break;
       }
       case 'fetch':
