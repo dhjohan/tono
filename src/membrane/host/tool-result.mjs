@@ -62,6 +62,13 @@ export function scrubText(text) {
  * already be plain JSON (as produced by a round-trip through JSON), so no guest
  * capability survives this function.
  *
+ * The rebuilt object has a null prototype: a scrubbed `__proto__` key then stays an
+ * ordinary own property instead of invoking the prototype setter (which would drop
+ * the key and mutate nothing else), and a key that collides with another key after
+ * scrubbing is rejected instead of silently overwriting its predecessor. Both are
+ * fail-closed: a guest must not be able to hide, replace, or collide result keys by
+ * smuggling invisible or control characters into them.
+ *
  * @param {unknown} value
  * @returns {unknown}
  */
@@ -74,9 +81,17 @@ function scrubJsonValue(value) {
   }
   if (value !== null && typeof value === 'object') {
     /** @type {Record<string, unknown>} */
-    const out = {};
+    const out = /** @type {Record<string, unknown>} */ (Object.create(null));
     for (const [key, child] of Object.entries(value)) {
-      out[scrubText(key)] = scrubJsonValue(child);
+      const scrubbedKey = scrubText(key);
+      if (Object.prototype.hasOwnProperty.call(out, scrubbedKey)) {
+        throw policyFail(
+          'tool result object keys',
+          'must remain distinct after scrubbing',
+          scrubbedKey,
+        );
+      }
+      out[scrubbedKey] = scrubJsonValue(child);
     }
     return out;
   }
