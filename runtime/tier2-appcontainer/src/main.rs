@@ -1125,6 +1125,11 @@ fn validate_control_file(raw: &str) -> Result<String, String> {
     if raw.matches(':').count() > 1 {
         return Err("--control-file must not contain ADS syntax".to_owned());
     }
+    for segment in raw.split(['/', '\\']) {
+        if segment == "." || segment == ".." {
+            return Err("--control-file must not contain . or .. components".to_owned());
+        }
+    }
     Ok(raw.to_owned())
 }
 
@@ -2700,7 +2705,12 @@ mod tests {
         assert!(validate_control_file("").is_err());
         assert!(validate_control_file("relative\\path.json").is_err());
         assert!(validate_control_file("C:\\\\tmp\\bad:stream.json").is_err());
+        assert!(validate_control_file("C:\\..\\evil.json").is_err());
+        assert!(validate_control_file("C:\\tmp\\a\\..\\..\\b.json").is_err());
+        assert!(validate_control_file("C:\\tmp\\.\\ok.json").is_err());
+        assert!(validate_control_file("C:/tmp/../evil.json").is_err());
         assert!(validate_control_file("C:\\\\ok\\path.json").is_ok());
+        assert!(validate_control_file("C:\\ok\\subdir\\..\\ok.json").is_err());
     }
 
     #[test]
