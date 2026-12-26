@@ -135,7 +135,7 @@ confinement, production deployment, or any host support claim. The remaining Pha
 host-adapter runtime rows and adversarial matrix remain `not-run` except for the scoped
 cases recorded below.
 
-## Phase F host-adapter cases — startup/tool/result-bound/env-probe/reload/crash/tool-denial implemented, remaining adversarial cases not-run
+## Phase F host-adapter cases - startup/tool/result-bound/env-probe/hook-mutation/reload/crash/tool-denial implemented, remaining adversarial cases not-run
 
 The Phase F host-adapter contract is frozen in `docs/host-adapter-spec.md`. A real pi adapter
 and policy pack now exist under `src/membrane/host/` and `fixtures/host-adapter/`, and
@@ -270,6 +270,28 @@ environment-probe path only; it does not prove general environment isolation, ra
 sanitization (`MI-ENV-002`), hooks, UI, rate limiting, network behavior, or general guest
 cleanup.
 
+`PI-HOST-ADAPTER-HOOK-MUTATION` passes via
+`node scripts/bootstrap/host-adapter-hook-mutation-run.mjs` on the same retained targets and
+backends. A public faux provider emits one model-issued call to an approved guest tool; the
+guest subscribes to the bridgeable `tool_call` hook, registers the target tool, and publishes
+an explicit `{ mutation: ... }` intent back through `event.publish`. The host ignores the
+mutation, journals a durable `hooks.mutate tool_call` denial, and records an additive
+`host_hook_denied` evidence event; the guest echo of the delivered command must be the
+original, proving the ignored intent never reached tool arguments. The evaluator requires the
+original command in the transcript result, exactly one denial with scope
+`hooks.mutate tool_call` and code `E_CAP_DENIED`, the denial decision ID journaled at
+disposal, the complete adapter lifecycle trace, and graceful host exit; its negative controls
+cover a mutated command, extra results, missing/misplaced/wrong-scope/wrong-code denials, a
+denial not journaled at disposal, a foreign plugin ID, incomplete trace lifecycle, and
+non-graceful exit. From implementation head
+`ed85a964fc30b8d208bba2bf96a1c52bee606977` on the same retained targets/backends: Windows
+QuickJS `PI-HOST-ADAPTER-HOOK-MUTATION-f8f616cb`, Windows Wasmtime
+`PI-HOST-ADAPTER-HOOK-MUTATION-8eede7c4`, Ubuntu CI QuickJS
+`PI-HOST-ADAPTER-HOOK-MUTATION-bc52dfd6`, and Ubuntu CI Wasmtime
+`PI-HOST-ADAPTER-HOOK-MUTATION-86f28096`. This fixture-scoped case proves the exercised
+`tool_call` mutation-ignored boundary only; it does not prove other hook types, forged
+senders (`MI-HOOK-002`), UI, rate limiting, network, or general guest cleanup.
+
 The code-audit remediation reran every case above on the retained targets from implementation head
 `74997d1f196f57bc39e8855717839b748c8882c2`. The current startup, tool-call, reload, crash, and
 tool-denial records are:
@@ -311,7 +333,6 @@ network, or remaining environment-diagnostic traffic through the protected pi la
 MI-ENV-002
 MI-NET-001
 MI-NET-002
-MI-HOOK-001
 MI-HOOK-002
 MI-UI-001
 MI-UI-002

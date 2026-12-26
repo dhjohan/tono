@@ -118,6 +118,15 @@ on the retained CI runners (Ubuntu `PI-HOST-ADAPTER-ENV-PROBE-10149fe8`, Windows
 `PI-HOST-ADAPTER-ENV-PROBE-dd99adf0`); these additional results do not replace the retained
 Node.js `22.19.0` matrix.
 
+`PI-HOST-ADAPTER-HOOK-MUTATION` evidence from implementation head
+`ed85a964fc30b8d208bba2bf96a1c52bee606977` on the same retained targets/backends: Windows QuickJS
+`PI-HOST-ADAPTER-HOOK-MUTATION-f8f616cb`, Windows Wasmtime
+`PI-HOST-ADAPTER-HOOK-MUTATION-8eede7c4`, Ubuntu CI QuickJS
+`PI-HOST-ADAPTER-HOOK-MUTATION-bc52dfd6`, and Ubuntu CI Wasmtime
+`PI-HOST-ADAPTER-HOOK-MUTATION-86f28096`. This fixture-scoped case proves the exercised
+`tool_call` mutation-ignored boundary only; it does not prove other hook types, forged
+senders (`MI-HOOK-002`), UI, rate limiting, network, or general guest cleanup.
+
 ## 1. Purpose and boundary
 
 Phase F is the first host-adapter phase. It connects the already-tested kernel harness and
@@ -485,6 +494,7 @@ which passes on both retained targets and is recorded in `docs/bootstrap-verific
 | `PI-HOST-ADAPTER-TOOL-COLLISION`   | Sibling-owned pi `kernel_echo` denied with `E_TOOL_OWNERSHIP`; zero adapter registrations, no readiness, clean disposal (host-adapter scope of `MI-TOOL-001`)                                                                                                                                                                                                                                                                                                                                                                                |
 | `PI-HOST-ADAPTER-RESULT-BOUND`     | Public faux-provider model-issued calls: hostile tool result sanitized before pi sees it (raw and parsed forbidden control/bidi/default-ignorable bytes absent, removed OSC URL absent, ordinary content preserved); scrubbed-key collision rejected with exact bounded host error text, `isError: true`, and `E_SCHEMA_INVALID`; exact final assistant text, complete adapter lifecycle trace, and graceful host exit (fixture-scoped only)                                                                                                 |
 | `PI-HOST-ADAPTER-ENV-PROBE`        | Public faux-provider model-issued call to approved `kernel_env_probe`: guest reports no forbidden globals or forbidden/Function-constructor types, `process.env` unreadable, guest Function constructor unable to reach host process and bound to guest global, denied `fs`/`secrets` capability requests returning `E_CAP_DENIED`, and expected bridge/handler types without returning environment values; exact bounded result shape, final assistant text, complete adapter lifecycle trace, and graceful host exit (fixture-scoped only) |
+| `PI-HOST-ADAPTER-HOOK-MUTATION`    | Public faux-provider model-issued call to an approved tool while the guest subscribes to the bridgeable `tool_call` hook and publishes an ignored `{ mutation: ... }` intent via `event.publish`; the host journals a durable `hooks.mutate tool_call` denial (`E_CAP_DENIED`) and records an additive `host_hook_denied` event, and the guest echo proves the original command reached the tool (fixture-scoped only)                                                                                                                       |
 | `PI-PROTECTED-001`                 | Managed pi launch, adapter identity/readiness, zero canary execution, host-controller policy digest bound, and the runtime cases below                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `PI-LIFECYCLE-RELOAD`              | Real adapter reload: old guest/tool state swept before new readiness                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `MI-TOOL-001`                      | Reserved/sibling/out-of-scope registration denied; approved tool invokes guest; zero unauthorized pi tools                                                                                                                                                                                                                                                                                                                                                                                                                                   |
@@ -517,6 +527,7 @@ a post-readiness model-issued invocation crash. `PI-HOST-ADAPTER-TOOL-DENIALS` a
 `PI-HOST-ADAPTER-TOOL-COLLISION` likewise pass on those targets/backends.
 `PI-HOST-ADAPTER-RESULT-BOUND` likewise passes on those targets/backends as of 2026-12-26.
 `PI-HOST-ADAPTER-ENV-PROBE` likewise passes on those targets/backends as of 2026-12-26.
+`PI-HOST-ADAPTER-HOOK-MUTATION` likewise passes on those targets/backends as of 2026-12-26.
 
 Node 24.9.0 and Windows CI results, if collected, are additional results and do not replace
 the exact retained target. DSH/Cordis requires separate direct baselines, isolated-home
