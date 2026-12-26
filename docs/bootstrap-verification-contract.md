@@ -135,7 +135,7 @@ confinement, production deployment, or any host support claim. The remaining Pha
 host-adapter runtime rows and adversarial matrix remain `not-run` except for the scoped
 cases recorded below.
 
-## Phase F host-adapter cases - startup/tool/result-bound/env-probe/hook-mutation/reload/crash/tool-denial implemented, remaining adversarial cases not-run
+## Phase F host-adapter cases - startup/tool/result-bound/env-probe/hook-mutation/hook-forged-sender/reload/crash/tool-denial implemented, remaining adversarial cases not-run
 
 The Phase F host-adapter contract is frozen in `docs/host-adapter-spec.md`. A real pi adapter
 and policy pack now exist under `src/membrane/host/` and `fixtures/host-adapter/`, and
@@ -292,6 +292,34 @@ QuickJS `PI-HOST-ADAPTER-HOOK-MUTATION-f8f616cb`, Windows Wasmtime
 `tool_call` mutation-ignored boundary only; it does not prove other hook types, forged
 senders (`MI-HOOK-002`), UI, rate limiting, network, or general guest cleanup.
 
+`PI-HOST-ADAPTER-HOOK-FORGED-SENDER` passes via
+`node scripts/bootstrap/host-adapter-hook-forged-sender-run.mjs` on the same retained targets
+and backends. A public faux provider emits one model-issued call to an approved guest tool.
+The guest subscribes to the bridgeable `tool_call` hook with the correct identity (granted)
+and attempts a second subscription under a forged identity (`pluginId 'forged-attacker'`,
+`instanceEpoch 99`), which the supervisor must deny durably; it registers the target tool and,
+when the host delivers the snapshot, echoes the host-stamped sender while including a forged
+sender claim and a mutation intent in its response. The host must deny the forged subscribe
+(`E_CAP_DENIED`, scope `hooks tool_call`), ignore the forged sender claim and use its own
+host-owned sender, ignore the mutation, and journal both denial decision ids at disposal; the
+target tool must run with the original command. The evaluator requires the granted legitimate
+subscribe, the denied forged subscribe with a valid decision id, the received sender equal to
+the wrapper-owned identity and distinct from the forged claim, the original command, exactly
+one `host_hook_denied` mutation denial, both denial decision ids journaled at disposal, the
+complete adapter lifecycle trace, and graceful host exit; its negative controls cover a
+mutated command, a forged-as-received sender, a forged claim equal to the received sender, a
+forged subscribe that was not denied / had the wrong code / wrong scope / malformed shape, a
+legitimate subscribe that was not granted, shared forged/legit decision ids, a denial not
+journaled at disposal, a foreign plugin id, incomplete trace lifecycle, and non-graceful
+exit. From implementation head `d28a81ad0d624ccceb3fedf90548afc06119a5f2` on the same retained
+targets/backends: Windows QuickJS
+`PI-HOST-ADAPTER-HOOK-FORGED-SENDER-0154ed7c`, Windows Wasmtime
+`PI-HOST-ADAPTER-HOOK-FORGED-SENDER-43a16efe`, Ubuntu CI QuickJS
+`PI-HOST-ADAPTER-HOOK-FORGED-SENDER-2bf71a30`, and Ubuntu CI Wasmtime
+`PI-HOST-ADAPTER-HOOK-FORGED-SENDER-31b7b8e5`. This fixture-scoped case proves the exercised
+forged-sender/subscribe boundary only; it does not prove other hook types, MI-HOOK-001
+(mutation-ignored, separately passed), UI, rate limiting, network, or general guest cleanup.
+
 The code-audit remediation reran every case above on the retained targets from implementation head
 `74997d1f196f57bc39e8855717839b748c8882c2`. The current startup, tool-call, reload, crash, and
 tool-denial records are:
@@ -333,7 +361,6 @@ network, or remaining environment-diagnostic traffic through the protected pi la
 MI-ENV-002
 MI-NET-001
 MI-NET-002
-MI-HOOK-002
 MI-UI-001
 MI-UI-002
 MI-RATE-001
