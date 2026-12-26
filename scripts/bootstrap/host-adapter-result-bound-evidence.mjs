@@ -26,6 +26,27 @@ const FINAL_TEXT = 'membrane result-bound complete';
 // Unicode default-ignorable characters. CR, LF, and TAB remain ordinary text.
 const INVISIBLE_TEXT = /\p{Default_Ignorable_Code_Point}/u;
 const REMOVED_OSC_URL = 'https://example.com';
+const URL_PATTERN = /https?:\/\/[^\s"'<>\\]+/gu;
+
+/**
+ * @param {string} text
+ * @returns {boolean}
+ */
+function retainsRemovedOscUrl(text) {
+  const expected = new URL(REMOVED_OSC_URL);
+  for (const match of text.matchAll(URL_PATTERN)) {
+    let candidate;
+    try {
+      candidate = new URL(match[0]);
+    } catch {
+      continue;
+    }
+    if (candidate.href === expected.href) {
+      return true;
+    }
+  }
+  return text.includes(']8;;');
+}
 
 /**
  * @param {string} text
@@ -113,7 +134,7 @@ function checkSanitizedResult(result, failures, index) {
   if (hasForbiddenText(result.text)) {
     failures.push(`sanitizing tool result ${index} contains a forbidden control or bidi byte`);
   }
-  if (result.text.includes(REMOVED_OSC_URL)) {
+  if (retainsRemovedOscUrl(result.text)) {
     failures.push(`sanitizing tool result ${index} retained the removed OSC URL`);
   }
   let parsed;
@@ -137,6 +158,9 @@ function checkSanitizedResult(result, failures, index) {
   }
   if (hasForbiddenText(record.text)) {
     failures.push(`parsed sanitizing result ${index} contains a forbidden control or bidi byte`);
+  }
+  if (retainsRemovedOscUrl(record.text)) {
+    failures.push(`parsed sanitizing result ${index} retained the removed OSC URL`);
   }
   for (const expected of ['red', 'c1', 'separator', 'tag', 'link', 'line-0', 'line-2000']) {
     if (!record.text.includes(expected)) {
