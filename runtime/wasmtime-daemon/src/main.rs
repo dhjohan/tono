@@ -156,12 +156,25 @@ fn fail(message: &str) -> ! {
     std::process::exit(1);
 }
 
+/// Serialize one newline-delimited protocol message. `serde_json` leaves U+2028
+/// and U+2029 unescaped, but JavaScript line readers (for example Node 24's
+/// `readline`) treat those code points as line terminators, so a guest string
+/// containing them would otherwise split one protocol line into two. Escaping
+/// them keeps each message on exactly one physical line without changing its
+/// decoded JSON value.
+fn serialize_protocol_message(message: &Value) -> Option<String> {
+    serde_json::to_string(message).ok().map(|text| {
+        text.replace('\u{2028}', "\\u2028")
+            .replace('\u{2029}', "\\u2029")
+    })
+}
+
 fn write_message(message: Value) {
-    let mut stdout = io::stdout().lock();
-    if serde_json::to_writer(&mut stdout, &message).is_err() {
+    let Some(serialized) = serialize_protocol_message(&message) else {
         std::process::exit(1);
-    }
-    if writeln!(stdout).is_err() || stdout.flush().is_err() {
+    };
+    let mut stdout = io::stdout().lock();
+    if writeln!(stdout, "{serialized}").is_err() || stdout.flush().is_err() {
         std::process::exit(1);
     }
 }
@@ -1185,7 +1198,11 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_GUEST_PAYLOAD_BYTES, classify_trap_error, js_string_literal, sha256_hex};
+    use super::{
+        MAX_GUEST_PAYLOAD_BYTES, classify_trap_error, js_string_literal,
+        serialize_protocol_message, sha256_hex,
+    };
+    use serde_json::{Value, json};
 
     #[test]
     fn sha256_hex_matches_a_known_vector() {
@@ -1215,5 +1232,31 @@ mod tests {
     fn js_string_literal_escapes_quotes_and_line_separators() {
         assert_eq!(js_string_literal("a\"b"), "\"a\\\"b\"");
         assert_eq!(js_string_literal("a\u{2028}b"), "\"a\\u2028b\"");
+    }
+
+    #[test]
+    fn protocol_message_escapes_javascript_line_separators() {
+        let serialized = serialize_protocol_message(&json!({
+            "type": "invocation",
+            "result": "a\u{2028}b\u{2029}c",
+        }))
+        .unwrap_or_default();
+        assert_eq!(
+            serialized,
+            "{\"result\":\"a\\u2028b\\u2029c\",\"type\":\"invocation\"}"
+        );
+        assert!(!serialized.contains('\u{2028}'));
+        assert!(!serialized.contains('\u{2029}'));
+        assert_eq!(
+            serde_json::from_str::<Value>(&serialized)
+                .ok()
+                .and_then(|value| {
+                    value
+                        .get("result")
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                }),
+            Some("a\u{2028}b\u{2029}c".to_string())
+        );
     }
 }
