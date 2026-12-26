@@ -291,6 +291,9 @@ containing `"out of memory"`, so it is not authenticated evidence that the memor
 exhausted; containment is the same for every trap class. The daemon then exits; the instance
 is terminal.
 
+Protocol message JSON string values escape U+2028 and U+2029 before newline-delimited stdout
+writing, because host readers such as Node.js `readline` treat those code points as line
+terminators and would otherwise split one protocol frame. The decoded JSON value is unchanged.
 The daemon writes no guest source or raw payload to stderr, and the wrapper never forwards
 stderr content into evidence. A malformed control frame, protocol-version mismatch,
 oversized line, unexpected EOF, or wrong call ID is a fail-closed protocol/backend failure.

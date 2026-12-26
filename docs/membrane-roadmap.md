@@ -424,18 +424,33 @@ those targets: wrapper-owned denial evidence records reserved, out-of-scope, mix
 override denials with only the approved `kernel_echo` registered and callable, and a
 sibling-owned pi name is denied with `E_TOOL_OWNERSHIP` and zero adapter registrations,
 completing the host-adapter scope of `MI-TOOL-001` for the exercised registration boundary.
-Code-audit remediation reran these seven cases on the retained targets from implementation head
-`74997d1f196f57bc39e8855717839b748c8882c2`; `docs/host-adapter-spec.md` and
-`docs/bootstrap-verification-contract.md` record the refreshed per-target case IDs.
+Both backends also pass the fixture-scoped `PI-HOST-ADAPTER-RESULT-BOUND` case on those
+targets: a public faux provider emits two model-issued `kernel_result_bound` calls through pi's
+normal pipeline, the first hostile tool result is sanitized before pi sees it, the second
+scrubbed-key collision is rejected by the host bound with `E_SCHEMA_INVALID` and exact bounded
+text, and the harness verifies the exact final assistant text, complete adapter lifecycle
+trace, and graceful host exit. The evaluator's negative controls exercise hostile bytes, lost
+ordinary text, a retained OSC URL, wrong error shape, missing transcript results, incomplete
+trace lifecycle, and non-graceful exit.
+Code-audit remediation reran the seven earlier cases on the retained targets from implementation
+head `74997d1f196f57bc39e8855717839b748c8882c2`; `docs/host-adapter-spec.md` and
+`docs/bootstrap-verification-contract.md` record the refreshed per-target case IDs. The
+result-bound evidence was recorded from implementation head
+`a32d7b4e7ec8056cca58fd88de19820f92121fbd` on the same targets/backends, with additional passing
+Node.js `24.9.0` Wasmtime runs after the daemon protocol line-separator fix (additional results
+do not replace the retained Node.js `22.19.0` matrix).
 The `PI-HOST-ADAPTER-RELOAD-ORDER` and `PI-HOST-ADAPTER-LIFECYCLE-RELOAD` cases are
 fixture-scoped smoke cases; the bootstrap-layer `PI-LIFECYCLE-RELOAD` case is separate
 and passes on both retained targets (see `docs/bootstrap-verification-contract.md`).
-Result-bound attacks, general guest cleanup, hooks, UI,
-and network behavior remain `not-run`. The Phase E kernel harness, the persistent session, and
-the startup/tool/reload smoke harnesses are not runtime capability evidence. DSH/Cordis
-remains excluded pending its own reconnaissance and composition proof.
+The result-bound case is fixture-scoped tool-result sanitization and rejection evidence only.
+General guest cleanup, hooks, UI, environment, and network behavior remain `not-run`. The
+Phase E kernel harness, the persistent session, and the startup/tool/reload smoke harnesses are
+not runtime capability evidence. DSH/Cordis remains excluded pending its own reconnaissance and
+composition proof.
 
-Status (2026-12-21): the retained pi fixture remains intentionally pinned at `1.8.0`. The `1.10.0` bump (PR #92) was closed after its CI failed host-version mismatch and requires a dedicated migration gate, not a routine bump. No Phase F evidence changed since this status.
+Status (2026-12-21): the retained pi fixture remains intentionally pinned at `1.8.0`. The `1.10.0` bump (PR #92) was closed after its CI failed host-version mismatch and requires a dedicated migration gate, not a routine bump.
+
+Status (2026-12-26): `PI-HOST-ADAPTER-RESULT-BOUND` passes on the retained targets and both backends; the Wasmtime daemon now escapes U+2028/U+2029 in newline-delimited protocol output so Node.js `24.9.0` line readers cannot split a protocol frame. Environment, hooks, UI, and network cases remain `not-run`.
 
 Implementation slices:
 
