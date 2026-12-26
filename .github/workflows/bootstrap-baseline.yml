@@ -62,6 +62,8 @@ jobs:
         run: node scripts/bootstrap/host-adapter-ui-escape-run.mjs
       - name: Run real pi QuickJS ui-quota evidence
         run: node scripts/bootstrap/host-adapter-ui-quota-run.mjs
+      - name: Run real pi QuickJS rate-quarantine evidence
+        run: node scripts/bootstrap/host-adapter-rate-run.mjs
       - name: Run real pi QuickJS reload smoke evidence
         run: node scripts/bootstrap/host-adapter-reload-run.mjs reload
       - name: Run real pi QuickJS lifecycle reload evidence
