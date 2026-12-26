@@ -102,6 +102,14 @@ import {
  * @property {string} [code]
  * @property {string} [message]
  * @property {string | null} [decisionId]
+ * @typedef {Object} KernelEventPublish
+ * @property {boolean} ok
+ * @property {unknown} [result]
+ * @property {string} [code]
+ * @property {string} [message]
+ * @property {string | null} [decisionId]
+ * @property {string | null} [mutationDenialDecisionId] the durable denial recorded when
+ *   the guest returned an explicit mutation intent that the host ignored; null otherwise
  * @typedef {Object} KernelSupervisorSnapshot
  * @property {string} state
  * @property {string} instanceId
@@ -114,12 +122,14 @@ import {
  * @property {ReadonlyArray<Readonly<Record<string, unknown>>>} decisions
  * @property {ReadonlyArray<Readonly<Record<string, unknown>>>} resources
  * @property {ReadonlyArray<Readonly<Record<string, unknown>>>} toolRegistrations
+ * @property {ReadonlyArray<Readonly<Record<string, unknown>>>} hookSubscriptions
  * @property {Readonly<Record<string, unknown>>} breaker
  * @property {ReadonlyArray<Readonly<import('./evidence.mjs').KernelTraceInput>>} traces
  * @typedef {Object} KernelSupervisor
  * @property {() => Promise<KernelBackendReady>} start
  * @property {() => Promise<KernelRunResult>} run
  * @property {(method: string, params: unknown) => Promise<KernelHostCall>} invoke
+ * @property {(hook: string, data: unknown) => Promise<KernelEventPublish>} publishEvent
  * @property {() => Promise<KernelRunResult>} dispose
  * @property {() => KernelSupervisorSnapshot} snapshot
  */
@@ -138,6 +148,15 @@ const BACKEND_SET = new Set(KERNEL_BACKENDS);
 const HOST_CALL_METHOD_SET = new Set(KERNEL_HOST_CALL_METHODS);
 const HOST_CALL_PARAM_KEYS = new Set(['name', 'arguments']);
 const HOST_CALL_REQUIRED_KEYS = new Set(['name']);
+
+/**
+ * ADR 0006: the only manifest hooks with a pi 1.8.0 public event the adapter can
+ * bridge. `session_end` maps to pi `session_shutdown`; `install` and `unload` have no
+ * pi equivalent and are denied fail-closed at subscription time. A subscription to any
+ * other hook name is also denied: the bridgeable vocabulary is closed.
+ */
+const BRIDGEABLE_HOOKS = new Set(['session_start', 'session_end', 'tool_call', 'tool_result']);
+const EVENT_SUBSCRIBE_PARAM_KEYS = new Set(['hook', 'pluginId', 'instanceEpoch']);
 
 /**
  * @typedef {Object} KernelSupervisorOptions
@@ -186,6 +205,23 @@ function withDeadline(promise, milliseconds) {
  */
 function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Detect an explicit mutation intent in a guest `event.publish` response (ADR 0006).
+ * The guest signals an attempt by returning a `mutation` field that is present and not
+ * null; the host ignores it and journals a denial. A missing or null `mutation` is a
+ * plain acknowledgment, never an attempt. The intent's internal shape is irrelevant: it
+ * is never applied, so it is never inspected field by field.
+ *
+ * @param {unknown} result
+ * @returns {boolean}
+ */
+function hasMutationIntent(result) {
+  if (!isRecord(result)) {
+    return false;
+  }
+  return Object.prototype.hasOwnProperty.call(result, 'mutation') && result.mutation !== null;
 }
 
 /**
@@ -375,6 +411,8 @@ export function createKernelSupervisor(options) {
   const traces = [];
   /** @type {Readonly<Record<string, unknown>>[]} */
   const toolRegistrations = [];
+  /** @type {Readonly<Record<string, unknown>>[]} */
+  const hookSubscriptions = [];
   let inFlight = 0;
   /** @type {{ trapClass: 'protocol' | 'backend', reason: string } | null} */
   let requestFailure = null;
@@ -610,6 +648,10 @@ export function createKernelSupervisor(options) {
         );
       }
 
+      if (request.method === 'event.subscribe') {
+        return handleEventSubscribe(request.params);
+      }
+
       const params = request.params;
       const registrations = params.registrations;
       if (!Array.isArray(registrations)) {
@@ -676,6 +718,103 @@ export function createKernelSupervisor(options) {
     } finally {
       inFlight -= 1;
     }
+  }
+
+  /**
+   * Admit one `event.subscribe` request (ADR 0006). The hook must be inside the closed
+   * bridgeable vocabulary, and the guest-claimed identity must match the mounted
+   * admission identity and fall inside the manifest-approved `hooks.subscribe` scope.
+   * `install`/`unload` and any unapproved hook are durable `E_CAP_DENIED` denials,
+   * never validation errors. A granted subscription is journaled before it is registered
+   * in the epoch-scoped disposer arena, so a swept epoch can never retain it.
+   *
+   * @param {unknown} params
+   * @returns {string}
+   */
+  function handleEventSubscribe(params) {
+    const field = 'event.subscribe params';
+    const record = readSdkPayloadObject(params, field);
+    for (const key of Object.keys(record)) {
+      if (!EVENT_SUBSCRIBE_PARAM_KEYS.has(key)) {
+        throw sdkFail(`${field}.${key}`, 'is not a permitted field', key);
+      }
+    }
+    for (const key of EVENT_SUBSCRIBE_PARAM_KEYS) {
+      if (!Object.prototype.hasOwnProperty.call(record, key)) {
+        throw sdkFail(`${field}.${key}`, 'is required', undefined);
+      }
+    }
+    const hook = record.hook;
+    if (typeof hook !== 'string' || hook.length < 1 || hook.length > 128 || /[\r\n]/.test(hook)) {
+      throw sdkFail(`${field}.hook`, 'must be a single-line hook name of 1-128 characters', hook);
+    }
+
+    // ADR 0006: install/unload and any non-bridgeable hook are denied fail-closed. The
+    // manifest enum stays frozen; this is a host policy denial, not a schema change.
+    if (!BRIDGEABLE_HOOKS.has(hook)) {
+      const denial = journal.append(createPolicyDecisionRecord('denied', `hooks ${hook}`));
+      emit('capability_denied', {
+        decisionId: denial.decisionId,
+        code: 'E_CAP_DENIED',
+        stage: 'policy',
+      });
+      return encodeKernelResponse({
+        decision: 'denied',
+        code: 'E_CAP_DENIED',
+        decisionId: denial.decisionId,
+        scope: `hooks ${hook}`,
+      });
+    }
+
+    // The frozen scope decision also binds the guest-claimed identity to the mounted
+    // admission identity: a well-formed but mismatched identity is a durable denial,
+    // while a malformed identity is a guest structural failure at the SDK stage.
+    const decision = evaluatePolicyScope(
+      {
+        capability: 'hooks',
+        target: hook,
+        pluginId: record.pluginId,
+        instanceEpoch: record.instanceEpoch,
+      },
+      approvedScopes,
+      identity,
+    );
+    const recorded = journal.append(decision);
+    if (recorded.decision !== 'granted') {
+      emit('capability_denied', {
+        decisionId: recorded.decisionId,
+        code: 'E_CAP_DENIED',
+        stage: 'policy',
+      });
+      return encodeKernelResponse({
+        decision: 'denied',
+        code: 'E_CAP_DENIED',
+        decisionId: recorded.decisionId,
+        scope: recorded.scope,
+      });
+    }
+
+    // Journal append completed before the subscription effect.
+    arena.register({
+      kind: 'hook',
+      key: hook,
+      pluginId: identity.pluginId,
+      instanceEpoch: identity.instanceEpoch,
+    });
+    hookSubscriptions.push(
+      /** @type {Readonly<Record<string, unknown>>} */ (
+        deepFreeze({
+          hook,
+          pluginId: identity.pluginId,
+          instanceEpoch: identity.instanceEpoch,
+        })
+      ),
+    );
+    emit('capability_granted', {
+      decisionId: recorded.decisionId,
+      stage: 'policy',
+    });
+    return encodeKernelResponse(recorded);
   }
 
   function registryEntries() {
@@ -984,6 +1123,165 @@ export function createKernelSupervisor(options) {
     }
   }
 
+  /**
+   * Deliver one bridgeable event to the subscribed guest (ADR 0006). The host stamps
+   * the sender identity from the mounted admission state, clones and freezes the event
+   * payload so a guest can never reach the caller's object, and journals the delivery
+   * before the guest effect. If the guest returns an explicit mutation intent, the host
+   * ignores it — the event never mutates host state or tool arguments — and journals a
+   * durable denial. A guest without a live epoch-scoped subscription is denied.
+   *
+   * @param {string} hook
+   * @param {unknown} data
+   * @returns {Promise<KernelEventPublish>}
+   */
+  async function publishEvent(hook, data) {
+    if (typeof hook !== 'string' || !BRIDGEABLE_HOOKS.has(hook)) {
+      return Object.freeze({ ok: false, code: 'E_SCHEMA_INVALID', decisionId: null });
+    }
+    if (state !== 'live') {
+      return Object.freeze({ ok: false, code: 'E_TRAP_DESTROYED', decisionId: null });
+    }
+    if (inFlight >= limits.maxInflightHostCalls) {
+      return Object.freeze({ ok: false, code: 'E_BACKPRESSURE', decisionId: null });
+    }
+    const subscribed = hookSubscriptions.some(
+      (entry) =>
+        entry.hook === hook &&
+        entry.pluginId === identity.pluginId &&
+        entry.instanceEpoch === identity.instanceEpoch,
+    );
+    if (!subscribed) {
+      const denial = journal.append(createPolicyDecisionRecord('denied', `hooks ${hook}`));
+      emit('capability_denied', {
+        decisionId: denial.decisionId,
+        code: 'E_CAP_DENIED',
+        stage: 'policy',
+      });
+      return Object.freeze({ ok: false, code: 'E_CAP_DENIED', decisionId: denial.decisionId });
+    }
+
+    // Host-owned sender identity; the guest can never supply or forge it. The payload
+    // is cloned and frozen here so the guest receives data, never the caller's object.
+    const sender = Object.freeze({
+      pluginId: identity.pluginId,
+      instanceEpoch: identity.instanceEpoch,
+    });
+    /** @type {Record<string, unknown>} */
+    let frozenData;
+    try {
+      frozenData = readSdkPayloadObject(data, 'kernel event data');
+    } catch {
+      return Object.freeze({ ok: false, code: 'E_SCHEMA_INVALID', decisionId: null });
+    }
+    const decision = journal.append(createPolicyDecisionRecord('granted', `hooks.deliver ${hook}`));
+    emit('capability_granted', { decisionId: decision.decisionId, stage: 'policy' });
+
+    inFlight += 1;
+    try {
+      if (typeof backend.invoke !== 'function') {
+        await trapAndDispose('backend');
+        return Object.freeze({
+          ok: false,
+          code: 'E_TRAP_DESTROYED',
+          decisionId: decision.decisionId,
+        });
+      }
+      const encoded = encodeHostCall('event.publish', { hook, sender, data: frozenData });
+      const outcome = await withDeadline(
+        backend.invoke('event.publish', encoded),
+        limits.callTimeoutMs,
+      );
+      if (!isRecord(outcome) || typeof outcome.ok !== 'boolean') {
+        await trapAndDispose('protocol');
+        return Object.freeze({
+          ok: false,
+          code: 'E_SCHEMA_INVALID',
+          decisionId: decision.decisionId,
+        });
+      }
+      if (!outcome.ok) {
+        const code = typeof outcome.code === 'string' ? outcome.code : 'E_TRAP_DESTROYED';
+        if (code === 'E_TRAP_DESTROYED') {
+          const trapClass =
+            typeof outcome.trapClass === 'string' && TRAP_CLASS_SET.has(outcome.trapClass)
+              ? outcome.trapClass
+              : 'backend';
+          await trapAndDispose(trapClass);
+        }
+        return Object.freeze({ ok: false, code, decisionId: decision.decisionId });
+      }
+      if (typeof outcome.result !== 'string') {
+        await trapAndDispose('protocol');
+        return Object.freeze({
+          ok: false,
+          code: 'E_SCHEMA_INVALID',
+          decisionId: decision.decisionId,
+        });
+      }
+      /** @type {{ ok: boolean, result?: unknown, code?: string, message?: string }} */
+      let decoded;
+      try {
+        decoded = decodeHostCallResponse(outcome.result, 'event.publish');
+      } catch {
+        await trapAndDispose('protocol');
+        return Object.freeze({
+          ok: false,
+          code: 'E_SCHEMA_INVALID',
+          decisionId: decision.decisionId,
+        });
+      }
+      if (!decoded.ok) {
+        if (decoded.code === 'E_TRAP_DESTROYED' || decoded.code === 'E_GUEST_QUARANTINED') {
+          await trapAndDispose('backend');
+        }
+        return Object.freeze({
+          ok: false,
+          code: decoded.code,
+          message: decoded.message,
+          decisionId: decision.decisionId,
+        });
+      }
+      // An explicit mutation intent in the guest response is ignored, never applied,
+      // and journaled as a durable denial (ADR 0006 decision 2, MI-HOOK-001).
+      if (hasMutationIntent(decoded.result)) {
+        const mutationDenial = journal.append(
+          createPolicyDecisionRecord('denied', `hooks.mutate ${hook}`),
+        );
+        emit('capability_denied', {
+          decisionId: mutationDenial.decisionId,
+          code: 'E_CAP_DENIED',
+          stage: 'policy',
+        });
+        return Object.freeze({
+          ok: true,
+          result: decoded.result,
+          decisionId: decision.decisionId,
+          mutationDenialDecisionId: mutationDenial.decisionId,
+        });
+      }
+      return Object.freeze({
+        ok: true,
+        result: decoded.result,
+        decisionId: decision.decisionId,
+        mutationDenialDecisionId: null,
+      });
+    } catch (error) {
+      if (error instanceof DeadlineExceeded) {
+        await trapAndDispose('deadline');
+      } else {
+        await trapAndDispose('backend');
+      }
+      return Object.freeze({
+        ok: false,
+        code: 'E_TRAP_DESTROYED',
+        decisionId: decision.decisionId,
+      });
+    } finally {
+      inFlight -= 1;
+    }
+  }
+
   async function dispose() {
     if (runResult !== null) {
       return runResult;
@@ -1031,6 +1329,7 @@ export function createKernelSupervisor(options) {
     start,
     run,
     invoke,
+    publishEvent,
     dispose,
     snapshot: () =>
       /** @type {KernelSupervisorSnapshot} */ (
@@ -1046,6 +1345,7 @@ export function createKernelSupervisor(options) {
           decisions: journal.snapshot(),
           resources: arena.snapshot(),
           toolRegistrations: Object.freeze([...toolRegistrations]),
+          hookSubscriptions: Object.freeze([...hookSubscriptions]),
           breaker: breaker.snapshot(),
           traces: Object.freeze([...traces]),
         })

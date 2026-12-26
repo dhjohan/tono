@@ -20,13 +20,20 @@ import { MAX_KERNEL_PAYLOAD_BYTES } from './diagnostics.mjs';
 export const KERNEL_FRAME_VERSION = 'membrane.kernel.v1';
 
 /** The closed guest-to-host methods implemented by the kernel harness. */
-export const KERNEL_METHODS = Object.freeze(['capability.request', 'tool.register']);
+export const KERNEL_METHODS = Object.freeze([
+  'capability.request',
+  'tool.register',
+  'event.subscribe',
+]);
 
 /**
  * The closed host-to-guest methods. Phase F adds the frozen `membrane.v1` method
- * `tool.call` only; the envelope stays a harness detail rather than a new wire surface.
+ * `tool.call` plus the harness-local `event.publish` delivery used by the ADR 0006
+ * event bridge; the envelope stays a harness detail rather than a new wire surface.
+ * `event.publish` is not a `membrane.v1` wire method: it only carries a frozen event
+ * snapshot host-to-guest over the existing invoke channel.
  */
-export const KERNEL_HOST_CALL_METHODS = Object.freeze(['tool.call']);
+export const KERNEL_HOST_CALL_METHODS = Object.freeze(['tool.call', 'event.publish']);
 
 const METHOD_SET = new Set(KERNEL_METHODS);
 const HOST_CALL_METHOD_SET = new Set(KERNEL_HOST_CALL_METHODS);
@@ -39,7 +46,7 @@ const MAX_ERROR_MESSAGE_LENGTH = 256;
 /**
  * @typedef {Object} KernelRequest
  * @property {'membrane.kernel.v1'} frame
- * @property {'capability.request' | 'tool.register'} method
+ * @property {'capability.request' | 'tool.register' | 'event.subscribe'} method
  * @property {Record<string, unknown>} params
  */
 

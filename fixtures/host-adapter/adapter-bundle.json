@@ -36,11 +36,11 @@
     },
     {
       "path": "src/membrane/host/adapter.mjs",
-      "sha256": "0699b29e021a007eb6a15c1315075e95c92ef46c548768fe2da3181db027d977"
+      "sha256": "e58529a8cf7a08f184ccc5fd55570e4fb7df4dbfbedce6c2a5b158f0f94173ea"
     },
     {
       "path": "src/membrane/host/host-evidence.mjs",
-      "sha256": "a225761ab292e74ca18983d83a25ee9e577c8191b1a78cc35a21677a17987c8d"
+      "sha256": "70e68c90f96b26d9b29ba0766047e207dcc7ee1a07211cd09e8b50f3f448face"
     },
     {
       "path": "src/membrane/host/pi-extension.mjs",
@@ -64,7 +64,7 @@
     },
     {
       "path": "src/membrane/kernel/envelope.mjs",
-      "sha256": "09c8d61cc1d299ca51df3e847a1f3b1946bcc7e525acef8a3a6f7ed8f5ac1819"
+      "sha256": "5e9f1da22bb6f8371967c0d3c4ba5cf19a8610515cddd09cbbd0ff000e73fadc"
     },
     {
       "path": "src/membrane/kernel/evidence.mjs",
@@ -84,7 +84,7 @@
     },
     {
       "path": "src/membrane/kernel/supervisor.mjs",
-      "sha256": "911984ae09786c2281b22106f036d703731a58ecfd2ede806fb2c3467623944c"
+      "sha256": "682630c8411aefd4f9970153773e69c6ce446dee9d1e1e147b952d9f22acc5fe"
     },
     {
       "path": "src/membrane/kernel/wasmtime/backend.mjs",

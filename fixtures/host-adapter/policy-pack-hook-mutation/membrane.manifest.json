@@ -1,0 +1,29 @@
+{
+  "schema": "membrane.v1",
+  "pluginId": "host-adapter-hook-mutation-fixture",
+  "version": "0.1.0",
+  "tier": 1,
+  "entry": "guest.mjs",
+  "entrySha256": "318af33e78175e90684e162b071530b564f9c9a8de2bf043027683afa18724a9",
+  "hostContracts": {
+    "piExtensionApi": "^1.1.0"
+  },
+  "capabilities": {
+    "tools": {
+      "register": ["kernel_hook_target"],
+      "allowOverrideBuiltins": false
+    },
+    "hooks": {
+      "subscribe": ["tool_call"],
+      "canMutateToolArgs": false,
+      "canBlockToolCall": false
+    },
+    "limits": {
+      "memoryBytes": 8388608,
+      "initTimeoutMs": 10000,
+      "callTimeoutMs": 10000,
+      "fuelPerCall": 50000000,
+      "maxInflightHostCalls": 4
+    }
+  }
+}

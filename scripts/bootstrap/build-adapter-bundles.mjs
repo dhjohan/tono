@@ -43,6 +43,11 @@ const BUNDLES = Object.freeze([
     manifestPath: 'fixtures/host-adapter/pi-env-probe-adapter-bundle.json',
     digestPath: 'fixtures/host-adapter/pi-env-probe-adapter-bundle.sha256',
   }),
+  Object.freeze({
+    entry: 'fixtures/host-adapter/pi-hook-mutation-test-extension.mjs',
+    manifestPath: 'fixtures/host-adapter/pi-hook-mutation-adapter-bundle.json',
+    digestPath: 'fixtures/host-adapter/pi-hook-mutation-adapter-bundle.sha256',
+  }),
 ]);
 
 /**
