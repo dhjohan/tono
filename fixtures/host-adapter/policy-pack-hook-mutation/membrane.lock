@@ -1,0 +1,17 @@
+{
+  "lockVersion": 1,
+  "entries": [
+    {
+      "pluginId": "host-adapter-hook-mutation-fixture",
+      "version": "0.1.0",
+      "tier": 1,
+      "entrySha256": "318af33e78175e90684e162b071530b564f9c9a8de2bf043027683afa18724a9",
+      "manifestSha256": "4872d8cd0a69aff68881eb06673ac11486236f7d8ae3ccc7a0d8af4e7b6988a2",
+      "capabilitiesSha256": "62b4f7868d6f7368c759c53fe8558af6144608c0acd25e1f8ecdce50fc1dc314",
+      "hostContracts": {
+        "piExtensionApi": "^1.1.0"
+      },
+      "approvalId": "host-adapter-hook-mutation-fixture-0001"
+    }
+  ]
+}

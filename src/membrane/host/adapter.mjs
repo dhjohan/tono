@@ -95,6 +95,27 @@ function isPlainRecord(value) {
 }
 
 /**
+ * Read the manifest-approved hook subscription list from the validated capabilities.
+ * ADR 0006: the adapter bridges a pi event only when the manifest approves that hook,
+ * so a launch without hook approval never registers an event bridge. The value is read
+ * defensively: a malformed group yields an empty list, never a widening.
+ *
+ * @param {Record<string, unknown>} capabilities
+ * @returns {string[]}
+ */
+function readApprovedHookSubscriptions(capabilities) {
+  const hooks = capabilities.hooks;
+  if (!isPlainRecord(hooks)) {
+    return [];
+  }
+  const subscribe = hooks.subscribe;
+  if (!Array.isArray(subscribe)) {
+    return [];
+  }
+  return subscribe.filter((entry) => typeof entry === 'string');
+}
+
+/**
  * @param {Record<string, string | undefined>} env
  * @param {string} key
  * @returns {string}
@@ -703,6 +724,51 @@ export async function activatePiAdapter(input) {
   pi.on('session_shutdown', async () => {
     await dispose();
   });
+
+  // ADR 0006 decision 1/2: bridge the pi tool_call event only when the manifest
+  // approves the tool_call hook. The guest receives a frozen, host-stamped snapshot
+  // through the kernel supervisor; pi's mutable event.input is never handed to the
+  // guest, never mutated here, and a guest mutation intent is ignored (the supervisor
+  // journals the denial and the adapter records it in the host-evidence file).
+  const approvedHooks = readApprovedHookSubscriptions(config.policy.capabilities);
+  if (approvedHooks.includes('tool_call')) {
+    pi.on('tool_call', async (/** @type {any} */ event) => {
+      if (supervisor === null || disposed) {
+        return;
+      }
+      const published = await supervisor.publishEvent('tool_call', {
+        toolName: event.toolName,
+        arguments: event.input,
+      });
+      const mutationDenialId = published.mutationDenialDecisionId;
+      if (
+        published.ok &&
+        typeof mutationDenialId === 'string' &&
+        mutationDenialId.length > 0 &&
+        hostEvidence !== null
+      ) {
+        appendHostEvidenceRecord(hostEvidence.filePath, {
+          schema: 'membrane.host.evidence.v1',
+          event: 'host_hook_denied',
+          runId: hostEvidence.runId,
+          pluginId: hostEvidence.pluginId,
+          instanceEpoch: hostEvidence.instanceEpoch,
+          hook: 'tool_call',
+          denials: [
+            {
+              decisionId: mutationDenialId,
+              scope: 'hooks.mutate tool_call',
+              code: 'E_CAP_DENIED',
+            },
+          ],
+          pid: process.pid,
+          wallTimestamp: new Date().toISOString(),
+        });
+      }
+      // The handler never mutates event.input and never returns a block result: the
+      // tool proceeds with the original approved arguments.
+    });
+  }
 
   return Object.freeze({
     identity: HOST_ADAPTER_IDENTITY,

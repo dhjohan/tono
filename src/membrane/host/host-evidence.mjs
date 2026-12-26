@@ -23,6 +23,7 @@ export const HOST_EVIDENCE_SCHEMA = 'membrane.host.evidence.v1';
 export const HOST_EVIDENCE_EVENTS = Object.freeze([
   'host_ready',
   'host_tool_denied',
+  'host_hook_denied',
   'host_dispose',
 ]);
 
@@ -31,6 +32,12 @@ const NAME_PATTERN = /^[A-Za-z0-9_.-]{1,128}$/;
 const DECISION_ID_PATTERN = /^dec-[0-9a-f]{16}$/;
 const REGISTRATION_SCOPE_PATTERN = /^tools\.register( [a-z][a-z0-9_]{0,63})?$/;
 const REGISTRATION_DENIAL_CODES = new Set(['E_RESERVED_TOOL', 'E_CAP_DENIED', 'E_TOOL_OWNERSHIP']);
+// ADR 0006: a guest tool-argument mutation intent the host ignored is a durable
+// `hooks.mutate <hook>` denial. The hook vocabulary is the closed bridgeable set.
+const HOOK_DENIAL_SCOPE_PATTERN =
+  /^hooks\.mutate (session_start|session_end|tool_call|tool_result)$/;
+const HOOK_DENIAL_CODES = new Set(['E_CAP_DENIED']);
+const HOOK_NAME_PATTERN = /^(session_start|session_end|tool_call|tool_result)$/;
 const TRAP_CLASS_PATTERN = /^[a-z][a-z0-9_-]{0,63}$/;
 const MAX_NAMES = 1024;
 const MAX_RECORD_BYTES = 16384;
@@ -51,6 +58,7 @@ const TOOL_DENIED_KEYS = new Set([
   'piToolNames',
   'denials',
 ]);
+const HOOK_DENIED_KEYS = new Set([...COMMON_KEYS, 'hook', 'denials']);
 const DISPOSE_KEYS = new Set([
   ...COMMON_KEYS,
   'registeredToolNames',
@@ -165,6 +173,52 @@ function readDenials(value) {
     const code = entry.code;
     if (typeof code !== 'string' || !REGISTRATION_DENIAL_CODES.has(code)) {
       throw new TypeError(`${field}.code must be a frozen registration denial code`);
+    }
+    return Object.freeze({ decisionId, scope, code });
+  });
+  return Object.freeze(denials);
+}
+
+/**
+ * Read the denial list of a `host_hook_denied` record (ADR 0006). Each entry is a
+ * durable `hooks.mutate <hook>` denial the host recorded after ignoring a guest
+ * tool-argument mutation intent. The scope and code grammars are closed to the hook
+ * mutation vocabulary; anything else fails the parse.
+ *
+ * @param {unknown} value
+ * @returns {ReadonlyArray<Readonly<Record<string, unknown>>>}
+ */
+function readHookDenials(value) {
+  if (!Array.isArray(value) || value.length > MAX_NAMES) {
+    throw new TypeError(`denials must be an array of at most ${MAX_NAMES} entries`);
+  }
+  /** @type {Set<string>} */
+  const seen = new Set();
+  const denials = value.map((entry, index) => {
+    const field = `denials[${String(index)}]`;
+    if (!isPlainRecord(entry)) {
+      throw new TypeError(`${field} must be a plain object`);
+    }
+    for (const key of Object.keys(entry)) {
+      if (key !== 'decisionId' && key !== 'scope' && key !== 'code') {
+        throw new TypeError(`${field} field ${key} is not permitted`);
+      }
+    }
+    const decisionId = entry.decisionId;
+    if (typeof decisionId !== 'string' || !DECISION_ID_PATTERN.test(decisionId)) {
+      throw new TypeError(`${field}.decisionId has an invalid id`);
+    }
+    if (seen.has(decisionId)) {
+      throw new TypeError(`${field}.decisionId is duplicated`);
+    }
+    seen.add(decisionId);
+    const scope = entry.scope;
+    if (typeof scope !== 'string' || !HOOK_DENIAL_SCOPE_PATTERN.test(scope)) {
+      throw new TypeError(`${field}.scope must be a hooks.mutate scope`);
+    }
+    const code = entry.code;
+    if (typeof code !== 'string' || !HOOK_DENIAL_CODES.has(code)) {
+      throw new TypeError(`${field}.code must be a frozen hook mutation denial code`);
     }
     return Object.freeze({ decisionId, scope, code });
   });
@@ -303,6 +357,24 @@ export function validateHostEvidenceRecord(value) {
       kernelToolNames: Object.freeze(readNameList(value.kernelToolNames, 'kernelToolNames')),
       piToolNames: Object.freeze(readNameList(value.piToolNames, 'piToolNames')),
       denials: readDenials(value.denials),
+      pid: common.pid,
+      wallTimestamp: common.wallTimestamp,
+    });
+  }
+  if (common.event === 'host_hook_denied') {
+    assertClosedKeys(value, HOOK_DENIED_KEYS);
+    const hook = value.hook;
+    if (typeof hook !== 'string' || !HOOK_NAME_PATTERN.test(hook)) {
+      throw new TypeError('hook must be a bridgeable hook name');
+    }
+    return Object.freeze({
+      schema: HOST_EVIDENCE_SCHEMA,
+      event: 'host_hook_denied',
+      runId: common.runId,
+      pluginId: common.pluginId,
+      instanceEpoch: common.instanceEpoch,
+      hook,
+      denials: readHookDenials(value.denials),
       pid: common.pid,
       wallTimestamp: common.wallTimestamp,
     });
