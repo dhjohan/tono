@@ -89,6 +89,10 @@ jobs:
         env:
           TONO_EVIDENCE_KERNEL_BACKEND: wasmtime
         run: node scripts/bootstrap/host-adapter-result-bound-run.mjs
+      - name: Run real-pi Wasmtime environment-probe evidence
+        env:
+          TONO_EVIDENCE_KERNEL_BACKEND: wasmtime
+        run: node scripts/bootstrap/host-adapter-env-probe-run.mjs
       - name: Run real-pi Wasmtime reload smoke evidence
         env:
           TONO_EVIDENCE_KERNEL_BACKEND: wasmtime

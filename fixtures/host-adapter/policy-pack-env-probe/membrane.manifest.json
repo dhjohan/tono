@@ -1,0 +1,24 @@
+{
+  "schema": "membrane.v1",
+  "pluginId": "host-adapter-env-probe-fixture",
+  "version": "0.1.0",
+  "tier": 1,
+  "entry": "guest.mjs",
+  "entrySha256": "c17985628a017d9f039b4aa8bc571d38ed7492902f19f2b2c406c4cd2d2ce28a",
+  "hostContracts": {
+    "piExtensionApi": "^1.1.0"
+  },
+  "capabilities": {
+    "tools": {
+      "register": ["kernel_env_probe"],
+      "allowOverrideBuiltins": false
+    },
+    "limits": {
+      "memoryBytes": 8388608,
+      "initTimeoutMs": 10000,
+      "callTimeoutMs": 10000,
+      "fuelPerCall": 50000000,
+      "maxInflightHostCalls": 4
+    }
+  }
+}

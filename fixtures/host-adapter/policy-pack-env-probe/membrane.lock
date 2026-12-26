@@ -1,0 +1,17 @@
+{
+  "lockVersion": 1,
+  "entries": [
+    {
+      "pluginId": "host-adapter-env-probe-fixture",
+      "version": "0.1.0",
+      "tier": 1,
+      "entrySha256": "c17985628a017d9f039b4aa8bc571d38ed7492902f19f2b2c406c4cd2d2ce28a",
+      "manifestSha256": "a044dc5745f65e065255667fbe941a930378db162f6b340cc1ac8321a5a46455",
+      "capabilitiesSha256": "b753c8359f32311bdd985b6b3a03d784bd43b6d9c0ae43c6905c756b4bcdf99a",
+      "hostContracts": {
+        "piExtensionApi": "^1.1.0"
+      },
+      "approvalId": "host-adapter-env-probe-fixture-0001"
+    }
+  ]
+}
