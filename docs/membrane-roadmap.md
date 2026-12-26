@@ -466,6 +466,15 @@ Status (2026-12-21): the retained pi fixture remains intentionally pinned at `1.
 
 Status (2026-12-26): `PI-HOST-ADAPTER-RESULT-BOUND` and the fixture-scoped `PI-HOST-ADAPTER-ENV-PROBE` case for `MI-ENV-001` pass on the retained targets and both backends; the Wasmtime daemon now escapes U+2028/U+2029 in newline-delimited protocol output so Node.js `24.9.0` line readers cannot split a protocol frame. Raw-diagnostic `MI-ENV-002`, hooks, UI, and network cases remain `not-run`.
 
+Status (2026-12-26): ADR 0006 freezes the hooks/UI mediation boundary before any wiring
+work: a closed host-owned hook mapping (`session_end` maps to pi `session_shutdown`;
+`install`/`unload` have no pi equivalent and are denied fail-closed), observe-only
+`tool_call`/`tool_result` frames with lock-gated blocking and no argument mutation, a
+validate/guard/journal/shadow/render UI pipeline with three text-safe render sinks, and
+breaker-backed flooding containment. The host shadow framebuffer and host event-bus
+mediation slices below are gated by this ADR. Hooks, UI, and rate-limit cases remain
+`not-run` until their own retained-matrix evidence passes.
+
 Implementation slices:
 
 1. pi adapter.

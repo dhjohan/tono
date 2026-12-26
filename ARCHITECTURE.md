@@ -120,7 +120,7 @@ JSON schemas (see §6). Reports and scratch state are local and gitignored.
 │   ├── tier2-os-sandbox-spec.md   # Phase G contract, consent, evidence cases
 │   ├── pi-launch-policy.md / pi-canary-harness.md / dsh-protected-profile.md
 │   ├── host-entry-point-analysis.md / host-extension-discovery-map.md
-│   └── adr/                       # ADR 0001–0005 (architecture decisions)
+│   └── adr/                       # ADR 0001–0006 (architecture decisions)
 ├── src/
 │   ├── bootstrap/                 # Launch-wrapper identity, digest, trace, evidence primitives
 │   └── membrane/
@@ -462,5 +462,6 @@ Recipe for a new session: read `AGENTS.md`, this file, and the relevant spec; ru
 | Pure policy layer (Phase D)             | `docs/host-policy-spec.md`, `docs/bootstrap-verification-contract.md`                                                              |
 | Kernel harness (Phase E)                | `docs/kernel-runtime-spec.md`, `docs/adr/0004-kernel-runtime-and-supply-chain.md`                                                  |
 | Host adapter (Phase F)                  | `docs/host-adapter-spec.md`                                                                                                        |
+| Hooks/UI mediation (Phase F gate)       | `docs/adr/0006-hooks-and-ui-mediation.md`, `docs/declarative-ui-spec.md`                                                           |
 | Tier 2 OS sandbox/CLI (Phase G)         | `docs/tier2-os-sandbox-spec.md`, `docs/adr/0005-tier2-os-sandbox-and-consent.md`                                                   |
 | Invariant catalog                       | `docs/capability-schema-invariants.md`                                                                                             |
