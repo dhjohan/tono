@@ -19,9 +19,14 @@ import { kernelFail, sdkFail, SchemaError } from '../schema-error.mjs';
 import { createDecisionJournal } from '../policy/decision-journal.mjs';
 import { createDisposerArena } from '../policy/disposer-arena.mjs';
 import { createCircuitBreaker } from '../policy/circuit-breaker.mjs';
-import { createPolicyDecisionRecord, evaluatePolicyScope } from '../policy/decision.mjs';
+import {
+  createPolicyDecisionRecord,
+  evaluatePolicyScope,
+  validatePolicyDecision,
+} from '../policy/decision.mjs';
 import { deriveApprovedScopes } from '../policy/group-evaluation.mjs';
 import { evaluateRegistrationBatchAllowed } from '../policy/tool-namespace.mjs';
+import { createUiFrameGuard } from '../policy/ui-frame-guard.mjs';
 import { isPlainObject, readSdkPayloadObject } from '../sdk/json-payload.mjs';
 import { TOOL_NAME_PATTERN } from '../sdk/tool-register.mjs';
 import {
@@ -171,6 +176,9 @@ const EVENT_SUBSCRIBE_PARAM_KEYS = new Set(['hook', 'pluginId', 'instanceEpoch']
  * @property {number} [failureThreshold]
  * @property {boolean} [keepAliveOnComplete] keep a successful persistent guest alive
  * @property {(record: Readonly<Record<string, unknown>>) => void} [onTrace]
+ * @property {(frame: Readonly<Record<string, unknown>>) => void} [onUiCommitRender]
+ *   host-owned render sink invoked with a committed, validated frame before it is
+ *   surfaced to the adapter; the adapter maps it to text-safe pi sinks only.
  */
 
 class DeadlineExceeded extends Error {
@@ -404,6 +412,32 @@ export function createKernelSupervisor(options) {
   const approvedScopes = deriveApprovedScopes(options.manifestCapabilities, identity);
   const allowedToolNames = [...(approvedScopes['tools.register'] ?? [])];
 
+  // ADR 0006 decision 4: the host UI mediation path. A ui-frame guard enforces the
+  // declarative-slot/byte/rate/revision quotas, and the shared SDK frame validator
+  // (validateUiFrameForHost, invoked by the guard) rejects control characters, escapes,
+  // bidi, and invisible formatting before any render. On commit the optional
+  // onUiCommitRender callback receives the frozen validated frame for host-owned rendering.
+  const uiCapabilities = isRecord(options.manifestCapabilities.ui)
+    ? options.manifestCapabilities.ui
+    : null;
+  const uiSlots = Array.isArray(uiCapabilities?.slots) ? uiCapabilities.slots : [];
+  const uiMaxFrameBytes =
+    typeof uiCapabilities?.maxFrameBytes === 'number' ? uiCapabilities.maxFrameBytes : 0;
+  const uiMaxHz = typeof uiCapabilities?.maxHz === 'number' ? uiCapabilities.maxHz : 0;
+  const uiGuard =
+    uiSlots.length > 0 && uiMaxFrameBytes > 0 && uiMaxHz > 0
+      ? createUiFrameGuard({
+          pluginId: identity.pluginId,
+          instanceEpoch: identity.instanceEpoch,
+          slots: uiSlots,
+          maxFrameBytes: uiMaxFrameBytes,
+          maxHz: uiMaxHz,
+        })
+      : null;
+  /** @type {((frame: Readonly<Record<string, unknown>>) => void) | null} */
+  const onUiCommitRender =
+    typeof options.onUiCommitRender === 'function' ? options.onUiCommitRender : null;
+
   /** @type {'idle' | 'starting' | 'ready' | 'running' | 'live' | 'trapped' | 'quarantined' | 'disposed'} */
   let state = 'idle';
   let traceSequence = 0;
@@ -602,6 +636,133 @@ export function createKernelSupervisor(options) {
   }
 
   /**
+   * Journal one UI evaluation outcome as a policy decision carrying the approved-slot
+   * scope. The guard's UI decision shape (`{decision, decisionId, reason?}`) has no
+   * policy scope, so the durable journal entry reuses the guard's identifier and attaches
+   * `ui.slots <slot>`; the journal remains the authority for the decision id and the
+   * audit trail, and `apply` is still called only after this append succeeds.
+   *
+   * @param {'committed' | 'dropped'} outcome
+   * @param {string} slot
+   * @param {string} decisionId
+   * @returns {import('../policy/decision.mjs').PolicyDecisionRecord}
+   */
+  function journalUiOutcome(outcome, slot, decisionId) {
+    return journal.append(
+      validatePolicyDecision({
+        decision: outcome === 'committed' ? 'granted' : 'denied',
+        decisionId,
+        scope: `ui.slots ${slot}`,
+      }),
+    );
+  }
+
+  /**
+   * ADR 0006 decision 4: handle a guest `ui.commit_frame` request. The shared frame
+   * validator (invoked by the guard) rejects control characters, escapes (OSC/DCS/cursor/
+   * clipboard), bidi, and invisible formatting with E_SCHEMA_INVALID at stage `ui` before
+   * any commit or render — never normalized, stripped, or repaired. Quota drops are
+   * E_RATE_LIMITED and unapproved slots E_CAP_DENIED. Decisions are journaled before any
+   * effect; a commit invokes the host-owned render callback with the frozen validated frame.
+   *
+   * @param {unknown} params
+   * @returns {string}
+   */
+  function handleUiCommitFrame(params) {
+    const field = 'ui.commit_frame params';
+    const frame = readSdkPayloadObject(params, field);
+    if (uiGuard === null) {
+      const denial = journal.append(createPolicyDecisionRecord('denied', 'ui.commit_frame'));
+      emit('capability_denied', {
+        decisionId: denial.decisionId,
+        code: 'E_CAP_DENIED',
+        stage: 'policy',
+      });
+      return encodeKernelResponse({
+        decision: 'denied',
+        code: 'E_CAP_DENIED',
+        decisionId: denial.decisionId,
+        scope: 'ui.commit_frame',
+      });
+    }
+    let evaluation;
+    try {
+      evaluation = uiGuard.evaluateCommit(frame, { nowMs: Math.floor(Date.now()) });
+    } catch {
+      // Invalid frame (escapes/control chars/bidi/invisible/unknown kind/style/closed-set
+      // violation) is rejected at the declarative boundary with E_SCHEMA_INVALID stage ui.
+      const denial = journal.append(createPolicyDecisionRecord('denied', 'ui.commit_frame'));
+      emit('ui_frame_reject', {
+        decisionId: denial.decisionId,
+        slot: typeof frame.slot === 'string' ? frame.slot : null,
+        code: 'E_SCHEMA_INVALID',
+        stage: 'ui',
+      });
+      return encodeKernelResponse({
+        decision: 'denied',
+        code: 'E_SCHEMA_INVALID',
+        decisionId: denial.decisionId,
+        scope: 'ui.commit_frame',
+      });
+    }
+    if (evaluation.denial !== null) {
+      const denial = journal.append(
+        createPolicyDecisionRecord('denied', `ui.slots ${String(evaluation.denial.actual)}`),
+      );
+      emit('ui_frame_reject', {
+        decisionId: denial.decisionId,
+        code: 'E_CAP_DENIED',
+        stage: 'policy',
+      });
+      return encodeKernelResponse({
+        decision: 'denied',
+        code: 'E_CAP_DENIED',
+        decisionId: denial.decisionId,
+        scope: `ui.slots ${String(evaluation.denial.actual)}`,
+      });
+    }
+    const slot =
+      evaluation.frame !== null && typeof evaluation.frame.slot === 'string'
+        ? evaluation.frame.slot
+        : typeof frame.slot === 'string'
+          ? frame.slot
+          : 'unknown';
+    const uiDecision =
+      /** @type {{ decision: 'committed' | 'dropped', decisionId: string, reason?: string }} */ (
+        evaluation.decision
+      );
+    const recorded = journalUiOutcome(uiDecision.decision, slot, uiDecision.decisionId);
+    if (evaluation.frame !== null && uiDecision.decision === 'committed') {
+      evaluation.apply();
+      emit('ui_frame_commit', {
+        decisionId: recorded.decisionId,
+        slot,
+      });
+      if (onUiCommitRender !== null) {
+        try {
+          onUiCommitRender(evaluation.frame);
+        } catch {
+          // A host render failure must not rewrite the already-journaled commit decision;
+          // the frame was validated and committed. Surface without a partial render.
+        }
+      }
+      return encodeKernelResponse({ decision: 'committed', decisionId: recorded.decisionId });
+    }
+    emit('ui_frame_drop', {
+      decisionId: recorded.decisionId,
+      slot,
+      reasonClass: evaluation.trace?.reasonClass ?? null,
+      code: 'E_RATE_LIMITED',
+      stage: 'ui',
+    });
+    return encodeKernelResponse({
+      decision: 'dropped',
+      decisionId: recorded.decisionId,
+      reason: uiDecision.reason ?? 'ui_quota',
+    });
+  }
+
+  /**
    * @param {string} text
    * @returns {Promise<string>}
    */
@@ -650,6 +811,9 @@ export function createKernelSupervisor(options) {
 
       if (request.method === 'event.subscribe') {
         return handleEventSubscribe(request.params);
+      }
+      if (request.method === 'ui.commit_frame') {
+        return handleUiCommitFrame(request.params);
       }
 
       const params = request.params;

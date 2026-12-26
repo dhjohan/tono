@@ -24,6 +24,7 @@ export const HOST_EVIDENCE_EVENTS = Object.freeze([
   'host_ready',
   'host_tool_denied',
   'host_hook_denied',
+  'ui_frame_rendered',
   'host_dispose',
 ]);
 
@@ -59,6 +60,7 @@ const TOOL_DENIED_KEYS = new Set([
   'denials',
 ]);
 const HOOK_DENIED_KEYS = new Set([...COMMON_KEYS, 'hook', 'denials']);
+const UI_RENDERED_KEYS = new Set([...COMMON_KEYS, 'slot', 'sink', 'byteLength']);
 const DISPOSE_KEYS = new Set([
   ...COMMON_KEYS,
   'registeredToolNames',
@@ -375,6 +377,39 @@ export function validateHostEvidenceRecord(value) {
       instanceEpoch: common.instanceEpoch,
       hook,
       denials: readHookDenials(value.denials),
+      pid: common.pid,
+      wallTimestamp: common.wallTimestamp,
+    });
+  }
+  if (common.event === 'ui_frame_rendered') {
+    assertClosedKeys(value, UI_RENDERED_KEYS);
+    const slot = value.slot;
+    if (typeof slot !== 'string' || slot.length < 1 || slot.length > 64) {
+      throw new TypeError(
+        'ui_frame_rendered slot must be a non-empty string of at most 64 characters',
+      );
+    }
+    const sink = value.sink;
+    if (typeof sink !== 'string' || !/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(sink)) {
+      throw new TypeError('ui_frame_rendered sink must be a bounded identifier');
+    }
+    const rawByteLength = value.byteLength;
+    if (
+      typeof rawByteLength !== 'number' ||
+      !Number.isInteger(rawByteLength) ||
+      rawByteLength < 0
+    ) {
+      throw new TypeError('ui_frame_rendered byteLength must be a non-negative integer');
+    }
+    return Object.freeze({
+      schema: HOST_EVIDENCE_SCHEMA,
+      event: 'ui_frame_rendered',
+      runId: common.runId,
+      pluginId: common.pluginId,
+      instanceEpoch: common.instanceEpoch,
+      slot,
+      sink,
+      byteLength: rawByteLength,
       pid: common.pid,
       wallTimestamp: common.wallTimestamp,
     });

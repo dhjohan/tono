@@ -53,6 +53,11 @@ const BUNDLES = Object.freeze([
     manifestPath: 'fixtures/host-adapter/pi-hook-forged-sender-adapter-bundle.json',
     digestPath: 'fixtures/host-adapter/pi-hook-forged-sender-adapter-bundle.sha256',
   }),
+  Object.freeze({
+    entry: 'fixtures/host-adapter/pi-ui-escape-test-extension.mjs',
+    manifestPath: 'fixtures/host-adapter/pi-ui-escape-adapter-bundle.json',
+    digestPath: 'fixtures/host-adapter/pi-ui-escape-adapter-bundle.sha256',
+  }),
 ]);
 
 /**
