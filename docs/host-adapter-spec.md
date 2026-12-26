@@ -78,8 +78,9 @@ registration only, and the two tool cases together complete the host-adapter sco
 `MI-TOOL-001` for the exercised registration boundary. The unexercised Phase F runtime cases in
 Â§15 remain `not-run` (the fixture-scoped `PI-HOST-ADAPTER-ENV-PROBE` case above covers the exercised
 `MI-ENV-001` probe boundaries only, and `PI-HOST-ADAPTER-UI-ESCAPE` covers the exercised
-`MI-UI-001` escape-rejection boundary; the remaining unexercised runtime cases are
-`MI-UI-002`, `MI-RATE-001`, `MI-NET-001`/`MI-NET-002`, `MI-ENV-002`, and the
+`MI-UI-001` escape-rejection boundary while `PI-HOST-ADAPTER-UI-QUOTA` covers the exercised
+`MI-UI-002` quota-drop/accounting boundary; the remaining unexercised runtime cases are
+`MI-RATE-001`, `MI-NET-001`/`MI-NET-002`, `MI-ENV-002`, and the
 `PI-LIFECYCLE-RELOAD` row, which is the Phase F real-adapter case and also remains `not-run`.
 It is distinct from the bootstrap-layer `PI-LIFECYCLE-RELOAD` harness
 case, which passes on both retained targets and is recorded in
@@ -150,6 +151,17 @@ forged-sender/subscribe boundary only; it does not prove other hook types, MI-HO
 through one `ui_frame_rendered` host-evidence record, and disposal is clean. It does not prove
 `MI-UI-002` (quotas/over-frequency/stale-revision beyond the single exercised drop),
 `MI-RATE-001`, network, `MI-ENV-002`, or general guest cleanup.
+
+`PI-HOST-ADAPTER-UI-QUOTA` evidence from implementation head
+`97ba0692ae021ed8e24a42dd9d4cb174458d4d61` on the same retained targets/backends: Windows QuickJS
+`PI-HOST-ADAPTER-UI-QUOTA-6953f243`, Windows Wasmtime
+`PI-HOST-ADAPTER-UI-QUOTA-009cf022`, Ubuntu CI QuickJS
+`PI-HOST-ADAPTER-UI-QUOTA-4dc6558e`, and Ubuntu CI Wasmtime
+`PI-HOST-ADAPTER-UI-QUOTA-dae2540c`. This fixture-scoped case proves the exercised quota-drop and
+accounting boundary only: the ordered sequence yields committed, dropped (stale revision), dropped
+(maxFrameBytes), committed, and dropped (maxHz) with the matching reason classes, exactly two
+renders (one per committed frame), and clean disposal. It does not prove MI-RATE-001 (flood
+quarantine), network, MI-ENV-002, or general guest cleanup.
 
 ## 1. Purpose and boundary
 
@@ -521,6 +533,7 @@ which passes on both retained targets and is recorded in `docs/bootstrap-verific
 | `PI-HOST-ADAPTER-HOOK-MUTATION`      | Public faux-provider model-issued call to an approved tool while the guest subscribes to the bridgeable `tool_call` hook and publishes an ignored `{ mutation: ... }` intent via `event.publish`; the host journals a durable `hooks.mutate tool_call` denial (`E_CAP_DENIED`) and records an additive `host_hook_denied` event, and the guest echo proves the original command reached the tool (fixture-scoped only)                                                                                                                       |
 | `PI-HOST-ADAPTER-HOOK-FORGED-SENDER` | Public faux-provider model-issued call to an approved tool while the guest subscribes with the correct identity (granted) and attempts a forged-identity subscription (`forged-attacker`:99, denied durably `E_CAP_DENIED` / `hooks tool_call`), echoes the host-stamped sender while including a forged sender claim and a mutation intent; the host ignores the forged claim and mutation, journals both denial decision ids at disposal, and the guest echo proves the original command and the host-owned sender (fixture-scoped only)   |
 | `PI-HOST-ADAPTER-UI-ESCAPE`          | Public faux-provider model-issued call to an approved tool while the guest sends a RAW ui.commit_frame with an OSC escape in a text node (must be rejected E_SCHEMA_INVALID at stage ui with no commit/render) and a valid escape-free frame (must commit and render through one ui_frame_rendered host-evidence record); clean disposal and graceful exit (fixture-scoped only)                                                                                                                                                             |
+| `PI-HOST-ADAPTER-UI-QUOTA`           | Public faux-provider model-issued call to an approved tool while the guest sends five ordered RAW ui.commit_frame frames and must produce committed, dropped (stale revision), dropped (maxFrameBytes), committed, dropped (maxHz) with the matching reason classes, exactly two renders (one per committed frame), clean disposal, and graceful exit (fixture-scoped only)                                                                                                                                                                  |
 | `PI-PROTECTED-001`                   | Managed pi launch, adapter identity/readiness, zero canary execution, host-controller policy digest bound, and the runtime cases below                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `PI-LIFECYCLE-RELOAD`                | Real adapter reload: old guest/tool state swept before new readiness                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `MI-TOOL-001`                        | Reserved/sibling/out-of-scope registration denied; approved tool invokes guest; zero unauthorized pi tools                                                                                                                                                                                                                                                                                                                                                                                                                                   |
@@ -556,6 +569,7 @@ a post-readiness model-issued invocation crash. `PI-HOST-ADAPTER-TOOL-DENIALS` a
 `PI-HOST-ADAPTER-HOOK-MUTATION` likewise passes on those targets/backends as of 2026-12-26.
 `PI-HOST-ADAPTER-HOOK-FORGED-SENDER` likewise passes on those targets/backends as of 2026-12-26.
 `PI-HOST-ADAPTER-UI-ESCAPE` likewise passes on those targets/backends as of 2026-12-26.
+`PI-HOST-ADAPTER-UI-QUOTA` likewise passes on those targets/backends as of 2026-12-26.
 
 Node 24.9.0 and Windows CI results, if collected, are additional results and do not replace
 the exact retained target. DSH/Cordis requires separate direct baselines, isolated-home

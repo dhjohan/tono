@@ -53,7 +53,7 @@ test('Phase F records all host invariants and runtime case boundaries', () => {
   }
   assert.match(
     contract,
-    /Phase F host-adapter cases - startup\/tool\/result-bound\/env-probe\/hook-mutation\/hook-forged-sender\/ui-escape\/reload\/crash\/tool-denial implemented, remaining adversarial cases not-run/,
+    /Phase F host-adapter cases - startup\/tool\/result-bound\/env-probe\/hook-mutation\/hook-forged-sender\/ui-escape\/ui-quota\/reload\/crash\/tool-denial implemented, remaining adversarial cases not-run/,
   );
   assert.match(contract, /PI-HOST-ADAPTER-RELOAD-ORDER/);
   assert.match(spec, /PI-HOST-ADAPTER-RELOAD-ORDER/);
@@ -134,6 +134,15 @@ test('Phase F records refreshed implementation-head case IDs on all retained tar
     assert.ok(
       refreshedRecords.includes('PI-HOST-ADAPTER-UI-ESCAPE'),
       'refreshed ui-escape records missing PI-HOST-ADAPTER-UI-ESCAPE',
+    );
+  }
+  const uiQuotaHead = '97ba0692ae021ed8e24a42dd9d4cb174458d4d61';
+  for (const source of [spec, contract]) {
+    assert.match(source, new RegExp(`implementation head\\s*\\\`?${uiQuotaHead}`));
+    const refreshedRecords = source.split(uiQuotaHead).slice(1).join('');
+    assert.ok(
+      refreshedRecords.includes('PI-HOST-ADAPTER-UI-QUOTA'),
+      'refreshed ui-quota records missing PI-HOST-ADAPTER-UI-QUOTA',
     );
   }
 });
