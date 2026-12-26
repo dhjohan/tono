@@ -206,10 +206,10 @@ reconciliation PR aligns the table row to the rejection wording and records the 
 - The hooks and UI slices become implementable without new wire methods, frame types, or
   manifest/lock schema changes; the frozen manifest, lockfile, RPC, and SDK surfaces are
   reused as-is.
-- `MI-HOOK-001`, `MI-HOOK-002`, and `MI-UI-001` now have passing real-host-adapter
-  evidence on the retained matrix (recorded in `docs/bootstrap-verification-contract.md` and
-  `docs/host-adapter-spec.md` §15/§16); `MI-UI-002` and `MI-RATE-001` remain `not-run`.
-  This ADR proves nothing by itself.
+- `MI-HOOK-001`, `MI-HOOK-002`, `MI-UI-001`, and `MI-UI-002` now have passing
+  real-host-adapter evidence on the retained matrix (recorded in
+  `docs/bootstrap-verification-contract.md` and `docs/host-adapter-spec.md` §15/§16);
+  `MI-RATE-001` remains `not-run`. This ADR proves nothing by itself.
 - The host renderer surface stays text-only. No guest-controlled component, theme,
   dialog, or terminal input ever reaches pi.
 - Panel rendering and styled rendering through the pi sinks are deferred to a later ADR
