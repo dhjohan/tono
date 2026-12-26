@@ -350,3 +350,69 @@ test('ui.commit_frame drops a stale-revision frame with E_RATE_LIMITED reasonCla
   assert.equal(dropTrace.reasonClass, 'revision');
   await supervisor.dispose();
 });
+
+test('three quota drops trip the breaker and deny the next request E_GUEST_QUARANTINED', async () => {
+  const renders = /** @type {Array<Record<string, unknown>>} */ ([]);
+  const backend = createFakeBackend({
+    requests: [
+      uiCommitRequest(
+        frame({
+          slot: 'statusline',
+          revision: 1,
+          nodes: [{ kind: 'text', text: 'x'.repeat(512) }],
+        }),
+      ),
+      uiCommitRequest(
+        frame({
+          slot: 'statusline',
+          revision: 2,
+          nodes: [{ kind: 'text', text: 'x'.repeat(512) }],
+        }),
+      ),
+      uiCommitRequest(
+        frame({
+          slot: 'statusline',
+          revision: 3,
+          nodes: [{ kind: 'text', text: 'x'.repeat(512) }],
+        }),
+      ),
+      uiCommitRequest(
+        frame({ slot: 'statusline', revision: 4, nodes: [{ kind: 'text', text: 'after' }] }),
+      ),
+    ],
+  });
+  const supervisor = createKernelSupervisor(
+    supervisorOptions({
+      backend,
+      manifestCapabilities: Object.freeze({
+        ...UI_CAPABILITIES,
+        ui: Object.freeze({ slots: UI_CAPABILITIES.ui.slots, maxFrameBytes: 64, maxHz: 10 }),
+      }),
+      failureThreshold: 3,
+      keepAliveOnComplete: true,
+      onUiCommitRender: (committed) => renders.push(committed),
+    }),
+  );
+  await supervisor.start();
+  await supervisor.run();
+  const snapshot = supervisor.snapshot();
+
+  const responses = backend.getResponses().map((raw) => JSON.parse(raw));
+  assert.equal(responses[0].decision, 'dropped');
+  assert.equal(responses[1].decision, 'dropped');
+  assert.equal(responses[2].decision, 'dropped');
+  assert.match(responses[0].reason, /maxFrameBytes/);
+  assert.equal(responses[3].decision, 'denied');
+  assert.equal(responses[3].code, 'E_GUEST_QUARANTINED');
+  assert.equal(responses[3].scope, 'ui.quarantine');
+  assert.ok(
+    snapshot.traces?.some((trace) => trace.event === 'guest_quarantine_enter'),
+    'expected a guest_quarantine_enter trace on the breaker trip',
+  );
+  assert.equal(renders.length, 0, 'quarantined drops must not render');
+
+  const disposal = await supervisor.dispose();
+  assert.equal(disposal.exitObserved, true);
+  assert.equal(disposal.retainedResources, 0);
+  assert.equal(backend.isDisposed(), true);
+});

@@ -544,6 +544,34 @@ export function createKernelSupervisor(options) {
     return disposal;
   }
 
+  let quarantined = false;
+
+  /**
+   * Record one ui quota-drop as a breaker failure. After the configured strike threshold
+   * the breaker trips; the supervisor emits `guest_quarantine_enter` and marks the instance
+   * quarantined so subsequent requests are denied `E_GUEST_QUARANTINED` (ADR 0006 §6).
+   * The drop itself still returns its `E_RATE_LIMITED` response; the instance is disposed
+   * on session end / explicit disposal with zero retained resources.
+   *
+   * @returns {boolean} true when this drop tripped the breaker
+   */
+  function recordUiDropStrike() {
+    try {
+      const result = breaker.recordFailure({ code: 'E_RATE_LIMITED', stage: 'ui' });
+      if (result.transition !== null && result.transition.event === 'trip') {
+        quarantined = true;
+        emit('guest_quarantine_enter', {
+          code: 'E_GUEST_QUARANTINED',
+          stage: 'policy',
+        });
+        return true;
+      }
+    } catch {
+      // Failure accounting never blocks the drop itself.
+    }
+    return false;
+  }
+
   /**
    * @param {string} trapClass
    */
@@ -755,6 +783,7 @@ export function createKernelSupervisor(options) {
       code: 'E_RATE_LIMITED',
       stage: 'ui',
     });
+    recordUiDropStrike();
     return encodeKernelResponse({
       decision: 'dropped',
       decisionId: recorded.decisionId,
@@ -767,6 +796,15 @@ export function createKernelSupervisor(options) {
    * @returns {Promise<string>}
    */
   async function handleGuestRequest(text) {
+    if (quarantined) {
+      const denial = journal.append(createPolicyDecisionRecord('denied', 'ui.quarantine'));
+      return encodeKernelResponse({
+        decision: 'denied',
+        code: 'E_GUEST_QUARANTINED',
+        decisionId: denial.decisionId,
+        scope: 'ui.quarantine',
+      });
+    }
     if (state !== 'ready' && state !== 'running') {
       throw kernelFail('kernel guest request', 'instance is not live', state);
     }

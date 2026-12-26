@@ -63,6 +63,11 @@ const BUNDLES = Object.freeze([
     manifestPath: 'fixtures/host-adapter/pi-ui-quota-adapter-bundle.json',
     digestPath: 'fixtures/host-adapter/pi-ui-quota-adapter-bundle.sha256',
   }),
+  Object.freeze({
+    entry: 'fixtures/host-adapter/pi-rate-test-extension.mjs',
+    manifestPath: 'fixtures/host-adapter/pi-rate-adapter-bundle.json',
+    digestPath: 'fixtures/host-adapter/pi-rate-adapter-bundle.sha256',
+  }),
 ]);
 
 /**

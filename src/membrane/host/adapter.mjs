@@ -583,7 +583,7 @@ export async function activatePiAdapter(input) {
       artifactDigest: config.policy.entrySha256,
       backend: config.backend,
       keepAliveOnComplete: true,
-      failureThreshold: 3,
+      failureThreshold: 5,
       onUiCommitRender: renderUiFrame,
     });
     supervisor = candidate;
