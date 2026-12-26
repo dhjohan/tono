@@ -192,23 +192,24 @@ The only pi UI methods the adapter may use to render a guest frame:
 
 ### Reconciliation note: `MI-UI-001` wording
 
-The adversarial table in `docs/bootstrap-verification-contract.md` states the expected
-result for `MI-UI-001` as "Non-SGR sequences stripped". The Phase F host path rejects
-hostile sequences at the declarative boundary with `E_SCHEMA_INVALID` and never repairs
-them (`docs/declarative-ui-spec.md` §3 and §6; `docs/host-adapter-spec.md` §15 records
-"rejected at the declarative boundary"). Rejection is stronger than stripping: nothing
-non-SGR can reach the renderer, so the table's expected outcome holds. A follow-up
-docs-only reconciliation may align the table wording; this ADR records the decision and
-does not silently amend the contract.
+The adversarial table in `docs/bootstrap-verification-contract.md` originally stated the
+expected result for `MI-UI-001` as "Non-SGR sequences stripped". The Phase F host path
+rejects hostile sequences at the declarative boundary with `E_SCHEMA_INVALID` and never
+repairs them (`docs/declarative-ui-spec.md` §3 and §6; `docs/host-adapter-spec.md` §15
+records "rejected at the declarative boundary"). Rejection is stronger than stripping:
+nothing non-SGR can reach the renderer, so the table's expected outcome holds. This
+reconciliation PR aligns the table row to the rejection wording and records the passing
+`PI-HOST-ADAPTER-UI-ESCAPE` evidence; `MI-UI-002` and `MI-RATE-001` remain `not-run`.
 
 ## Consequences
 
 - The hooks and UI slices become implementable without new wire methods, frame types, or
   manifest/lock schema changes; the frozen manifest, lockfile, RPC, and SDK surfaces are
   reused as-is.
-- `MI-HOOK-001`, `MI-HOOK-002`, `MI-UI-001`, `MI-UI-002`, and `MI-RATE-001` remain
-  `not-run` until their real-host-adapter evidence passes on the retained matrix. This
-  ADR proves nothing by itself.
+- `MI-HOOK-001`, `MI-HOOK-002`, and `MI-UI-001` now have passing real-host-adapter
+  evidence on the retained matrix (recorded in `docs/bootstrap-verification-contract.md` and
+  `docs/host-adapter-spec.md` §15/§16); `MI-UI-002` and `MI-RATE-001` remain `not-run`.
+  This ADR proves nothing by itself.
 - The host renderer surface stays text-only. No guest-controlled component, theme,
   dialog, or terminal input ever reaches pi.
 - Panel rendering and styled rendering through the pi sinks are deferred to a later ADR
