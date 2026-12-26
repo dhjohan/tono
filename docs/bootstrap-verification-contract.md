@@ -135,7 +135,7 @@ confinement, production deployment, or any host support claim. The remaining Pha
 host-adapter runtime rows and adversarial matrix remain `not-run` except for the scoped
 cases recorded below.
 
-## Phase F host-adapter cases — startup/tool/result-bound/reload/crash/tool-denial implemented, remaining adversarial cases not-run
+## Phase F host-adapter cases — startup/tool/result-bound/env-probe/reload/crash/tool-denial implemented, remaining adversarial cases not-run
 
 The Phase F host-adapter contract is frozen in `docs/host-adapter-spec.md`. A real pi adapter
 and policy pack now exist under `src/membrane/host/` and `fixtures/host-adapter/`, and
@@ -248,6 +248,28 @@ are Windows QuickJS `PI-HOST-ADAPTER-RESULT-BOUND-27c92685`, Windows Wasmtime
 tool-result sanitization and bounded rejection path only; it does not prove hooks, UI, rate
 limiting, network, environment isolation, or general guest cleanup.
 
+`PI-HOST-ADAPTER-ENV-PROBE` passes via
+`node scripts/bootstrap/host-adapter-env-probe-run.mjs` on the same retained targets and
+backends. A public faux provider emits one model-issued `kernel_env_probe` call through pi's
+normal tool pipeline. The guest reports no forbidden globals or forbidden/Function-constructor
+types, `process.env` unreadable, the guest Function constructor unable to reach the host process
+and bound to the guest global, denied `fs` and `secrets` capability requests returning
+`E_CAP_DENIED`, and the expected bridge/handler function types without returning environment
+values. The evaluator requires exactly one non-error transcript tool result with a policy
+decision ID, the exact bounded JSON shape, the exact final assistant text
+`membrane env-probe complete`, the complete adapter lifecycle trace, launch provenance, and
+graceful host exit; its negative controls cover forbidden globals/types, readable `process.env`,
+constructor host reachability, non-guest constructor global, capability grant/omission, wrong
+bridge/handler types, non-canonical bytes, wrong transcript shape, incomplete trace lifecycle,
+and non-graceful exit. Passing cases are Windows QuickJS
+`PI-HOST-ADAPTER-ENV-PROBE-8a45d1ef`, Windows Wasmtime
+`PI-HOST-ADAPTER-ENV-PROBE-3be2ee72`, Ubuntu CI QuickJS
+`PI-HOST-ADAPTER-ENV-PROBE-7f7d5618`, and Ubuntu CI Wasmtime
+`PI-HOST-ADAPTER-ENV-PROBE-75f11069`. This fixture-scoped case proves the exercised
+environment-probe path only; it does not prove general environment isolation, raw diagnostic
+sanitization (`MI-ENV-002`), hooks, UI, rate limiting, network behavior, or general guest
+cleanup.
+
 The code-audit remediation reran every case above on the retained targets from implementation head
 `74997d1f196f57bc39e8855717839b748c8882c2`. The current startup, tool-call, reload, crash, and
 tool-denial records are:
@@ -272,11 +294,21 @@ on the retained CI runners (Ubuntu `PI-HOST-ADAPTER-RESULT-BOUND-0b1c011b`, Wind
 `PI-HOST-ADAPTER-RESULT-BOUND-cd0049f5`) after the daemon protocol line-separator fix; these
 additional results do not replace the retained Node.js `22.19.0` matrix.
 
-The following runtime cases remain `not-run`; they require real hook, UI, and
-network traffic through the protected pi launch:
+`PI-HOST-ADAPTER-ENV-PROBE` evidence from implementation head
+`8447ad09283c4ac0b2c9aca627ea56e902535966` on the same retained targets/backends: Windows QuickJS
+`PI-HOST-ADAPTER-ENV-PROBE-8a45d1ef`, Windows Wasmtime
+`PI-HOST-ADAPTER-ENV-PROBE-3be2ee72`, Ubuntu CI QuickJS
+`PI-HOST-ADAPTER-ENV-PROBE-7f7d5618`, and Ubuntu CI Wasmtime
+`PI-HOST-ADAPTER-ENV-PROBE-75f11069`. Additional Node.js `24.9.0` Wasmtime runs also passed
+on the retained CI runners (Ubuntu `PI-HOST-ADAPTER-ENV-PROBE-10149fe8`, Windows
+`PI-HOST-ADAPTER-ENV-PROBE-dd99adf0`); these additional results do not replace the retained
+Node.js `22.19.0` matrix.
+
+The following runtime and adversarial cases remain `not-run`; they require real hook, UI,
+network, or remaining environment-diagnostic traffic through the protected pi launch:
 
 ```text
-MI-ENV-001
+MI-ENV-002
 MI-NET-001
 MI-NET-002
 MI-HOOK-001
