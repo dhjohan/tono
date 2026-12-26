@@ -1,0 +1,17 @@
+{
+  "lockVersion": 1,
+  "entries": [
+    {
+      "pluginId": "host-adapter-rate-quarantine-fixture",
+      "version": "0.1.0",
+      "tier": 1,
+      "entrySha256": "042833f2bdfe9907530dc3741bb4978f098f1caded81d10e91bd6453b52a39ab",
+      "manifestSha256": "380e94330649ae9a20e923144c447cb1d06e530df0fafaa673ea30186032e121",
+      "capabilitiesSha256": "279f7f3088031637aec05000bce0c43f5a3fc340b345f2fc62406b3aac7ae646",
+      "hostContracts": {
+        "piExtensionApi": "^1.1.0"
+      },
+      "approvalId": "host-adapter-rate-quarantine-fixture-0001"
+    }
+  ]
+}
