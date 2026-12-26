@@ -265,3 +265,88 @@ test('ui.commit_frame is denied when the manifest approves no ui group', async (
   );
   await supervisor.dispose();
 });
+
+test('ui.commit_frame drops an oversized frame with E_RATE_LIMITED reasonClass maxFrameBytes', async () => {
+  const renders = /** @type {Array<Record<string, unknown>>} */ ([]);
+  const backend = createFakeBackend({
+    requests: [
+      uiCommitRequest(
+        frame({
+          slot: 'statusline',
+          revision: 1,
+          nodes: [{ kind: 'text', text: 'x'.repeat(512) }],
+        }),
+      ),
+    ],
+  });
+  const supervisor = createKernelSupervisor(
+    supervisorOptions({
+      backend,
+      manifestCapabilities: Object.freeze({
+        ...UI_CAPABILITIES,
+        ui: Object.freeze({ slots: UI_CAPABILITIES.ui.slots, maxFrameBytes: 64, maxHz: 10 }),
+      }),
+      keepAliveOnComplete: true,
+      onUiCommitRender: (committed) => renders.push(committed),
+    }),
+  );
+  await supervisor.start();
+  await supervisor.run();
+  const snapshot = supervisor.snapshot();
+
+  const body = JSON.parse(backend.getResponses()[0]);
+  assert.equal(body.decision, 'dropped');
+  assert.match(body.reason, /maxFrameBytes/);
+  assert.equal(renders.length, 0, 'an oversized frame must not render');
+
+  const dropTrace = snapshot.traces?.find((trace) => trace.event === 'ui_frame_drop');
+  assert.ok(dropTrace !== undefined);
+  assert.equal(dropTrace.code, 'E_RATE_LIMITED');
+  assert.equal(dropTrace.stage, 'ui');
+  assert.equal(dropTrace.reasonClass, 'maxFrameBytes');
+  assert.ok(
+    snapshot.decisions?.some(
+      (decision) => decision.decision === 'denied' && decision.scope === 'ui.slots statusline',
+    ),
+    'expected a durable quota-drop denial',
+  );
+  await supervisor.dispose();
+});
+
+test('ui.commit_frame drops a stale-revision frame with E_RATE_LIMITED reasonClass revision', async () => {
+  const renders = /** @type {Array<Record<string, unknown>>} */ ([]);
+  const backend = createFakeBackend({
+    requests: [
+      uiCommitRequest(
+        frame({ slot: 'statusline', revision: 1, nodes: [{ kind: 'text', text: 'base' }] }),
+      ),
+      uiCommitRequest(
+        frame({ slot: 'statusline', revision: 1, nodes: [{ kind: 'text', text: 'stale' }] }),
+      ),
+    ],
+  });
+  const supervisor = createKernelSupervisor(
+    supervisorOptions({
+      backend,
+      manifestCapabilities: UI_CAPABILITIES,
+      keepAliveOnComplete: true,
+      onUiCommitRender: (committed) => renders.push(committed),
+    }),
+  );
+  await supervisor.start();
+  await supervisor.run();
+  const snapshot = supervisor.snapshot();
+
+  const responses = backend.getResponses().map((raw) => JSON.parse(raw));
+  assert.equal(responses[0].decision, 'committed');
+  assert.equal(responses[1].decision, 'dropped');
+  assert.match(responses[1].reason, /revision/);
+  assert.equal(renders.length, 1, 'only the accepted commit may render');
+
+  const dropTrace = snapshot.traces?.find((trace) => trace.event === 'ui_frame_drop');
+  assert.ok(dropTrace !== undefined);
+  assert.equal(dropTrace.code, 'E_RATE_LIMITED');
+  assert.equal(dropTrace.stage, 'ui');
+  assert.equal(dropTrace.reasonClass, 'revision');
+  await supervisor.dispose();
+});
