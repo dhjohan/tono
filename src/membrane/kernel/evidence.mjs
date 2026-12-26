@@ -23,6 +23,9 @@ export const KERNEL_TRACE_EVENTS = Object.freeze([
   'guest_instantiate',
   'capability_granted',
   'capability_denied',
+  'ui_frame_commit',
+  'ui_frame_drop',
+  'ui_frame_reject',
   'guest_trap',
   'guest_quarantine_enter',
   'guest_dispose',
@@ -59,6 +62,8 @@ const DECISION_ID_PATTERN = /^dec-[0-9a-f]{16}$/;
  * @property {string | null} [decisionId]
  * @property {string | null} [code]
  * @property {string | null} [stage]
+ * @property {string | null} [slot]
+ * @property {string | null} [reasonClass]
  * @property {string | null} [trapClass]
  */
 
@@ -111,6 +116,8 @@ export function createKernelTrace(input) {
   }
   const code = readOptionalTraceText(input.code, 'kernel trace.code', 64);
   const stage = readOptionalTraceText(input.stage, 'kernel trace.stage', 32);
+  const slot = readOptionalTraceText(input.slot, 'kernel trace.slot', 64);
+  const reasonClass = readOptionalTraceText(input.reasonClass, 'kernel trace.reasonClass', 32);
   const trapClass = readOptionalTraceText(input.trapClass, 'kernel trace.trapClass', 32);
   if (trapClass !== null && !TRAP_CLASS_SET.has(trapClass)) {
     throw kernelFail('kernel trace.trapClass', 'must be a frozen trap class', trapClass);
@@ -126,6 +133,8 @@ export function createKernelTrace(input) {
       decisionId,
       code,
       stage,
+      slot,
+      reasonClass,
       trapClass,
     })
   );

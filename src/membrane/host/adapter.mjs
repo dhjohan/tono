@@ -499,6 +499,73 @@ export async function activatePiAdapter(input) {
     return activationPromise;
   }
 
+  /**
+   * ADR 0006 decision 4/5: render a committed, validated frame through the host-owned
+   * text-safe pi sinks (statusline→setStatus, widget→setWidget(string[]),
+   * notification→notify; panel is shadow-only). The frame is the guard-validated tree with
+   * no escapes/control chars; the adapter flattens it to text and never forwards raw
+   * content to pi beyond that text. A host-evidence `ui_frame_rendered` record (slot, sink,
+   * byte length — no raw frame content) proves the adapter render path fired for a commit
+   * and did not fire for a rejection.
+   *
+   * @param {Readonly<Record<string, unknown>>} frame
+   */
+  function renderUiFrame(frame) {
+    const slot = typeof frame.slot === 'string' ? frame.slot : '';
+    const nodes = Array.isArray(frame.nodes) ? frame.nodes : [];
+    /** @type {string[]} */
+    const lines = [];
+    const flatten = (/** @type {unknown} */ node) => {
+      if (!isPlainRecord(node)) return;
+      if (node.kind === 'text' && typeof node.text === 'string') {
+        lines.push(node.text);
+      } else if (node.kind === 'label' && isPlainRecord(node.values)) {
+        lines.push(JSON.stringify(node.values));
+      } else if (node.kind === 'list' && Array.isArray(node.items)) {
+        for (const item of node.items) flatten(item);
+      } else if (node.kind === 'group' && Array.isArray(node.children)) {
+        for (const child of node.children) flatten(child);
+      } else if (node.kind === 'spacer') {
+        lines.push(' '.repeat(Math.min(64, Math.max(1, Number(node.size) || 1))));
+      }
+    };
+    for (const node of nodes) flatten(node);
+    const text = lines.join('\n');
+    const encoder = new globalThis.TextEncoder();
+    const sink =
+      slot === 'statusline'
+        ? 'setStatus'
+        : slot === 'widget'
+          ? 'setWidget'
+          : slot === 'notification'
+            ? 'notify'
+            : null;
+    // Best-effort pi text-safe sink invocation; the host-evidence record below is the
+    // authoritative render proof and never retains raw frame content.
+    try {
+      if (sink === 'setStatus' && typeof pi.setStatus === 'function') pi.setStatus(slot, text);
+      else if (sink === 'setWidget' && typeof pi.setWidget === 'function')
+        pi.setWidget(slot, [text]);
+      else if (sink === 'notify' && typeof pi.notify === 'function') pi.notify(text);
+    } catch {
+      // A missing pi sink must not fail the committed decision; the render is recorded.
+    }
+    if (hostEvidence !== null) {
+      appendHostEvidenceRecord(hostEvidence.filePath, {
+        schema: 'membrane.host.evidence.v1',
+        event: 'ui_frame_rendered',
+        runId: hostEvidence.runId,
+        pluginId: hostEvidence.pluginId,
+        instanceEpoch: hostEvidence.instanceEpoch,
+        slot,
+        sink: sink ?? 'shadow-only',
+        byteLength: encoder.encode(text).length,
+        pid: process.pid,
+        wallTimestamp: new Date().toISOString(),
+      });
+    }
+  }
+
   async function activateSessionOnce() {
     assertSessionActivatable();
     const existingTools = /** @type {unknown[]} */ (pi.getAllTools());
@@ -517,6 +584,7 @@ export async function activatePiAdapter(input) {
       backend: config.backend,
       keepAliveOnComplete: true,
       failureThreshold: 3,
+      onUiCommitRender: renderUiFrame,
     });
     supervisor = candidate;
     try {

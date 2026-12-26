@@ -24,6 +24,7 @@ export const KERNEL_METHODS = Object.freeze([
   'capability.request',
   'tool.register',
   'event.subscribe',
+  'ui.commit_frame',
 ]);
 
 /**
@@ -46,7 +47,7 @@ const MAX_ERROR_MESSAGE_LENGTH = 256;
 /**
  * @typedef {Object} KernelRequest
  * @property {'membrane.kernel.v1'} frame
- * @property {'capability.request' | 'tool.register' | 'event.subscribe'} method
+ * @property {'capability.request' | 'tool.register' | 'event.subscribe' | 'ui.commit_frame'} method
  * @property {Record<string, unknown>} params
  */
 

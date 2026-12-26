@@ -73,6 +73,22 @@ function hookDeniedRecord(overrides = {}) {
   };
 }
 
+function uiRenderedRecord(overrides = {}) {
+  return {
+    schema: 'membrane.host.evidence.v1',
+    event: 'ui_frame_rendered',
+    runId: RUN_ID,
+    pluginId: 'host-adapter-fixture',
+    instanceEpoch: 1,
+    slot: 'statusline',
+    sink: 'setStatus',
+    byteLength: 8,
+    pid: 123,
+    wallTimestamp: TIMESTAMP,
+    ...overrides,
+  };
+}
+
 function disposeRecord(overrides = {}) {
   return {
     schema: 'membrane.host.evidence.v1',
@@ -260,6 +276,30 @@ test('host evidence validates closed hook-denied records and rejects malformed d
         },
       ],
     }),
+  ]) {
+    assert.throws(() => validateHostEvidenceRecord(broken), TypeError);
+  }
+});
+
+test('host evidence validates closed ui-frame-rendered records', () => {
+  const rendered = validateHostEvidenceRecord(uiRenderedRecord());
+  assert.equal(rendered.event, 'ui_frame_rendered');
+  assert.equal(rendered.slot, 'statusline');
+  assert.equal(rendered.sink, 'setStatus');
+  assert.equal(rendered.byteLength, 8);
+  assert.ok(Object.isFrozen(rendered));
+
+  for (const broken of [
+    uiRenderedRecord({ event: 'ui_frame_dropped' }),
+    uiRenderedRecord({ slot: '' }),
+    uiRenderedRecord({ slot: 'x'.repeat(65) }),
+    uiRenderedRecord({ sink: '1setStatus' }),
+    uiRenderedRecord({ sink: 'setStatus; rm -rf /' }),
+    uiRenderedRecord({ byteLength: -1 }),
+    uiRenderedRecord({ byteLength: 8.5 }),
+    uiRenderedRecord({ byteLength: '8' }),
+    uiRenderedRecord({ content: 'raw frame' }),
+    uiRenderedRecord({ instanceEpoch: 0 }),
   ]) {
     assert.throws(() => validateHostEvidenceRecord(broken), TypeError);
   }
