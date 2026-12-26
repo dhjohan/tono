@@ -135,7 +135,7 @@ confinement, production deployment, or any host support claim. The remaining Pha
 host-adapter runtime rows and adversarial matrix remain `not-run` except for the scoped
 cases recorded below.
 
-## Phase F host-adapter cases — startup/tool/reload/crash/tool-denial implemented, remaining adversarial cases not-run
+## Phase F host-adapter cases — startup/tool/result-bound/reload/crash/tool-denial implemented, remaining adversarial cases not-run
 
 The Phase F host-adapter contract is frozen in `docs/host-adapter-spec.md`. A real pi adapter
 and policy pack now exist under `src/membrane/host/` and `fixtures/host-adapter/`, and
@@ -227,6 +227,27 @@ scope of `MI-TOOL-001` for the exercised registration boundary; the collision fi
 host sibling through the public pi API, not evidence of multi-guest support, and foreign
 kernel-instance ownership remains covered by the pure policy tests.
 
+`PI-HOST-ADAPTER-RESULT-BOUND` passes via
+`node scripts/bootstrap/host-adapter-result-bound-run.mjs` on the same retained targets and
+backends. A public faux provider emits two model-issued `kernel_result_bound` calls through
+pi's normal tool pipeline. The first returns a hostile result that must be sanitized before pi
+sees it: raw and parsed text must contain no forbidden C0/C1/ESC controls, line separators,
+bidi overrides/isolates, or default-ignorable characters (CR, LF, and TAB are ordinary text),
+must not retain the removed OSC target URL, and must preserve ordinary content including
+`line-0` and `line-2000`. The second returns a scrubbed-key collision that must be rejected by
+the host bound with exact text `membrane tool result rejected by the host bound`, `isError:
+true`, and `details.code === "E_SCHEMA_INVALID"`. The evaluator also requires exactly two
+transcript tool results, the exact final assistant text `membrane result-bound complete`, the
+complete adapter lifecycle trace, launch provenance, and graceful host exit; its negative
+controls cover hostile bytes, lost ordinary text, a retained OSC URL, wrong error shape,
+missing transcript results, incomplete trace lifecycle, and non-graceful exit. Passing cases
+are Windows QuickJS `PI-HOST-ADAPTER-RESULT-BOUND-27c92685`, Windows Wasmtime
+`PI-HOST-ADAPTER-RESULT-BOUND-34395134`, Ubuntu CI QuickJS
+`PI-HOST-ADAPTER-RESULT-BOUND-07dda5d0`, and Ubuntu CI Wasmtime
+`PI-HOST-ADAPTER-RESULT-BOUND-e989f9ad`. This fixture-scoped case proves the exercised
+tool-result sanitization and bounded rejection path only; it does not prove hooks, UI, rate
+limiting, network, environment isolation, or general guest cleanup.
+
 The code-audit remediation reran every case above on the retained targets from implementation head
 `74997d1f196f57bc39e8855717839b748c8882c2`. The current startup, tool-call, reload, crash, and
 tool-denial records are:
@@ -240,6 +261,16 @@ tool-denial records are:
 | `PI-HOST-ADAPTER-CRASH`            | `PI-HOST-ADAPTER-CRASH-b0683027`            | `PI-HOST-ADAPTER-CRASH-f240311f`            | `PI-HOST-ADAPTER-CRASH-a9de3473`            | `PI-HOST-ADAPTER-CRASH-5a646aac`            |
 | `PI-HOST-ADAPTER-TOOL-DENIALS`     | `PI-HOST-ADAPTER-TOOL-DENIALS-94b88661`     | `PI-HOST-ADAPTER-TOOL-DENIALS-34538af9`     | `PI-HOST-ADAPTER-TOOL-DENIALS-631741a4`     | `PI-HOST-ADAPTER-TOOL-DENIALS-926ff43e`     |
 | `PI-HOST-ADAPTER-TOOL-COLLISION`   | `PI-HOST-ADAPTER-TOOL-COLLISION-0cd20e05`   | `PI-HOST-ADAPTER-TOOL-COLLISION-ed9830f7`   | `PI-HOST-ADAPTER-TOOL-COLLISION-79067de1`   | `PI-HOST-ADAPTER-TOOL-COLLISION-c3d2adab`   |
+
+`PI-HOST-ADAPTER-RESULT-BOUND` evidence from implementation head
+`a32d7b4e7ec8056cca58fd88de19820f92121fbd` on the same retained targets/backends: Windows QuickJS
+`PI-HOST-ADAPTER-RESULT-BOUND-27c92685`, Windows Wasmtime
+`PI-HOST-ADAPTER-RESULT-BOUND-34395134`, Ubuntu CI QuickJS
+`PI-HOST-ADAPTER-RESULT-BOUND-07dda5d0`, and Ubuntu CI Wasmtime
+`PI-HOST-ADAPTER-RESULT-BOUND-e989f9ad`. Additional Node.js `24.9.0` Wasmtime runs also passed
+on the retained CI runners (Ubuntu `PI-HOST-ADAPTER-RESULT-BOUND-0b1c011b`, Windows
+`PI-HOST-ADAPTER-RESULT-BOUND-cd0049f5`) after the daemon protocol line-separator fix; these
+additional results do not replace the retained Node.js `22.19.0` matrix.
 
 The following runtime cases remain `not-run`; they require real hook, UI, and
 network traffic through the protected pi launch:

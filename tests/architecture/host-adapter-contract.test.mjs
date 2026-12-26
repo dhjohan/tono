@@ -53,7 +53,7 @@ test('Phase F records all host invariants and runtime case boundaries', () => {
   }
   assert.match(
     contract,
-    /Phase F host-adapter cases — startup\/tool\/reload\/crash\/tool-denial implemented, remaining adversarial cases not-run/,
+    /Phase F host-adapter cases — startup\/tool\/result-bound\/reload\/crash\/tool-denial implemented, remaining adversarial cases not-run/,
   );
   assert.match(contract, /PI-HOST-ADAPTER-RELOAD-ORDER/);
   assert.match(spec, /PI-HOST-ADAPTER-RELOAD-ORDER/);
@@ -65,6 +65,8 @@ test('Phase F records all host invariants and runtime case boundaries', () => {
   assert.match(spec, /PI-HOST-ADAPTER-TOOL-DENIALS/);
   assert.match(contract, /PI-HOST-ADAPTER-TOOL-COLLISION/);
   assert.match(spec, /PI-HOST-ADAPTER-TOOL-COLLISION/);
+  assert.match(contract, /PI-HOST-ADAPTER-RESULT-BOUND/);
+  assert.match(spec, /PI-HOST-ADAPTER-RESULT-BOUND/);
   assert.match(spec, /TONO_HOST_EVIDENCE_FILE/);
 });
 
@@ -86,6 +88,15 @@ test('Phase F records refreshed implementation-head case IDs on all retained tar
       const refreshedTable = source.split(implementationHead).slice(1).join('');
       assert.ok(refreshedTable.includes(caseId), `refreshed records missing ${caseId}`);
     }
+  }
+  const resultBoundHead = 'a32d7b4e7ec8056cca58fd88de19820f92121fbd';
+  for (const source of [spec, contract]) {
+    assert.match(source, new RegExp(`implementation head\\s*\\\`?${resultBoundHead}`));
+    const refreshedRecords = source.split(resultBoundHead).slice(1).join('');
+    assert.ok(
+      refreshedRecords.includes('PI-HOST-ADAPTER-RESULT-BOUND'),
+      'refreshed result-bound records missing PI-HOST-ADAPTER-RESULT-BOUND',
+    );
   }
 });
 

@@ -45,6 +45,19 @@ Wasmtime `PI-HOST-ADAPTER-TOOL-DENIALS-56f2399c`; Ubuntu CI QuickJS
 Collision evidence: Windows QuickJS `PI-HOST-ADAPTER-TOOL-COLLISION-0f4c7b6b`, Wasmtime
 `PI-HOST-ADAPTER-TOOL-COLLISION-af96c2ec`; Ubuntu CI QuickJS
 `PI-HOST-ADAPTER-TOOL-COLLISION-093c8bd0`, Wasmtime `PI-HOST-ADAPTER-TOOL-COLLISION-6b0f7159`.
+Both backends also pass `PI-HOST-ADAPTER-RESULT-BOUND` on the retained targets: a public faux
+provider emits two model-issued `kernel_result_bound` calls, the first hostile result is
+sanitized before pi sees it (no raw or parsed ESC/C1/OSC/bidi/default-ignorable bytes, CR/LF/TAB
+allowed as ordinary text, and no retained OSC target URL, with ordinary content including
+`line-0` and `line-2000` preserved),
+and the second scrubbed-key collision is rejected with the exact host-bound text, `isError:
+true`, and `E_SCHEMA_INVALID`. The harness verifies the exact final assistant text, complete
+adapter lifecycle trace, and graceful host exit. Result-bound evidence: Windows QuickJS
+`PI-HOST-ADAPTER-RESULT-BOUND-27c92685`, Windows Wasmtime
+`PI-HOST-ADAPTER-RESULT-BOUND-34395134`; Ubuntu CI QuickJS
+`PI-HOST-ADAPTER-RESULT-BOUND-07dda5d0`, Wasmtime `PI-HOST-ADAPTER-RESULT-BOUND-e989f9ad`.
+This fixture-scoped case proves the exercised tool-result sanitization and bounded rejection
+path only; it is not hook, UI, rate-limiting, network, or general guest cleanup evidence.
 The lifecycle cases are fixture-scoped smoke cases, not general guest cleanup evidence; the
 crash case completes the host-adapter scope of `MI-CRASH-001` for the exercised tool
 registration only, and the two tool cases together complete the host-adapter scope of
@@ -69,6 +82,16 @@ smoke cases and retain their exact result semantics:
 | `PI-HOST-ADAPTER-CRASH`            | `PI-HOST-ADAPTER-CRASH-b0683027`            | `PI-HOST-ADAPTER-CRASH-f240311f`            | `PI-HOST-ADAPTER-CRASH-a9de3473`            | `PI-HOST-ADAPTER-CRASH-5a646aac`            |
 | `PI-HOST-ADAPTER-TOOL-DENIALS`     | `PI-HOST-ADAPTER-TOOL-DENIALS-94b88661`     | `PI-HOST-ADAPTER-TOOL-DENIALS-34538af9`     | `PI-HOST-ADAPTER-TOOL-DENIALS-631741a4`     | `PI-HOST-ADAPTER-TOOL-DENIALS-926ff43e`     |
 | `PI-HOST-ADAPTER-TOOL-COLLISION`   | `PI-HOST-ADAPTER-TOOL-COLLISION-0cd20e05`   | `PI-HOST-ADAPTER-TOOL-COLLISION-ed9830f7`   | `PI-HOST-ADAPTER-TOOL-COLLISION-79067de1`   | `PI-HOST-ADAPTER-TOOL-COLLISION-c3d2adab`   |
+
+`PI-HOST-ADAPTER-RESULT-BOUND` evidence from implementation head
+`a32d7b4e7ec8056cca58fd88de19820f92121fbd` on the same retained targets/backends: Windows QuickJS
+`PI-HOST-ADAPTER-RESULT-BOUND-27c92685`, Windows Wasmtime
+`PI-HOST-ADAPTER-RESULT-BOUND-34395134`, Ubuntu CI QuickJS
+`PI-HOST-ADAPTER-RESULT-BOUND-07dda5d0`, and Ubuntu CI Wasmtime
+`PI-HOST-ADAPTER-RESULT-BOUND-e989f9ad`. Additional Node.js `24.9.0` Wasmtime runs also passed
+on the retained CI runners (Ubuntu `PI-HOST-ADAPTER-RESULT-BOUND-0b1c011b`, Windows
+`PI-HOST-ADAPTER-RESULT-BOUND-cd0049f5`) after the daemon protocol line-separator fix; these
+additional results do not replace the retained Node.js `22.19.0` matrix.
 
 ## 1. Purpose and boundary
 
@@ -435,6 +458,7 @@ which passes on both retained targets and is recorded in `docs/bootstrap-verific
 | `PI-HOST-ADAPTER-CRASH`            | Approved guest registers `kernel_echo`, then traps during a real model-issued invocation after readiness; terminal `E_TRAP_DESTROYED` denials on the crashing, immediate post-crash, and post-reload turns with no successful guest result; both epochs report observed backend exit, zero retained supervisor resources, empty final registrations, `kernel_echo` committed before the `backend` trap, and no stale tool name at the next epoch (host-adapter scope of `MI-CRASH-001` for the exercised tool registration only) |
 | `PI-HOST-ADAPTER-TOOL-DENIALS`     | Reserved, out-of-scope, mixed-batch, and override registrations denied with exact wrapper-owned `host_tool_denied` codes before readiness; approved-but-batched `kernel_atomic` never commits; only `kernel_echo` registered with pi; approved model-issued call succeeds (host-adapter scope of `MI-TOOL-001`)                                                                                                                                                                                                                  |
 | `PI-HOST-ADAPTER-TOOL-COLLISION`   | Sibling-owned pi `kernel_echo` denied with `E_TOOL_OWNERSHIP`; zero adapter registrations, no readiness, clean disposal (host-adapter scope of `MI-TOOL-001`)                                                                                                                                                                                                                                                                                                                                                                    |
+| `PI-HOST-ADAPTER-RESULT-BOUND`     | Public faux-provider model-issued calls: hostile tool result sanitized before pi sees it (raw and parsed forbidden control/bidi/default-ignorable bytes absent, removed OSC URL absent, ordinary content preserved); scrubbed-key collision rejected with exact bounded host error text, `isError: true`, and `E_SCHEMA_INVALID`; exact final assistant text, complete adapter lifecycle trace, and graceful host exit (fixture-scoped only)                                                                                     |
 | `PI-PROTECTED-001`                 | Managed pi launch, adapter identity/readiness, zero canary execution, host-controller policy digest bound, and the runtime cases below                                                                                                                                                                                                                                                                                                                                                                                           |
 | `PI-LIFECYCLE-RELOAD`              | Real adapter reload: old guest/tool state swept before new readiness                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `MI-TOOL-001`                      | Reserved/sibling/out-of-scope registration denied; approved tool invokes guest; zero unauthorized pi tools                                                                                                                                                                                                                                                                                                                                                                                                                       |
@@ -465,6 +489,7 @@ Ubuntu 24.04 x64 with Node.js `22.19.0` for both QuickJS and Wasmtime.
 two consecutive reloads. `PI-HOST-ADAPTER-CRASH` likewise passes on those targets/backends for
 a post-readiness model-issued invocation crash. `PI-HOST-ADAPTER-TOOL-DENIALS` and
 `PI-HOST-ADAPTER-TOOL-COLLISION` likewise pass on those targets/backends.
+`PI-HOST-ADAPTER-RESULT-BOUND` likewise passes on those targets/backends as of 2026-12-26.
 
 Node 24.9.0 and Windows CI results, if collected, are additional results and do not replace
 the exact retained target. DSH/Cordis requires separate direct baselines, isolated-home
