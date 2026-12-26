@@ -40,7 +40,7 @@
     },
     {
       "path": "src/membrane/host/adapter.mjs",
-      "sha256": "8cf159c5f655c80b7dc2d441a38f947ee6c97a2f3e8b2d038d4b39e26085e88a"
+      "sha256": "0e9f68d3b633367cc4f3cdacd002537d931805a45eace05977e9af2c9f213260"
     },
     {
       "path": "src/membrane/host/host-evidence.mjs",
@@ -84,7 +84,7 @@
     },
     {
       "path": "src/membrane/kernel/supervisor.mjs",
-      "sha256": "ee4a8b2666b083e0a00e6c250a665ad985e27c72f8f0017c3c0bb2f0c6aab3b4"
+      "sha256": "8994eb2f9217c86526863277baf165abed5a29da5302400a5380fdf09584fea8"
     },
     {
       "path": "src/membrane/kernel/wasmtime/backend.mjs",
