@@ -1,0 +1,17 @@
+{
+  "lockVersion": 1,
+  "entries": [
+    {
+      "pluginId": "host-adapter-hook-forged-sender-fixture",
+      "version": "0.1.0",
+      "tier": 1,
+      "entrySha256": "0386bc146ef72b465b0acc3a285e34877d00744d0ee4aee54668c7993604d32d",
+      "manifestSha256": "fd752e7418f89d83b8f6bda98fae686c78ac1ce4a150186319c2bb077e3a3f1d",
+      "capabilitiesSha256": "62b4f7868d6f7368c759c53fe8558af6144608c0acd25e1f8ecdce50fc1dc314",
+      "hostContracts": {
+        "piExtensionApi": "^1.1.0"
+      },
+      "approvalId": "host-adapter-hook-forged-sender-fixture-0001"
+    }
+  ]
+}
