@@ -56,6 +56,8 @@ jobs:
         run: node scripts/bootstrap/host-adapter-env-probe-run.mjs
       - name: Run real pi hook-mutation evidence
         run: node scripts/bootstrap/host-adapter-hook-mutation-run.mjs
+      - name: Run real pi hook-forged-sender evidence
+        run: node scripts/bootstrap/host-adapter-hook-forged-sender-run.mjs
       - name: Run real pi QuickJS reload smoke evidence
         run: node scripts/bootstrap/host-adapter-reload-run.mjs reload
       - name: Run real pi QuickJS lifecycle reload evidence
