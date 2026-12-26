@@ -48,11 +48,11 @@
     },
     {
       "path": "src/membrane/host/adapter.mjs",
-      "sha256": "e58529a8cf7a08f184ccc5fd55570e4fb7df4dbfbedce6c2a5b158f0f94173ea"
+      "sha256": "8cf159c5f655c80b7dc2d441a38f947ee6c97a2f3e8b2d038d4b39e26085e88a"
     },
     {
       "path": "src/membrane/host/host-evidence.mjs",
-      "sha256": "70e68c90f96b26d9b29ba0766047e207dcc7ee1a07211cd09e8b50f3f448face"
+      "sha256": "46b6ef01dcadaaa81762642c6cb8498a0279a9d1d9664d9b7bf5ef244a77c140"
     },
     {
       "path": "src/membrane/host/policy-pack.mjs",
@@ -72,11 +72,11 @@
     },
     {
       "path": "src/membrane/kernel/envelope.mjs",
-      "sha256": "5e9f1da22bb6f8371967c0d3c4ba5cf19a8610515cddd09cbbd0ff000e73fadc"
+      "sha256": "f2ecd1ec1a53764e1234331fd2c723e1a2d221fbc0ed96e54b855f164e4dc40a"
     },
     {
       "path": "src/membrane/kernel/evidence.mjs",
-      "sha256": "58893b7ea9f86ad6c27cb459623bc96a7279c4ac92c3729e3325f2ca7b68693f"
+      "sha256": "a1a9466258a91d7daea3ffac2db222372c1c4e81d928b16ee543670f867da371"
     },
     {
       "path": "src/membrane/kernel/quickjs/backend.mjs",
@@ -92,7 +92,7 @@
     },
     {
       "path": "src/membrane/kernel/supervisor.mjs",
-      "sha256": "682630c8411aefd4f9970153773e69c6ce446dee9d1e1e147b952d9f22acc5fe"
+      "sha256": "ee4a8b2666b083e0a00e6c250a665ad985e27c72f8f0017c3c0bb2f0c6aab3b4"
     },
     {
       "path": "src/membrane/kernel/wasmtime/backend.mjs",
@@ -139,6 +139,10 @@
       "sha256": "409ed7cf7ac766a2122450e3429bdf0083ef959168aad0c37c00157834ec831a"
     },
     {
+      "path": "src/membrane/policy/ui-frame-guard.mjs",
+      "sha256": "3b40bc51110b011408eddb608490f663d6fcb269be1559b4426cd51dcf50aa5c"
+    },
+    {
       "path": "src/membrane/rpc/sanitize-diagnostic.mjs",
       "sha256": "434900c526b0270778e6b929a26dd12f6f42fd55f12974c3ae4b95529563e6e9"
     },
@@ -169,6 +173,10 @@
     {
       "path": "src/membrane/sdk/tool-register.mjs",
       "sha256": "110b188e63b0e7bc6a8d9f12c3d108a2740627328846f029199268d3cd42ed7b"
+    },
+    {
+      "path": "src/membrane/sdk/ui-frame.mjs",
+      "sha256": "ea8e46ea482487e1a15a03bf54e476f28b0b81f2e5c94e27052b89dceacc627e"
     },
     {
       "path": "src/membrane/secret-reference.mjs",
