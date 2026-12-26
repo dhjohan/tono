@@ -1,0 +1,17 @@
+{
+  "lockVersion": 1,
+  "entries": [
+    {
+      "pluginId": "host-adapter-result-bound-fixture",
+      "version": "0.1.0",
+      "tier": 1,
+      "entrySha256": "59d4b6e323a8f63b2b8bcc35b2a5a3e8e1251c115c3e808faee5c95cc1008c00",
+      "manifestSha256": "8ec9f5950daa0aec76384d3fa1229dff8462e89347b91cd97f3877375ad08a4f",
+      "capabilitiesSha256": "a0f6c512adba70824e0f693bf8676e519e7cd7442bb4b785171b91a818369502",
+      "hostContracts": {
+        "piExtensionApi": "^1.1.0"
+      },
+      "approvalId": "host-adapter-result-bound-fixture-0001"
+    }
+  ]
+}
