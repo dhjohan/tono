@@ -1,0 +1,29 @@
+{
+  "schema": "membrane.v1",
+  "pluginId": "host-adapter-ui-quota-fixture",
+  "version": "0.1.0",
+  "tier": 1,
+  "entry": "guest.mjs",
+  "entrySha256": "98c7b2444b4c770f851d2dcaa4e44026a56dd1e865f6addf9b0a757f2f35e7a3",
+  "hostContracts": {
+    "piExtensionApi": "^1.1.0"
+  },
+  "capabilities": {
+    "tools": {
+      "register": ["kernel_ui_probe"],
+      "allowOverrideBuiltins": false
+    },
+    "ui": {
+      "slots": ["statusline"],
+      "maxFrameBytes": 4096,
+      "maxHz": 2
+    },
+    "limits": {
+      "memoryBytes": 8388608,
+      "initTimeoutMs": 10000,
+      "callTimeoutMs": 10000,
+      "fuelPerCall": 50000000,
+      "maxInflightHostCalls": 4
+    }
+  }
+}

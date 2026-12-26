@@ -1,0 +1,17 @@
+{
+  "lockVersion": 1,
+  "entries": [
+    {
+      "pluginId": "host-adapter-ui-quota-fixture",
+      "version": "0.1.0",
+      "tier": 1,
+      "entrySha256": "98c7b2444b4c770f851d2dcaa4e44026a56dd1e865f6addf9b0a757f2f35e7a3",
+      "manifestSha256": "0ff70deae6a33c0db16931f7cbc87f1349020015077f435055b5b41595ddf769",
+      "capabilitiesSha256": "1c3c7eb1c3dc4c12aebaf61c569e3c7b3e722761bfd9909734e112712454f0e6",
+      "hostContracts": {
+        "piExtensionApi": "^1.1.0"
+      },
+      "approvalId": "host-adapter-ui-quota-fixture-0001"
+    }
+  ]
+}
