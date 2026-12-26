@@ -1,0 +1,17 @@
+{
+  "lockVersion": 1,
+  "entries": [
+    {
+      "pluginId": "host-adapter-ui-escape-fixture",
+      "version": "0.1.0",
+      "tier": 1,
+      "entrySha256": "e02675ed263d3fb69dfec25ebfa8af09fa144234393a4afeb5298794378c85d1",
+      "manifestSha256": "ae9c2b3fd6fd422b6b24f353c58cb742f3c27e537225479c878376aed53836e6",
+      "capabilitiesSha256": "1d29462e6c6a51ea44b4109fe581f100115b9c2a188600300ea4afffd74760c5",
+      "hostContracts": {
+        "piExtensionApi": "^1.1.0"
+      },
+      "approvalId": "host-adapter-ui-escape-fixture-0001"
+    }
+  ]
+}
