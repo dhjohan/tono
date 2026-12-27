@@ -313,7 +313,7 @@ test('the wired Windows launcher refuses an exact quarantine before any spawn', 
  * rejects the shapes the static type forbids.
  *
  * @param {Parameters<typeof launchLinuxTier2>[0]} packInput
- * @param {Record<string, unknown>} options invalid launch options
+ * @param {Record<string, unknown> | null} [options] invalid launch options
  * @returns {Promise<unknown>}
  */
 function launchLinuxWithRawOptions(packInput, options) {
@@ -325,7 +325,7 @@ function launchLinuxWithRawOptions(packInput, options) {
 
 /**
  * @param {Parameters<typeof launchWindowsTier2>[0]} packInput
- * @param {Record<string, unknown>} options invalid launch options
+ * @param {Record<string, unknown> | null} [options] invalid launch options
  * @returns {Promise<unknown>}
  */
 function launchWindowsWithRawOptions(packInput, options) {
@@ -340,13 +340,16 @@ test('the wired launchers refuse a missing, empty, or relative quarantinePath be
   const recorder = patchSpawnRecorder();
   try {
     const pack = approvedPack('quarantined-plugin', 'approval-one');
-    const invalidOptions = /** @type {Array<[string, Record<string, unknown>]>} */ ([
-      ['missing', {}],
-      ['empty', { quarantinePath: '' }],
-      ['relative', { quarantinePath: 'relative/quarantine.json' }],
-    ]);
+    const invalidOptions =
+      /** @type {Array<[string, Record<string, unknown> | null | undefined]>} */ ([
+        ['omitted', undefined],
+        ['null', null],
+        ['missing', {}],
+        ['empty', { quarantinePath: '' }],
+        ['relative', { quarantinePath: 'relative/quarantine.json' }],
+      ]);
     /**
-     * @type {Array<[string, (packInput: Parameters<typeof launchLinuxTier2>[0], options: Record<string, unknown>) => Promise<unknown>]>}
+     * @type {Array<[string, (packInput: Parameters<typeof launchLinuxTier2>[0], options?: Record<string, unknown> | null) => Promise<unknown>]>}
      */
     const launchers = [
       ['linux', launchLinuxWithRawOptions],
@@ -365,6 +368,18 @@ test('the wired launchers refuse a missing, empty, or relative quarantinePath be
           `${name} ${label} quarantinePath`,
         );
       }
+      // A truly omitted options argument (one argument call) refuses the same
+      // structured way rather than surfacing a raw TypeError.
+      await assert.rejects(
+        launch(pack.packInput),
+        (error) => {
+          assert.ok(error instanceof SchemaError, `${name} one-argument`);
+          assert.equal(error.code, 'E_SCHEMA_INVALID', `${name} one-argument`);
+          assert.equal(error.stage, 'policy', `${name} one-argument`);
+          return true;
+        },
+        `${name} one-argument`,
+      );
       // A store whose parent directory does not exist fails closed at stage
       // lockfile, still before any spawn.
       await assert.rejects(

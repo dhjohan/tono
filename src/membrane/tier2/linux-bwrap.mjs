@@ -575,8 +575,10 @@ export async function launchLinuxTier2(packInput, options, host = {}) {
   // spawn. The wrapper-owned store path is required and absolute; a matching
   // quarantine refuses with E_GUEST_QUARANTINED at stage policy, a malformed
   // store refuses with E_SCHEMA_INVALID at stage lockfile, and a missing or
-  // relative path refuses with E_SCHEMA_INVALID at stage policy.
-  requireQuarantinePath(options.quarantinePath);
+  // relative path refuses with E_SCHEMA_INVALID at stage policy. An omitted or
+  // null options record is refused the same way: optional access yields
+  // `undefined`, which requireQuarantinePath rejects before the store is read.
+  requireQuarantinePath(options?.quarantinePath);
   const denial = quarantineAdmissionDenialForPath(pack, options.quarantinePath);
   if (denial !== null) {
     throw denial;
@@ -585,4 +587,3 @@ export async function launchLinuxTier2(packInput, options, host = {}) {
 }
 
 export const LINUX_BWRAP_LAUNCHER_PROFILE = LINUX_BWRAP_PROFILE;
-export { runLinuxBwrap };

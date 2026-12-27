@@ -163,7 +163,11 @@ function canonicalLauncher(executable) {
 }
 
 /**
- * Run one authorized artifact closure under AppContainer.
+ * Run one authorized artifact closure under AppContainer. This is the backend
+ * stage: it consumes a branded one-use authorization directly and is not a
+ * managed launch entry point. The mandatory quarantine admission gate is
+ * enforced by the integrated `launchWindowsTier2` entry point before any
+ * authorization is issued or consumed.
  *
  * @param {unknown} authorization
  * @param {{ launcherPath?: string, launcherPinPath?: string, environment?: Record<string, string>, inheritableCanaryPath?: string, lifecycle?: import('../host/tier2-lifecycle.mjs').Tier2LifecycleOptions }} [options]
@@ -384,8 +388,10 @@ export async function launchWindowsTier2(packInput, options, host = {}) {
   // spawn. The wrapper-owned store path is required and absolute; a matching
   // quarantine refuses with E_GUEST_QUARANTINED at stage policy, a malformed
   // store refuses with E_SCHEMA_INVALID at stage lockfile, and a missing or
-  // relative path refuses with E_SCHEMA_INVALID at stage policy.
-  requireQuarantinePath(options.quarantinePath);
+  // relative path refuses with E_SCHEMA_INVALID at stage policy. An omitted or
+  // null options record is refused the same way: optional access yields
+  // `undefined`, which requireQuarantinePath rejects before the store is read.
+  requireQuarantinePath(options?.quarantinePath);
   const denial = quarantineAdmissionDenialForPath(pack, options.quarantinePath);
   if (denial !== null) {
     throw denial;
