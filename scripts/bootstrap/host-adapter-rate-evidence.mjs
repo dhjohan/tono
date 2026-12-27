@@ -6,17 +6,20 @@
  * wrapper-owned host-evidence file, and exit status. They perform no tool call and hold
  * no guest or pi object.
  *
- * The case requires one model-issued probe with four ordered supervisor responses:
+ * The case requires one model-issued probe with six ordered supervisor responses:
  *
- * 1. The guest's three oversized ui.commit_frame frames are all dropped on the byte quota
- *    (E_RATE_LIMITED / maxFrameBytes); the third breaker strike trips the per-instance
- *    breaker.
- * 2. The fourth frame is denied by quarantined admission with E_GUEST_QUARANTINED /
+ * 1. The guest's first five oversized ui.commit_frame frames are all dropped on the byte
+ *    quota (E_RATE_LIMITED / maxFrameBytes); each drop records one breaker strike and the
+ *    fifth strike trips the per-instance breaker (guest_quarantine_enter).
+ * 2. The sixth small frame is denied by quarantined admission with E_GUEST_QUARANTINED /
  *    ui.quarantine (not executed, not rendered).
  * 3. The adapter render path fired for zero frames (no drop or denial renders), and disposal
  *    is clean (exactly one host_dispose with observed backend exit, zero retained resources,
  *    empty final registrations, and no trap class), with a graceful pi exit and no
  *    host_hook_denied.
+ *
+ * The adapter failure threshold is 5, so the merged three-drop UI-quota fixture does not trip
+ * the breaker; every ui_frame_drop reason class records a breaker strike.
  *
  * Fail closed on every missing or malformed input. This is fixture-scoped evidence for the
  * exercised flood-quarantine boundary only; MI-NET-001/002, MI-ENV-002, and general guest

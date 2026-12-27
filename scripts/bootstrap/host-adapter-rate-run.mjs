@@ -1,11 +1,12 @@
 /**
  * Phase F real protected rate-quarantine evidence (`MI-RATE-001`, ADR 0006 decision 6).
  *
- * Boots the rate-quarantine guest, which drops two oversized ui.commit_frame frames at
- * boot, then in the probe sends a third (tripping the breaker) and a small frame that the
- * quarantined admission denies with E_GUEST_QUARANTINED, echoing all four responses. The
- * harness requires three maxFrameBytes drops, one E_GUEST_QUARANTINED quarantine denial,
- * zero renders, clean disposal, and a graceful pi exit.
+ * Boots the rate-quarantine guest, which sends six RAW ui.commit_frame frames at boot: five
+ * oversized frames are dropped on the byte quota (the fifth strike trips the breaker and
+ * emits guest_quarantine_enter), then a small frame is denied by quarantined admission with
+ * E_GUEST_QUARANTINED, and the probe echoes all six responses. The harness requires five
+ * maxFrameBytes drops, one E_GUEST_QUARANTINED quarantine denial, zero renders, clean
+ * disposal, and a graceful pi exit.
  *
  * This fixture-scoped case proves only the exercised flood-quarantine boundary.
  * MI-NET-001/002, MI-ENV-002, and general guest cleanup remain not-run.
