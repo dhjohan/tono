@@ -565,6 +565,22 @@ launcher, or Tier 2 backend remains `not-run` without target-specific evidence,
 and the unit tests are not runtime containment. No runtime quarantine
 enforcement, trace authenticity, or evidence-status claim follows.
 
+Status (2026-12-27): the `membrane quarantine` admission gate is now mandatory
+on both integrated Tier 2 launchers (PR #125, merge `67fa91b`):
+`launchLinuxTier2`/`launchWindowsTier2` require an absolute wrapper-owned
+`quarantinePath` (missing, empty, or relative refuses `E_SCHEMA_INVALID` at
+stage `policy`), the gate runs unconditionally after pack admission and before
+authorization consumption or any spawn, and the gate/store closure is bound
+into both sandbox profiles' `programArtifacts`. Both Tier 2 evidence harnesses
+now record `TIER2-QUARANTINE-DENIED`, `TIER2-QUARANTINE-MALFORMED`, and
+`TIER2-QUARANTINE-RELEASED`: Linux reports 18 case entries on Ubuntu 24.04 x64
+(`sudo`, `supervisorUid: 0`) and Windows reports 16 entries on Windows Server
+2025 x64, all passing in CI, with the Windows launcher pins unchanged.
+Pre-spawn quarantine refusal is thereby proven on those two retained Tier 2
+launcher harnesses only; Windows 11 x64, unprivileged Linux launch, and every
+other host/platform/launcher remain `not-run`, and no general runtime
+containment, guest cleanup, or support claim follows.
+
 ---
 
 # 5. Final branch and PR sequence

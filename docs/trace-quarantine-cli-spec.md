@@ -1,6 +1,6 @@
 # Trace and quarantine CLI specification
 
-- Status: Frozen Phase G contract; `membrane trace` and `membrane quarantine` implemented as CLI/store/launch-gate slices; runtime enforcement on a specific host/platform/launcher/Tier 2 backend remains `not-run`
+- Status: Frozen Phase G contract; `membrane trace` and `membrane quarantine` implemented as CLI/store/launch-gate slices; the quarantine gate is mandatory on both wired Tier 2 launchers and its pre-spawn refusal is proven on the two retained Tier 2 harnesses (2026-12-27); enforcement on any other host/platform/launcher/Tier 2 backend remains `not-run`
 - Date: 2026-12-26
 - Roadmap: `docs/membrane-roadmap.md` Phase G
 - Decision: `docs/adr/0007-trace-and-quarantine-cli.md`
@@ -16,10 +16,14 @@ validator/summarizer with CLI/schema-layer tests only. `membrane quarantine` is
 implemented as a CLI/store/launch-gate slice (pure store schema/matching, atomic
 serialized replacement, the two CLI actions, and a pre-spawn gate on the wired
 Tier 2 launchers) with automated unit/process and spawn-recorder coverage.
-Until target-specific passing evidence exists for a specific host, platform,
-launcher, or Tier 2 backend, no runtime quarantine enforcement claim is made;
-`not-run` and `unsupported` remain never passes. No trace authenticity or
-evidence-status upgrade is claimed.
+Implementation status (2026-12-27): the quarantine gate is mandatory on both
+wired Tier 2 launchers (a required absolute wrapper-owned `quarantinePath`; the
+gate cannot be skipped) and target-specific pre-spawn refusal evidence is
+recorded in §4.3 for the two retained Tier 2 harnesses (Ubuntu 24.04 x64
+under `sudo` and Windows Server 2025 x64). Beyond those two harnesses,
+no runtime quarantine enforcement claim is made; `not-run` and `unsupported`
+remain never passes. No trace authenticity or evidence-status upgrade is
+claimed.
 
 ## 1. Shared CLI conventions
 
@@ -328,7 +332,8 @@ closure, and profile validation and before creating any guest process or emittin
 Each implementation slice lands separately with its own short-lived branch and PR;
 no enforcement claim is made until its evidence exists. The `membrane trace`
 slice evidence is the CLI/schema-layer coverage in §4.1; the `membrane quarantine`
-slice evidence is the CLI/store/launch-gate coverage in §4.2.
+slice evidence is the CLI/store/launch-gate coverage in §4.2, extended by the
+target-specific Tier 2 harness evidence in §4.3.
 
 ### 4.1 `membrane trace` slice
 
@@ -366,6 +371,17 @@ in `launchLinuxTier2`/`launchWindowsTier2`. Local coverage: 23 tests in
 `tests/architecture/quarantine-cli-boundary.test.mjs`; the full local
 `node --test` gate and its actual output are recorded with the implementation PR.
 
+Status (2026-12-27): the gate is now mandatory on both integrated launchers.
+`launchLinuxTier2`/`launchWindowsTier2` require an absolute wrapper-owned
+`quarantinePath` (missing, empty, non-string, or relative refuses
+`E_SCHEMA_INVALID` at stage `policy` before the store is read, the authorization
+is consumed, or any spawn occurs) and consult the gate unconditionally after
+pack admission. The gate and its store closure (`quarantine-gate.mjs`,
+`quarantine-store.mjs`, `quarantine-io.mjs`) are bound into both sandbox
+profiles' `programArtifacts`, so a quarantine-logic change rotates the profile
+digest. The spawn-recorder launch-gate suite now carries 7 tests; the
+target-specific runtime evidence is recorded in §4.3.
+
 - Automated coverage for the store schema and canonical ingestion, reason bounds,
   exact content-identity matching (including `approvalId` independence), upsert and
   release preserving other entries, refusal on absent/malformed/missing-entry
@@ -382,27 +398,70 @@ in `launchLinuxTier2`/`launchWindowsTier2`. Local coverage: 23 tests in
   another.
 - Launch-gate coverage on the wired wrapper path proving refusal occurs before any
   `host_spawn` using a spawn recorder, with positive and negative controls, on
-  both the Linux and Windows launcher entry points. Any claim that quarantine is
+  both the Linux and Windows launcher entry points, including the mandatory
+  path validation (missing/empty/relative `quarantinePath` and missing store
+  parent refuse fail-closed). Any claim that quarantine is
   enforced on a specific host, platform, launcher, or Tier 2 backend requires
   target-specific passing evidence on that target, per
-  `docs/tier2-os-sandbox-spec.md` §6 and the bootstrap contract; until then that
-  enforcement claim remains `not-run`. Store/CLI/launch-gate unit tests alone
+  `docs/tier2-os-sandbox-spec.md` §6 and the bootstrap contract; §4.3 records
+  that evidence for the two retained Tier 2 launcher harnesses, and enforcement
+  on any other target remains `not-run`. Store/CLI/launch-gate unit tests alone
   prove no runtime containment and never widen an existing case.
 
 Both slices record actual test outputs and honest statuses; sole-maintainer review
 is not independent security approval.
+
+### 4.3 Target-specific quarantine enforcement evidence (2026-12-27)
+
+Status (2026-12-27): the mandatory quarantine gate landed in PR #125 (merge
+`67fa91b`), and the two retained Tier 2 evidence harnesses recorded the
+target-specific pre-spawn refusal evidence on that head under the full CI gate:
+
+- Ubuntu 24.04 x64 (`tier2-linux`, GitHub Actions `ubuntu-24.04`, Node 22.19.0,
+  `sudo -n` with `TIER2_EVIDENCE_REQUIRED=1`; the report records
+  `supervisorUid: 0`): `tier2-linux status=pass` with 18 case entries,
+  including `TIER2-QUARANTINE-DENIED` (a real `membrane.quarantine.v1` store
+  built through the quarantine CLI core refuses the exact approved identity
+  with `E_GUEST_QUARANTINED` at stage `policy` and a `dec-*` decision id, zero
+  `host_spawn`; re-approval with a new `approvalId` still refuses; consent
+  still fails first with `E_INTEGRITY_MISMATCH` before the gate is consulted),
+  `TIER2-QUARANTINE-MALFORMED` (a malformed store and a missing store parent
+  directory refuse with `E_SCHEMA_INVALID` at stage `lockfile`, zero
+  `host_spawn`), and `TIER2-QUARANTINE-RELEASED` (release through the CLI core
+  clears the gate and the exact same approved identity then launches with the
+  exit observed).
+- Windows Server 2025 x64 (`tier2-windows`, GitHub Actions `windows-latest`,
+  Node 22.19.0; the pinned launcher binary is verified without re-pin):
+  `tier2-windows status=pass` with 16 case entries, including the same three
+  quarantine cases.
+
+This proves, on exactly those two retained Tier 2 launcher harnesses: the
+quarantine store path is mandatory and absolute; an exact content-identity
+match refuses before authorization consumption, backend staging, and any spawn;
+a malformed store or missing store parent directory fails closed at stage
+`lockfile`; re-approval of identical content does not bypass the gate; and
+consent failures precede the gate.
+
+It does not prove quarantine enforcement on any other host, platform, launcher,
+or Tier 2 backend. Windows 11 x64 and unprivileged Linux launch remain `not-run`
+and Server 2025 evidence does not transfer to Windows 11. Cleanup or termination
+of running or quarantined instances and automatic revocation remain unproven
+everywhere. This is harness evidence only; no Tier 2 guest compatibility,
+supported-host, or production confinement claim follows.
 
 ## 5. Explicit non-claims
 
 This specification implements nothing and proves nothing by itself. At the
 2026-12-26 contract freeze neither command existed; `membrane trace` is implemented
 as a CLI/schema-layer slice and `membrane quarantine` is implemented as a
-CLI/store/launch-gate slice. Runtime enforcement on a specific host, platform,
-launcher, or Tier 2 backend remains `not-run` until target-specific evidence
-passes. It does not implement or prove:
+CLI/store/launch-gate slice. Runtime enforcement on the two retained Tier 2
+launcher harnesses is recorded in §4.3 (2026-12-27); enforcement on any other
+host, platform, launcher, or Tier 2 backend remains `not-run`. It does not
+implement or prove:
 
-- Runtime quarantine enforcement, refusal before `host_spawn` on a specific
-  host/platform/launcher/Tier 2 backend, cleanup or termination of running or
+- Runtime quarantine enforcement, refusal before `host_spawn` on any
+  host/platform/launcher/Tier 2 backend beyond the two retained Tier 2 launcher
+  harnesses recorded in §4.3, cleanup or termination of running or
   quarantined instances, or automatic revocation; the CLI/store/matcher/launch-gate
   unit tests are not runtime containment and never widen an existing case.
 - Trace authenticity, origin attestation, completeness, ordering, tamper

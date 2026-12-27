@@ -1,6 +1,6 @@
 # ADR 0007: Trace and quarantine CLI contract
 
-- Status: Accepted; contract freeze with `membrane trace` implemented as a CLI/schema-layer slice and `membrane quarantine` implemented as a CLI/store/launch-gate slice; target-specific runtime enforcement remains `not-run`
+- Status: Accepted; contract freeze with `membrane trace` implemented as a CLI/schema-layer slice and `membrane quarantine` implemented as a CLI/store/launch-gate slice; the mandatory quarantine gate is proven before `host_spawn` on the two retained Tier 2 launcher harnesses (2026-12-27); enforcement on any other host/platform/launcher/Tier 2 backend remains `not-run`
 - Date: 2026-12-26
 - Depends on: ADR 0002 capability membrane (decision 7: fail closed), ADR 0005 Tier 2 OS sandbox and consent (approval lockfile and CLI), ADR 0006 hooks and UI mediation (per-instance breaker quarantine)
 - Roadmap: `docs/membrane-roadmap.md` Phase G
@@ -140,15 +140,18 @@ widens no existing case semantics.
 
 This ADR froze two CLI contracts and an admission rule. It added no trace or
 evidence format and proves nothing by itself. The separate `membrane trace` and
-`membrane quarantine` implementation slices now exist as CLI/schema-layer and
-launch-gate unit/process evidence only; runtime quarantine enforcement on a
-specific host/platform/launcher/Tier 2 backend is not established. Neither the
+`membrane quarantine` implementation slices now exist; the `membrane quarantine`
+admission gate is mandatory on both wired Tier 2 launchers and its pre-spawn
+refusal is proven on the two retained Tier 2 launcher harnesses
+(`docs/trace-quarantine-cli-spec.md` §4.3, 2026-12-27). Enforcement on any
+other host/platform/launcher/Tier 2 backend is not established. Neither the
 ADR nor the CLI slices establish:
 
 - Trace authenticity, completeness, tamper resistance, or signature verification;
   schema-valid traces are not evidence passes.
-- Runtime quarantine enforcement, launch refusal before `host_spawn` on a specific
-  host/platform/launcher/Tier 2 backend, or cleanup of running or quarantined
+- Runtime quarantine enforcement, launch refusal before `host_spawn` on any
+  target beyond the two retained Tier 2 launcher harnesses recorded in
+  `docs/trace-quarantine-cli-spec.md` §4.3, or cleanup of running or quarantined
   instances until target-specific implementation evidence passes on the claimed
   target; CLI/store/matcher/launch-gate unit tests are not runtime containment.
 - OS-sandbox confinement, Tier 0/1/2 compatibility, a supported host, real
