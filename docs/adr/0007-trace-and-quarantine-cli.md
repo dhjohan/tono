@@ -1,6 +1,6 @@
 # ADR 0007: Trace and quarantine CLI contract
 
-- Status: Accepted; contract freeze with `membrane trace` implemented as a CLI/schema-layer slice and `membrane quarantine` unimplemented
+- Status: Accepted; contract freeze with `membrane trace` implemented as a CLI/schema-layer slice and `membrane quarantine` implemented as a CLI/store/launch-gate slice; target-specific runtime enforcement remains `not-run`
 - Date: 2026-12-26
 - Depends on: ADR 0002 capability membrane (decision 7: fail closed), ADR 0005 Tier 2 OS sandbox and consent (approval lockfile and CLI), ADR 0006 hooks and UI mediation (per-instance breaker quarantine)
 - Roadmap: `docs/membrane-roadmap.md` Phase G
@@ -139,16 +139,18 @@ widens no existing case semantics.
 ## Explicit non-claims
 
 This ADR froze two CLI contracts and an admission rule. It added no trace or
-evidence format and proves nothing by itself. The separate `membrane trace`
-implementation slice now exists as CLI/schema-layer evidence only;
-`membrane quarantine` remains unimplemented. Neither the ADR nor the trace CLI
-establishes:
+evidence format and proves nothing by itself. The separate `membrane trace` and
+`membrane quarantine` implementation slices now exist as CLI/schema-layer and
+launch-gate unit/process evidence only; runtime quarantine enforcement on a
+specific host/platform/launcher/Tier 2 backend is not established. Neither the
+ADR nor the CLI slices establish:
 
 - Trace authenticity, completeness, tamper resistance, or signature verification;
   schema-valid traces are not evidence passes.
-- Runtime quarantine enforcement, launch refusal before `host_spawn`, or cleanup
-  of running or quarantined instances until the implementation evidence named in
-  `docs/trace-quarantine-cli-spec.md` passes on the claimed target.
+- Runtime quarantine enforcement, launch refusal before `host_spawn` on a specific
+  host/platform/launcher/Tier 2 backend, or cleanup of running or quarantined
+  instances until target-specific implementation evidence passes on the claimed
+  target; CLI/store/matcher/launch-gate unit tests are not runtime containment.
 - OS-sandbox confinement, Tier 0/1/2 compatibility, a supported host, real
   network/secret/renderer mediation, DSH/Cordis or `dsh-Go`, macOS, Web/TUI, or
   production deployment.

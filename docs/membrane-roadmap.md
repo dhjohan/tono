@@ -553,12 +553,17 @@ minimal `membrane trace` and `membrane quarantine` CLI contracts.
 and CLI/schema-layer tests) as a read-only strict validator/summarizer over the
 existing bootstrap-trace and host-evidence JSONL schemas; this is CLI/schema
 evidence only and proves no trace authenticity or evidence pass. `membrane
-quarantine` manages a separate wrapper-owned `membrane.quarantine.v1` store bound
-to the exact approved content identity (no manifest/lockfile schema change) and
-refuses launch with the frozen `E_GUEST_QUARANTINED` code before `host_spawn`;
-it remains unimplemented and lands in its own later slice with target-specific
-evidence. No runtime quarantine enforcement, trace authenticity, or evidence-status
-claim follows.
+quarantine` is now implemented as a CLI/store/launch-gate slice: a separate
+wrapper-owned `membrane.quarantine.v1` store bound to the exact approved content
+identity (no manifest/lockfile schema change), atomic serialized replacement,
+both CLI actions, and a pre-spawn gate on the wired Tier 2 launchers refusing
+with the frozen `E_GUEST_QUARANTINED` code before `host_spawn`. Local coverage is
+23 core/IO/CLI tests, 5 spawn-recorder launch-gate tests, and 7 architecture
+guards, with a green full local `node --test` gate. These are CLI/store/admission
+unit tests: runtime quarantine enforcement on a specific host, platform,
+launcher, or Tier 2 backend remains `not-run` without target-specific evidence,
+and the unit tests are not runtime containment. No runtime quarantine
+enforcement, trace authenticity, or evidence-status claim follows.
 
 ---
 

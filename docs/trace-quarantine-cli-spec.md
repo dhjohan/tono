@@ -1,6 +1,6 @@
 # Trace and quarantine CLI specification
 
-- Status: Frozen Phase G contract; `membrane trace` implemented, `membrane quarantine` unimplemented
+- Status: Frozen Phase G contract; `membrane trace` and `membrane quarantine` implemented as CLI/store/launch-gate slices; runtime enforcement on a specific host/platform/launcher/Tier 2 backend remains `not-run`
 - Date: 2026-12-26
 - Roadmap: `docs/membrane-roadmap.md` Phase G
 - Decision: `docs/adr/0007-trace-and-quarantine-cli.md`
@@ -12,9 +12,13 @@
 This specification freezes the minimal contracts for `membrane trace` and
 `membrane quarantine`. It implements nothing by itself. Implementation status
 (2026-12-26): `membrane trace` is implemented as a read-only strict
-validator/summarizer with CLI/schema-layer tests only; `membrane quarantine`
-remains unimplemented. Until the evidence named in §4 passes,
-no runtime quarantine enforcement is claimed, and no trace authenticity or
+validator/summarizer with CLI/schema-layer tests only. `membrane quarantine` is
+implemented as a CLI/store/launch-gate slice (pure store schema/matching, atomic
+serialized replacement, the two CLI actions, and a pre-spawn gate on the wired
+Tier 2 launchers) with automated unit/process and spawn-recorder coverage.
+Until target-specific passing evidence exists for a specific host, platform,
+launcher, or Tier 2 backend, no runtime quarantine enforcement claim is made;
+`not-run` and `unsupported` remain never passes. No trace authenticity or
 evidence-status upgrade is claimed.
 
 ## 1. Shared CLI conventions
@@ -338,6 +342,18 @@ claim follows.
 
 ### 4.2 `membrane quarantine` slice
 
+Status (2026-12-26): implemented as a CLI/store/launch-gate slice in
+`src/membrane/cli/quarantine-store.mjs` (pure schema/identity/upsert/release),
+`quarantine-io.mjs` (atomic replacement, serialized mutex, symlink/pre-positioned
+refusals), `quarantine-command.mjs` (preflight-then-store orchestration),
+`src/membrane/tier2/quarantine-gate.mjs` (admission decision), the
+`membrane quarantine` CLI branch in `scripts/cli/membrane.mjs`, and the gate calls
+in `launchLinuxTier2`/`launchWindowsTier2`. Local coverage: 23 tests in
+`tests/membrane/cli-quarantine.test.mjs`, 5 spawn-recorder launch-gate tests in
+`tests/membrane/quarantine-launch-gate.test.mjs`, and 7 source/boundary guards in
+`tests/architecture/quarantine-cli-boundary.test.mjs`; the full local
+`node --test` gate and its actual output are recorded with the implementation PR.
+
 - Automated coverage for the store schema and canonical ingestion, reason bounds,
   exact content-identity matching (including `approvalId` independence), upsert and
   release preserving other entries, refusal on absent/malformed/missing-entry
@@ -353,12 +369,13 @@ claim follows.
   quarantined until explicit release, and one plugin's quarantine never gates
   another.
 - Launch-gate coverage on the wired wrapper path proving refusal occurs before any
-  `host_spawn` using a spawn recorder, with positive and negative controls. Any
-  claim that quarantine is enforced on a specific host, platform, launcher, or
-  Tier 2 backend requires target-specific passing evidence on that target, per
+  `host_spawn` using a spawn recorder, with positive and negative controls, on
+  both the Linux and Windows launcher entry points. Any claim that quarantine is
+  enforced on a specific host, platform, launcher, or Tier 2 backend requires
+  target-specific passing evidence on that target, per
   `docs/tier2-os-sandbox-spec.md` §6 and the bootstrap contract; until then that
-  enforcement claim remains `not-run`. Store/CLI tests alone prove no runtime
-  containment and never widen an existing case.
+  enforcement claim remains `not-run`. Store/CLI/launch-gate unit tests alone
+  prove no runtime containment and never widen an existing case.
 
 Both slices record actual test outputs and honest statuses; sole-maintainer review
 is not independent security approval.
@@ -366,12 +383,16 @@ is not independent security approval.
 ## 5. Explicit non-claims
 
 This specification implements nothing and proves nothing by itself. At the
-2026-12-26 contract freeze neither command existed; `membrane trace` is now
-implemented as a CLI/schema-layer slice and `membrane quarantine` remains
-unimplemented. It does not implement or prove:
+2026-12-26 contract freeze neither command existed; `membrane trace` is implemented
+as a CLI/schema-layer slice and `membrane quarantine` is implemented as a
+CLI/store/launch-gate slice. Runtime enforcement on a specific host, platform,
+launcher, or Tier 2 backend remains `not-run` until target-specific evidence
+passes. It does not implement or prove:
 
-- Any `membrane quarantine` command, store, or admission check yet; quarantine
-  remains a future implementation slice.
+- Runtime quarantine enforcement, refusal before `host_spawn` on a specific
+  host/platform/launcher/Tier 2 backend, cleanup or termination of running or
+  quarantined instances, or automatic revocation; the CLI/store/matcher/launch-gate
+  unit tests are not runtime containment and never widen an existing case.
 - Trace authenticity, origin attestation, completeness, ordering, tamper
   resistance, signature or hash verification, secret scanning of hand-crafted
   files, or any evidence pass from `membrane trace`.
