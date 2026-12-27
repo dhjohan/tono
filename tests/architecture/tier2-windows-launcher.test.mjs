@@ -45,6 +45,9 @@ test('the Windows harness covers every normalized Tier 2 scenario', () => {
   for (const caseId of [
     'TIER2-CONSENT-MISSING',
     'TIER2-CONSENT-MISMATCH',
+    'TIER2-QUARANTINE-DENIED',
+    'TIER2-QUARANTINE-MALFORMED',
+    'TIER2-QUARANTINE-RELEASED',
     'TIER2-INPROCESS',
     'TIER2-POSITIVE',
     'TIER2-FS-ESCAPE',

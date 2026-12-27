@@ -3,7 +3,7 @@ import { Buffer } from 'node:buffer';
 import childProcess from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
@@ -209,23 +209,45 @@ test('integrated missing and mismatched consent make zero subprocess calls', asy
   const spawnSync = t.mock.method(childProcess, 'spawnSync', () => {
     throw new Error('backend discovery must not occur before consent');
   });
-  const approval = approved('linux');
-  const missing = {
-    ...packInput('linux', approval),
-    lockfileText: JSON.stringify({ lockVersion: 1, entries: [] }),
-  };
-  await assert.rejects(launchLinuxTier2(missing), (error) => {
-    assert.ok(error instanceof SchemaError);
-    assert.equal(error.code, 'E_INTEGRITY_MISMATCH');
-    assert.equal(error.stage, 'lockfile');
-    return true;
-  });
-  await assert.rejects(
-    launchLinuxTier2(packInput('linux', approval, artifacts(new Uint8Array([1])))),
-  );
-  await assert.rejects(launchWindowsTier2(missing));
-  assert.equal(spawn.mock.callCount(), 0);
-  assert.equal(spawnSync.mock.callCount(), 0);
+  // The mandatory quarantine gate requires an absolute wrapper-owned path; an
+  // absent store in this existing directory is the empty set. Consent failures
+  // must still refuse before the gate is consulted.
+  const directory = mkdtempSync(join(tmpdir(), 'tono-tier2-consent-'));
+  const quarantinePath = join(directory, 'membrane.quarantine.json');
+  try {
+    const approval = approved('linux');
+    const missing = {
+      ...packInput('linux', approval),
+      lockfileText: JSON.stringify({ lockVersion: 1, entries: [] }),
+    };
+    await assert.rejects(launchLinuxTier2(missing, { quarantinePath }), (error) => {
+      assert.ok(error instanceof SchemaError);
+      assert.equal(error.code, 'E_INTEGRITY_MISMATCH');
+      assert.equal(error.stage, 'lockfile');
+      return true;
+    });
+    await assert.rejects(
+      launchLinuxTier2(packInput('linux', approval, artifacts(new Uint8Array([1]))), {
+        quarantinePath,
+      }),
+      (error) => {
+        assert.ok(error instanceof SchemaError);
+        assert.equal(error.code, 'E_INTEGRITY_MISMATCH');
+        assert.equal(error.stage, 'policy');
+        return true;
+      },
+    );
+    await assert.rejects(launchWindowsTier2(missing, { quarantinePath }), (error) => {
+      assert.ok(error instanceof SchemaError);
+      assert.equal(error.code, 'E_INTEGRITY_MISMATCH');
+      assert.equal(error.stage, 'lockfile');
+      return true;
+    });
+    assert.equal(spawn.mock.callCount(), 0);
+    assert.equal(spawnSync.mock.callCount(), 0);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 });
 
 /**

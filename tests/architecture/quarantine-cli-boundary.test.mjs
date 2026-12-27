@@ -160,10 +160,28 @@ test('both wired launchers run the quarantine gate before authorization and spaw
       false,
       `${name} launcher must not spawn before the gate`,
     );
+    // The gate is mandatory: the wrapper-owned store path is validated before
+    // the gate and the gate can never be skipped behind an optional check.
+    assert.equal(
+      body.includes('options.quarantinePath !== undefined'),
+      false,
+      `${name} launcher must not make the quarantine gate conditional`,
+    );
+    const requireCall = body.indexOf('requireQuarantinePath(');
+    assert.ok(requireCall >= 0, `${name} launcher must require the quarantine path`);
+    assert.ok(
+      requireCall < gateCall,
+      `${name} launcher must validate the quarantine path before the gate`,
+    );
     assert.match(
       rawSource,
-      /quarantinePath\??:|\[quarantinePath\]/,
-      `${name} launcher must accept wrapper-owned quarantinePath`,
+      /@property \{string\} quarantinePath/,
+      `${name} launcher must declare quarantinePath as a required option`,
+    );
+    assert.equal(
+      rawSource.includes('[quarantinePath]'),
+      false,
+      `${name} launcher must not declare quarantinePath as optional`,
     );
   }
 });
