@@ -420,6 +420,7 @@ npm run kernel:wasmtime        # build pinned Rust daemon + Wasmtime evidence
 npm run kernel:parity          # 10-scenario cross-kernel comparison
 npm run membrane -- approve --manifest <path> --entry <path> --lock <path> --approval-id <id>
 npm run membrane -- inspect --manifest <path> --entry <path> --lock <path>
+npm run membrane -- trace --schema <bootstrap-trace|host-evidence> --file <path>
 npm run tier2:linux            # Ubuntu 24.04 x64 only
 npm run tier2:windows          # Windows Server 2025 x64 only
 cargo fmt --manifest-path runtime/wasmtime-daemon/Cargo.toml -- --check

@@ -1,6 +1,6 @@
 # ADR 0007: Trace and quarantine CLI contract
 
-- Status: Accepted; contract freeze only — `membrane trace` and `membrane quarantine` remain unimplemented until their own slices land
+- Status: Accepted; contract freeze with `membrane trace` implemented as a CLI/schema-layer slice and `membrane quarantine` unimplemented
 - Date: 2026-12-26
 - Depends on: ADR 0002 capability membrane (decision 7: fail closed), ADR 0005 Tier 2 OS sandbox and consent (approval lockfile and CLI), ADR 0006 hooks and UI mediation (per-instance breaker quarantine)
 - Roadmap: `docs/membrane-roadmap.md` Phase G
@@ -138,9 +138,11 @@ widens no existing case semantics.
 
 ## Explicit non-claims
 
-This ADR freezes two CLI contracts and an admission rule. It does not implement
-either command, does not add a trace or evidence format, and proves nothing by
-itself. It does not establish:
+This ADR froze two CLI contracts and an admission rule. It added no trace or
+evidence format and proves nothing by itself. The separate `membrane trace`
+implementation slice now exists as CLI/schema-layer evidence only;
+`membrane quarantine` remains unimplemented. Neither the ADR nor the trace CLI
+establishes:
 
 - Trace authenticity, completeness, tamper resistance, or signature verification;
   schema-valid traces are not evidence passes.
