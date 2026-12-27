@@ -145,9 +145,11 @@ windows-server-2025-x64` only when the registry reports Windows Server 2025
   environment, with the same pin-and-verify discipline as the Rust toolchain
   and the WASM artifacts; the Windows backend adds no network-fetched
   dependency (AppContainer is an OS API).
-- `membrane trace` and `membrane quarantine` are deferred behind the consent
-  and launcher slices; DSH/Cordis, `dsh-Go`, macOS, and production confinement
-  remain excluded.
+- `membrane trace` and `membrane quarantine` were deferred behind the consent
+  and launcher slices; their minimal contracts are now frozen in ADR 0007 and
+  `docs/trace-quarantine-cli-spec.md` and remain unimplemented until their own
+  slices land. DSH/Cordis, `dsh-Go`, macOS, and production confinement remain
+  excluded.
 
 ## Explicit non-claims
 

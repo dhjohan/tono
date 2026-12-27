@@ -1,0 +1,374 @@
+# Trace and quarantine CLI specification
+
+- Status: Frozen Phase G contract; both commands unimplemented at this freeze
+- Date: 2026-12-26
+- Roadmap: `docs/membrane-roadmap.md` Phase G
+- Decision: `docs/adr/0007-trace-and-quarantine-cli.md`
+- Companion documents: `docs/tier2-os-sandbox-spec.md`,
+  `docs/host-policy-spec.md`, `docs/host-adapter-spec.md`,
+  `docs/bootstrap-verification-contract.md`, `docs/capability-lock-format.md`,
+  `docs/capability-manifest-spec.md`, `docs/threat-model.md`
+
+This specification freezes the minimal contracts for `membrane trace` and
+`membrane quarantine`. It implements nothing by itself: no trace or quarantine
+command exists at this freeze, `membrane trace` and `membrane quarantine` remain
+future implementation slices, and no runtime quarantine enforcement, trace
+authenticity, or evidence-status upgrade is claimed until the evidence named in
+§4 passes.
+
+## 1. Shared CLI conventions
+
+Both commands extend the existing `membrane` CLI (`scripts/cli/membrane.mjs`,
+`npm run membrane -- ...`) as thin argv/file adapters over pure text/bytes cores
+under `src/membrane/cli/`. They keep the conventions established by `membrane
+approve` and `membrane inspect` (`docs/tier2-os-sandbox-spec.md` §7):
+
+- Flags are `--name value` pairs. Unknown, missing, or duplicated flags, an
+  unknown action or schema name, and a missing required value are usage errors:
+  plain-text usage on stderr, exit code `2`, no stdout summary, and no file
+  writes.
+- Validation and ingestion failures emit one structured `schema-fail` JSON object
+  on stderr and exit code `1`, with no stdout summary and no partial write:
+
+  ```json
+  {
+    "membrane": "schema-fail",
+    "code": "E_SCHEMA_INVALID",
+    "stage": "rpc",
+    "expected": "<expected condition>",
+    "actual": "<bounded structural condition>"
+  }
+  ```
+
+  Only the frozen schema-error codes and stages are used; no new code or stage is
+  introduced. `expected` names the condition, and `actual` is a bounded structural
+  description (such as a line number or type name) that never echoes raw record
+  content, guest payloads, secrets, environment values, or host absolute paths.
+
+- Successful runs print a single JSON summary on stdout with the closed key set
+  defined for that command and exit code `0`.
+- Commands are operator actions run from a trusted local tool. They never connect
+  to a socket or network, never listen for requests, never spawn a guest or host
+  process, never load or execute guest code, and can never be invoked by a guest.
+  CLI paths are operator-supplied arguments; trusted launchers receive the
+  quarantine store path as wrapper-owned configuration.
+- A CLI summary is not an evidence report. Neither command has a `status` field
+  and neither can change, create, or upgrade an evidence status; `not-run` and
+  `unsupported` remain never passes.
+
+## 2. `membrane trace`
+
+### 2.1 Command
+
+```text
+membrane trace --schema <bootstrap-trace|host-evidence> --file <path>
+```
+
+- `--schema` is required exactly once and accepts only the closed values
+  `bootstrap-trace` and `host-evidence`. Each value selects one existing
+  wrapper-owned strict JSONL trace schema; the CLI performs no auto-detection and
+  no schema migration.
+- `--file` is required exactly once and must name an existing, readable regular
+  file. A missing, unreadable, or non-regular path is a failure and is never
+  treated as an empty trace.
+- `--schema bootstrap-trace` validates every line as a bootstrap trace record
+  (`src/bootstrap/trace.mjs`: the closed record fields and the seven event types
+  `host_spawn`, `canary_import`, `canary_factory`, `plugin_mount`, `adapter_import`,
+  `membrane_ready`, `adapter_dispose`).
+- `--schema host-evidence` validates every line as a
+  `membrane.host.evidence.v1` record (`src/membrane/host/host-evidence.mjs`: the
+  closed record shapes and the five event types `host_ready`, `host_tool_denied`,
+  `host_hook_denied`, `ui_frame_rendered`, `host_dispose`).
+
+### 2.2 Validation semantics
+
+- The existing strict validators are reused unchanged: duplicate-key-rejecting
+  strict JSON ingestion per line, the same closed key sets and field grammars, and
+  the same event vocabularies. Records from the other schema, unknown events,
+  unknown or missing fields, wrong types, duplicate keys, invalid digests or
+  identifiers, non-JSON lines, and truncated lines all fail closed.
+- Nothing is normalized, repaired, stripped, inferred, or skipped to make an
+  invalid trace pass. An existing empty file parses to zero records; an absent file
+  fails.
+- Malformed content is reported as `E_SCHEMA_INVALID` at existing stage `rpc`
+  (the stage already used by strict JSONL ingestion in both trace readers), with
+  the failing line number in `expected`/`actual` as appropriate and no raw line
+  content echoed.
+
+### 2.3 Output summary
+
+The stdout JSON object has exactly these keys:
+
+```json
+{
+  "command": "trace",
+  "schema": "bootstrap-trace",
+  "recordCount": 7,
+  "eventCounts": {
+    "host_spawn": 1,
+    "canary_import": 0,
+    "canary_factory": 0,
+    "plugin_mount": 0,
+    "adapter_import": 0,
+    "membrane_ready": 1,
+    "adapter_dispose": 1
+  }
+}
+```
+
+- `command` is the literal `"trace"`; `schema` is the selected schema name.
+- `recordCount` is the number of validated records.
+- `eventCounts` always contains every event key of the selected schema's closed
+  vocabulary, including zero counts, and every value is a non-negative integer;
+  the counts sum to `recordCount`.
+- The summary never contains record contents, identities, run IDs, source paths,
+  PIDs, timestamps, digests, or raw lines.
+
+### 2.4 Read-only behavior and non-claims
+
+`membrane trace` opens the input file read-only and creates, modifies, or removes
+no file; it spawns no process, opens no network connection, and changes no
+approval, lockfile, or quarantine state. It validates schema conformance of
+operator-supplied sanitized records only: it does not authenticate the trace's
+origin, prove completeness or ordering, verify signatures or hashes, prevent a
+hand-crafted file from containing permitted fields, or indicate that any case
+passed. Raw traces remain gitignored; the summary is not committed evidence.
+
+The following are outside this minimal slice and require a contract update before
+being added: kernel evidence or parity report JSONL, Tier 2 report JSON, bootstrap
+or kernel evidence report JSON, directory aggregation, filtering, narrative
+rendering, and several files per invocation.
+
+## 3. `membrane quarantine`
+
+### 3.1 Store schema (`membrane.quarantine.v1`)
+
+Quarantine state lives in a separate wrapper-owned file addressed by an explicit
+operator-supplied `--quarantine <path>` path. It is not a manifest field and not a
+`membrane.lock` field: the frozen manifest and lockfile schemas are unchanged
+(`docs/capability-manifest-spec.md` §7, `docs/capability-lock-format.md` §3).
+Launchers are configured with the exact same store path as wrapper-owned trusted
+configuration; a guest or caller can never supply, read, or modify it.
+
+The store is canonical JSON in the same canonicalization discipline as the
+lockfile (sorted keys, no whitespace, trailing newline) and is ingested with the
+strict duplicate-key-rejecting parser. Its top-level key set is closed:
+
+```json
+{
+  "schema": "membrane.quarantine.v1",
+  "entries": [
+    {
+      "pluginId": "tier2-cli-fixture",
+      "version": "0.1.0",
+      "tier": 2,
+      "entrySha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "manifestSha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "capabilitiesSha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "hostContracts": { "piExtensionApi": "^1.1.0" },
+      "reason": "operator quarantine after incident",
+      "quarantinedAtUtc": "2026-12-26T00:00:00.000Z"
+    }
+  ]
+}
+```
+
+- `schema` must equal the literal `membrane.quarantine.v1`; any other value or a
+  missing/extra top-level key is rejected.
+- `entries` is an array (empty allowed). Each entry has exactly the nine closed
+  keys shown; unknown or missing keys are rejected. Entries are ordered by
+  `pluginId@version` using the lockfile's key grammar; duplicate content identities
+  are rejected.
+- `pluginId`, `version`, `tier`, the three digests, and `hostContracts` use the
+  exact manifest/lock grammars and value domains (`tier` enum `0`, `1`, `2`;
+  lowercase 64-character SHA-256 hex digests).
+- `reason` is 1–256 characters with no line breaks or control characters; it is
+  operator-supplied, never guest-derived, and stored verbatim.
+- `quarantinedAtUtc` is a valid ISO-8601 date-time supplied by the wrapper clock
+  when the entry is written or refreshed.
+- A malformed or unreadable existing store fails closed with `E_SCHEMA_INVALID` at
+  the existing stage `lockfile`; it is never repaired, truncated, or overwritten.
+  An absent store is an empty quarantine set for admission and can be created by
+  `--action quarantine`.
+
+### 3.2 Quarantine identity
+
+A store entry binds one **approved content identity**, matched with the lockfile's
+exact-equality rules on:
+
+```text
+pluginId + version + tier
+entrySha256 + manifestSha256 + capabilitiesSha256
+hostContracts
+```
+
+Every field must match exactly; there is no fuzzy matching, wildcard, suffix
+match, or version range. `approvalId` is deliberately not part of the match:
+`membrane approve` processes are explicit, but re-approving the same content
+identity must not silently clear an operator quarantine. A changed manifest,
+capability set, entry byte digest, tier, host contract, or artifact closure must
+still obtain a new explicit approval, and an old quarantine entry for a different
+content identity never blocks the new identity. Only `membrane quarantine --action
+release` removes the matching quarantine entry; removing the lockfile entry
+remains the separate revocation action (`docs/capability-lock-format.md` §7) and
+does not edit or mask the quarantine store.
+
+### 3.3 Commands
+
+```text
+membrane quarantine --action quarantine --manifest <path> --entry <path> --lock <path> --quarantine <path> --reason <text> [--artifact <path>]...
+membrane quarantine --action release --manifest <path> --entry <path> --lock <path> --quarantine <path> [--artifact <path>]...
+```
+
+- `--action` is required exactly once and accepts only `quarantine` or `release`.
+- `--manifest`, `--entry`, `--lock`, and `--quarantine` are required exactly once
+  each; `--artifact` is repeatable; `--reason` is required exactly once for
+  `--action quarantine` and forbidden for `--action release`. Unknown or duplicate
+  flags are usage errors.
+- Both actions first run the same read-only Tier 2 preflight as `membrane inspect`
+  (strict manifest and lock ingestion, exact manifest–lock match, entry byte
+  digest, explicit artifact closure, static audit, tier classification, sandbox
+  profile selection, and Tier 2 policy digest inputs; `docs/tier2-os-sandbox-spec.md`
+  §3, §7). Any missing, mismatched, revoked, unapproved, or non-Tier 2 identity
+  fails closed with the existing structured errors before the store is read or
+  written. The minimal quarantine slice therefore covers the exact Tier 2 approved
+  identities the existing CLI validates; the store schema is tier-neutral and
+  later tiers follow the same exact identity rules when their approval CLI and
+  admission paths gain them.
+- `--action quarantine` reads and validates the existing store (or starts with an
+  empty store when absent), upserts exactly one entry for the validated content
+  identity (replacing an existing entry for that identity with the new reason and
+  timestamp and preserving every other entry), and atomically replaces the store.
+  An absent store is created by this action.
+- `--action release` requires an existing valid store containing an exact matching
+  entry; absent store, malformed store, or no matching entry fails closed with no
+  write (`E_SCHEMA_INVALID` at stage `lockfile` for malformed store,
+  `E_INTEGRITY_MISMATCH` at stage `lockfile` for an absent store or missing entry).
+  It removes exactly that entry, preserves all others, writes the canonical store
+  (including a valid zero-entry store), and never modifies the lockfile or grants
+  approval.
+- Replacement is serialized per resolved store path and uses the same
+  crash-consistent recipe as approval replacement (`docs/tier2-os-sandbox-spec.md`
+  §7): a unique wrapper-created temporary directory next to the store path, fsync
+  of the replacement file, atomic rename into place, and POSIX directory fsync of
+  the containing directory; Windows has the recorded metadata-journaling
+  limitation. A pre-positioned quarantine mutex/symlink fails closed and is never
+  followed, truncated, or removed by the failing process. A failure at any step
+  leaves the previous store intact and never reports success.
+- Success prints a closed JSON summary and exits `0`:
+
+  ```json
+  {
+    "command": "quarantine",
+    "action": "quarantine",
+    "pluginId": "tier2-cli-fixture",
+    "version": "0.1.0",
+    "tier": 2,
+    "entrySha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "manifestSha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "capabilitiesSha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "quarantineEntryCount": 1
+  }
+  ```
+
+  The keys are exactly `command`, `action`, `pluginId`, `version`, `tier`,
+  `entrySha256`, `manifestSha256`, `capabilitiesSha256`, and
+  `quarantineEntryCount`; `action` echoes the selected action and the summary never
+  includes the reason, timestamp, artifacts, or other stored entries.
+
+### 3.4 Launch admission effect
+
+Every wrapper-owned managed launch path that accepts an approved `membrane.lock`
+entry consults the wrapper-configured quarantine store after approval, identity,
+closure, and profile validation and before creating any guest process or emitting
+`host_spawn`:
+
+- If a valid store entry matches the approved content identity by the exact rules
+  of §3.2, admission refuses fail-closed with the already-frozen
+  `E_GUEST_QUARANTINED` code at stage `policy`, using the host-policy decision
+  record discipline (`docs/host-policy-spec.md` §6, §10). No new code or stage is
+  introduced. The refusal is a host policy block: it is not a capability denial,
+  not a schema validation error, not guest-visible, and never retryable. Launch
+  evidence for a refused case must prove the absence of `host_spawn`, matching the
+  bootstrap rejection rule.
+- A malformed or unreadable existing store refuses before spawn with
+  `E_SCHEMA_INVALID` at stage `lockfile`. An absent store is an empty quarantine
+  set and admission proceeds through the normal approval checks; a missing or
+  mismatched lock entry still refuses under `docs/tier2-os-sandbox-spec.md` §2.3
+  even when no quarantine entry exists.
+- Quarantine matching is per content identity: one plugin's quarantine never
+  blocks another plugin, and an unmatched identity proceeds only after all other
+  approval checks pass.
+- The CLI is an offline operator action: it never signals, attaches to, or mutates
+  a running instance, and it does not replace the in-memory per-instance breaker
+  quarantine of ADR 0006 (`E_GUEST_QUARANTINED` / scope `ui.quarantine`). The
+  durable store applies at the next admission. Installing the CLI, creating an
+  empty store, removing a lock entry, or running `membrane approve` never lifts a
+  quarantine; only an explicit `--action release` does.
+
+## 4. Evidence required for the implementation slices
+
+Each implementation slice lands separately with its own short-lived branch and PR;
+neither command is counted as implemented, and no enforcement claim is made, until
+its evidence exists.
+
+### 4.1 `membrane trace` slice
+
+- Automated `node --test` coverage for both schemas: positive summaries with
+  exact closed output and zero-filled event vocabularies, multiple event types, and
+  a zero-record file.
+- Negative controls that fail closed with the structured error and no stdout
+  summary: malformed JSON, duplicate keys, unknown or missing fields, wrong types
+  and grammars, unknown events, wrong or mixed schema selection, truncated lines,
+  and non-regular/unreadable paths, plus unknown/duplicate/missing flags with exit
+  code `2`.
+- Proof of read-only behavior (no files created or modified and no process spawned)
+  and of bounded sanitized output (successful summary keys are only the closed
+  set; failures never echo raw record content, paths, or secrets).
+- No `MI-*` case semantics change and no host/platform claim; the slice is
+  CLI/schema-layer evidence only. Raw trace files stay gitignored.
+
+### 4.2 `membrane quarantine` slice
+
+- Automated coverage for the store schema and canonical ingestion, reason bounds,
+  exact content-identity matching (including `approvalId` independence), upsert and
+  release preserving other entries, refusal on absent/malformed/missing-entry
+  cases without writes, atomic replacement ordering and failure propagation, and
+  serialized concurrent replacement plus pre-positioned-mutex refusal.
+- CLI process coverage for both actions, all required/forbidden flag rules,
+  preflight refusal before any store write for every identity/closure/audit/tier
+  mismatch, closed JSON summaries, structured schema/integrity failures, and exit
+  codes.
+- Immutable admission-matcher coverage: absent store allowed, malformed store fails
+  closed, exact match refuses with `E_GUEST_QUARANTINED` at stage `policy`,
+  non-matching identity allowed, re-approval of identical content remains
+  quarantined until explicit release, and one plugin's quarantine never gates
+  another.
+- Launch-gate coverage on the wired wrapper path proving refusal occurs before any
+  `host_spawn` using a spawn recorder, with positive and negative controls. Any
+  claim that quarantine is enforced on a specific host, platform, launcher, or
+  Tier 2 backend requires target-specific passing evidence on that target, per
+  `docs/tier2-os-sandbox-spec.md` §6 and the bootstrap contract; until then that
+  enforcement claim remains `not-run`. Store/CLI tests alone prove no runtime
+  containment and never widen an existing case.
+
+Both slices record actual test outputs and honest statuses; sole-maintainer review
+is not independent security approval.
+
+## 5. Explicit non-claims
+
+This specification implements neither command and proves nothing by itself. It
+does not implement or prove:
+
+- Any `membrane trace` or `membrane quarantine` command, store, or admission check
+  yet; both remain future implementation slices.
+- Trace authenticity, origin attestation, completeness, ordering, tamper
+  resistance, signature or hash verification, secret scanning of hand-crafted
+  files, or any evidence pass. Schema-valid traces never upgrade `MI-*` status.
+- Runtime quarantine enforcement, refusal before `host_spawn`, cleanup or
+  termination of running or quarantined instances, or automatic revocation.
+- OS-sandbox confinement, Tier 0/1/2 guest compatibility, a supported pi/DSH host,
+  real network/secret/renderer mediation, DSH/Cordis, `dsh-Go`, macOS, Web/TUI, or
+  production deployment.
+- Any change to the frozen manifest, lockfile, wire, SDK, policy, kernel, or
+  host-adapter contracts, or to existing case semantics.
