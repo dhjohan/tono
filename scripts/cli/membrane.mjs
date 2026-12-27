@@ -2,8 +2,9 @@
 /**
  * `membrane` CLI entry (Phase G minimal slice).
  *
- * Operator-facing commands are thin argv/file adapters over the pure approval
- * core in `src/membrane/cli/approval.mjs`. Approval is the operator's explicit
+ * Operator-facing commands are thin argv/file adapters over pure cores in
+ * `src/membrane/cli/`: approval (`approval.mjs`) and read-only trace validation
+ * and summarization (`trace.mjs`). Every command is the operator's explicit
  * action; a guest can never invoke this entry. Failures are structured
  * schema-fail JSON on stderr with a non-zero exit; nothing is written when
  * validation fails.
@@ -11,18 +12,25 @@
  * Usage:
  *   membrane approve --manifest <path> --entry <path> --lock <path> --approval-id <id> [--artifact <path>]...
  *   membrane inspect --manifest <path> --entry <path> --lock <path> [--artifact <path>]...
+ *   membrane trace --schema <bootstrap-trace|host-evidence> --file <path>
  */
 
 import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 
 import { approveTier2, inspectTier2 } from '../../src/membrane/cli/approval.mjs';
+import {
+  isTraceCliSchema,
+  summarizeTrace,
+  TRACE_CLI_SCHEMAS,
+} from '../../src/membrane/cli/trace.mjs';
 import { SchemaError } from '../../src/membrane/schema-error.mjs';
 import { withApprovalLock, writeLockfileAtomically } from './lockfile-io.mjs';
 
 const USAGE =
   'usage: membrane approve --manifest <path> --entry <path> --lock <path> --approval-id <id> [--artifact <path>]...\n' +
-  '       membrane inspect --manifest <path> --entry <path> --lock <path> [--artifact <path>]...';
+  '       membrane inspect --manifest <path> --entry <path> --lock <path> [--artifact <path>]...\n' +
+  '       membrane trace --schema <bootstrap-trace|host-evidence> --file <path>';
 
 /**
  * @param {string[]} argv
@@ -107,6 +115,56 @@ function readClosureFlags(flags) {
 }
 
 /**
+ * Read an existing readable regular trace file. Missing, symlinked,
+ * non-regular, or unreadable paths fail closed with a bounded structured error
+ * that never echoes the path; an absent path is never an empty trace.
+ *
+ * @param {string} filePath
+ * @returns {string}
+ */
+function readTraceText(filePath) {
+  let stat;
+  try {
+    stat = lstatSync(filePath);
+  } catch (error) {
+    const missing =
+      error !== null && typeof error === 'object' && 'code' in error && error.code === 'ENOENT';
+    throw new SchemaError(
+      'E_SCHEMA_INVALID',
+      'rpc',
+      'trace input must be an existing readable regular file',
+      missing ? 'input path is missing' : 'input path cannot be inspected',
+    );
+  }
+  if (stat.isSymbolicLink()) {
+    throw new SchemaError(
+      'E_SCHEMA_INVALID',
+      'rpc',
+      'trace input must be an existing readable regular file',
+      'input path is a symbolic link',
+    );
+  }
+  if (!stat.isFile()) {
+    throw new SchemaError(
+      'E_SCHEMA_INVALID',
+      'rpc',
+      'trace input must be an existing readable regular file',
+      'input path is not a regular file',
+    );
+  }
+  try {
+    return readFileSync(filePath, 'utf8');
+  } catch {
+    throw new SchemaError(
+      'E_SCHEMA_INVALID',
+      'rpc',
+      'trace input must be an existing readable regular file',
+      'input file cannot be read',
+    );
+  }
+}
+
+/**
  * @returns {number}
  */
 function main() {
@@ -147,6 +205,24 @@ function main() {
         platform: process.platform,
       });
       process.stdout.write(`${JSON.stringify({ command, ...summary }, null, 2)}\n`);
+      return 0;
+    }
+    if (command === 'trace') {
+      const flags = parseFlags(rest);
+      for (const key of flags.keys()) {
+        if (!['schema', 'file'].includes(key)) {
+          throw new Error(`unknown flag --${key}\n${USAGE}`);
+        }
+      }
+      const schema = requireFlag(flags, 'schema');
+      if (!isTraceCliSchema(schema)) {
+        throw new Error(`--schema must be one of ${TRACE_CLI_SCHEMAS.join(', ')}\n${USAGE}`);
+      }
+      const summary = summarizeTrace({
+        schema,
+        text: readTraceText(requireFlag(flags, 'file')),
+      });
+      process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
       return 0;
     }
     process.stderr.write(`${USAGE}\n`);

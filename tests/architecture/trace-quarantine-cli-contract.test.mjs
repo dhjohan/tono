@@ -20,6 +20,7 @@ const tier2Adr = readFileSync(
 );
 const roadmap = readFileSync(new URL('../../docs/membrane-roadmap.md', import.meta.url), 'utf8');
 const architecture = readFileSync(new URL('../../ARCHITECTURE.md', import.meta.url), 'utf8');
+const agents = readFileSync(new URL('../../AGENTS.md', import.meta.url), 'utf8');
 
 test('trace CLI contract freezes both JSONL schemas without status upgrades', () => {
   assert.match(spec, /membrane trace --schema <bootstrap-trace\|host-evidence> --file <path>/);
@@ -82,10 +83,12 @@ test('quarantine contract freezes pre-spawn refusal and non-interference', () =>
 });
 
 test('trace/quarantine contract records implementation and evidence status honestly', () => {
-  assert.match(spec, /both commands unimplemented at this freeze/);
+  assert.match(spec, /`membrane trace` implemented, `membrane quarantine` unimplemented/);
   assert.match(spec, /no runtime quarantine enforcement/);
-  assert.match(spec, /remain future implementation slices/);
-  assert.match(adr, /contract freeze only/);
+  assert.match(spec, /`membrane trace` is\s+implemented as a read-only strict/);
+  assert.match(spec, /quarantine\s+remains a future implementation slice/);
+  assert.match(spec, /This is\s+CLI\/schema-layer evidence only/);
+  assert.match(adr, /contract freeze with `membrane trace` implemented/);
   assert.match(adr, /docs\/trace-quarantine-cli-spec\.md/);
   assert.match(adr, /proves nothing by\s+itself/);
   assert.match(adr, /Sole-maintainer review is not independent security approval/);
@@ -95,14 +98,23 @@ test('trace/quarantine contract records implementation and evidence status hones
     'roadmap must reference the trace/quarantine CLI spec',
   );
   assert.match(roadmap, /ADR 0007/);
-  assert.match(roadmap, /Both commands remain\s+unimplemented/);
+  assert.match(roadmap, /`membrane trace` is now implemented/);
+  assert.match(roadmap, /it remains unimplemented/);
   assert.match(
     tier2Spec,
     /docs\/trace-quarantine-cli-spec\.md/,
     'tier2 spec must reference the trace/quarantine CLI spec',
   );
+  assert.match(
+    tier2Spec,
+    /Implementation status \(2026-12-26\): `membrane trace` is\s+implemented/,
+  );
+  assert.match(tier2Spec, /`membrane quarantine` remains unimplemented/);
   assert.match(tier2Adr, /their minimal contracts are now frozen in ADR 0007/);
   assert.match(architecture, /trace-quarantine-cli-spec\.md/);
   assert.match(architecture, /ADR 0001–0007/);
   assert.match(architecture, /0007-trace-and-quarantine-cli\.md/);
+  assert.match(architecture, /membrane -- trace --schema/);
+  assert.match(agents, /membrane -- trace --schema/);
+  assert.match(agents, /`membrane quarantine` remains unimplemented/);
 });

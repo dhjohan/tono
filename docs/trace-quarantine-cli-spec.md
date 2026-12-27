@@ -1,6 +1,6 @@
 # Trace and quarantine CLI specification
 
-- Status: Frozen Phase G contract; both commands unimplemented at this freeze
+- Status: Frozen Phase G contract; `membrane trace` implemented, `membrane quarantine` unimplemented
 - Date: 2026-12-26
 - Roadmap: `docs/membrane-roadmap.md` Phase G
 - Decision: `docs/adr/0007-trace-and-quarantine-cli.md`
@@ -10,11 +10,12 @@
   `docs/capability-manifest-spec.md`, `docs/threat-model.md`
 
 This specification freezes the minimal contracts for `membrane trace` and
-`membrane quarantine`. It implements nothing by itself: no trace or quarantine
-command exists at this freeze, `membrane trace` and `membrane quarantine` remain
-future implementation slices, and no runtime quarantine enforcement, trace
-authenticity, or evidence-status upgrade is claimed until the evidence named in
-§4 passes.
+`membrane quarantine`. It implements nothing by itself. Implementation status
+(2026-12-26): `membrane trace` is implemented as a read-only strict
+validator/summarizer with CLI/schema-layer tests only; `membrane quarantine`
+remains unimplemented. Until the evidence named in §4 passes,
+no runtime quarantine enforcement is claimed, and no trace authenticity or
+evidence-status upgrade is claimed.
 
 ## 1. Shared CLI conventions
 
@@ -309,10 +310,17 @@ closure, and profile validation and before creating any guest process or emittin
 ## 4. Evidence required for the implementation slices
 
 Each implementation slice lands separately with its own short-lived branch and PR;
-neither command is counted as implemented, and no enforcement claim is made, until
-its evidence exists.
+no enforcement claim is made until its evidence exists. The `membrane trace`
+slice evidence is the CLI/schema-layer coverage in §4.1; `membrane quarantine`
+has not been implemented.
 
 ### 4.1 `membrane trace` slice
+
+Status (2026-12-26): implemented in `src/membrane/cli/trace.mjs`,
+`scripts/cli/membrane.mjs`, and `tests/membrane/cli-trace.test.mjs` with the
+source guard in `tests/architecture/trace-cli-boundary.test.mjs`. This is
+CLI/schema-layer evidence only; no `MI-*` case, host, platform, or evidence-pass
+claim follows.
 
 - Automated `node --test` coverage for both schemas: positive summaries with
   exact closed output and zero-filled event vocabularies, multiple event types, and
@@ -357,14 +365,17 @@ is not independent security approval.
 
 ## 5. Explicit non-claims
 
-This specification implements neither command and proves nothing by itself. It
-does not implement or prove:
+This specification implements nothing and proves nothing by itself. At the
+2026-12-26 contract freeze neither command existed; `membrane trace` is now
+implemented as a CLI/schema-layer slice and `membrane quarantine` remains
+unimplemented. It does not implement or prove:
 
-- Any `membrane trace` or `membrane quarantine` command, store, or admission check
-  yet; both remain future implementation slices.
+- Any `membrane quarantine` command, store, or admission check yet; quarantine
+  remains a future implementation slice.
 - Trace authenticity, origin attestation, completeness, ordering, tamper
   resistance, signature or hash verification, secret scanning of hand-crafted
-  files, or any evidence pass. Schema-valid traces never upgrade `MI-*` status.
+  files, or any evidence pass from `membrane trace`.
+- Schema-valid traces never upgrade `MI-*` status.
 - Runtime quarantine enforcement, refusal before `host_spawn`, cleanup or
   termination of running or quarantined instances, or automatic revocation.
 - OS-sandbox confinement, Tier 0/1/2 guest compatibility, a supported pi/DSH host,
