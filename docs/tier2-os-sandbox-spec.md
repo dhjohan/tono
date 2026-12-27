@@ -35,14 +35,15 @@ with target-specific reruns, but these remain harness fixtures only: no Tier 2
 guest compatibility, supported-host, or production confinement claim exists;
 the status of unprivileged Linux launch remains `not-run`; real public egress
 and real renderer surfaces remain `not-run`; `membrane trace` and `membrane
-quarantine` were future slices at that status. Phase G remains open for the
-unimplemented quarantine slice and broader adversarial evidence. CLI contract
-freeze (2026-12-26): `docs/trace-quarantine-cli-spec.md` and ADR 0007 freeze the
-minimal `membrane trace` and `membrane quarantine` contracts and the pre-spawn
-quarantine refusal rule. Implementation status (2026-12-26): `membrane trace` is
-implemented as a read-only strict validator/summarizer with CLI/schema-layer
-tests only; `membrane quarantine` remains unimplemented and no runtime
-enforcement is claimed.
+quarantine` were future slices at that status. Phase G remains open for
+target-specific quarantine enforcement evidence and broader adversarial
+evidence. CLI contract freeze (2026-12-26): `docs/trace-quarantine-cli-spec.md`
+and ADR 0007 freeze the minimal `membrane trace` and `membrane quarantine`
+contracts and the pre-spawn quarantine refusal rule. Implementation status
+(2026-12-26): `membrane trace` is implemented as a read-only strict
+validator/summarizer with CLI/schema-layer tests only, and `membrane quarantine`
+is implemented as a CLI/store/launch-gate slice with unit/process and spawn-recorder
+coverage; no runtime enforcement on a specific host/platform is claimed.
 
 ## 1. Purpose and boundary
 

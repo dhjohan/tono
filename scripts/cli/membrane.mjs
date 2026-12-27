@@ -13,12 +13,24 @@
  *   membrane approve --manifest <path> --entry <path> --lock <path> --approval-id <id> [--artifact <path>]...
  *   membrane inspect --manifest <path> --entry <path> --lock <path> [--artifact <path>]...
  *   membrane trace --schema <bootstrap-trace|host-evidence> --file <path>
+ *   membrane quarantine --action <quarantine|release> --manifest <path>
+ *     --entry <path> --lock <path> --quarantine <path> [--reason <text>]
+ *     [--artifact <path>]...
  */
 
 import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 
 import { approveTier2, inspectTier2 } from '../../src/membrane/cli/approval.mjs';
+import {
+  applyQuarantineAction,
+  preflightQuarantine,
+} from '../../src/membrane/cli/quarantine-command.mjs';
+import {
+  readQuarantineStoreTextOrNull,
+  withQuarantineLock,
+  writeQuarantineAtomically,
+} from '../../src/membrane/cli/quarantine-io.mjs';
 import {
   isTraceCliSchema,
   summarizeTrace,
@@ -30,7 +42,8 @@ import { withApprovalLock, writeLockfileAtomically } from './lockfile-io.mjs';
 const USAGE =
   'usage: membrane approve --manifest <path> --entry <path> --lock <path> --approval-id <id> [--artifact <path>]...\n' +
   '       membrane inspect --manifest <path> --entry <path> --lock <path> [--artifact <path>]...\n' +
-  '       membrane trace --schema <bootstrap-trace|host-evidence> --file <path>';
+  '       membrane trace --schema <bootstrap-trace|host-evidence> --file <path>\n' +
+  '       membrane quarantine --action <quarantine|release> --manifest <path> --entry <path> --lock <path> --quarantine <path> [--reason <text>] [--artifact <path>]...';
 
 /**
  * @param {string[]} argv
@@ -165,6 +178,29 @@ function readTraceText(filePath) {
 }
 
 /**
+ * Read the lockfile text for a preflight. A missing or unreadable lockfile is
+ * an integrity mismatch at the existing `lockfile` stage, never a silent empty
+ * lockfile and never a store write.
+ *
+ * @param {string} lockPath
+ * @returns {string}
+ */
+function readLockfileText(lockPath) {
+  try {
+    return readFileSync(lockPath, 'utf8');
+  } catch (error) {
+    const missing =
+      error !== null && typeof error === 'object' && 'code' in error && error.code === 'ENOENT';
+    throw new SchemaError(
+      'E_INTEGRITY_MISMATCH',
+      'lockfile',
+      'lockfile must be a readable wrapper-owned file',
+      missing ? 'missing' : 'unreadable',
+    );
+  }
+}
+
+/**
  * @returns {number}
  */
 function main() {
@@ -223,6 +259,60 @@ function main() {
         text: readTraceText(requireFlag(flags, 'file')),
       });
       process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
+      return 0;
+    }
+    if (command === 'quarantine') {
+      const flags = parseFlags(rest);
+      for (const key of flags.keys()) {
+        if (
+          !['action', 'manifest', 'entry', 'lock', 'quarantine', 'reason', 'artifact'].includes(key)
+        ) {
+          throw new Error(`unknown flag --${key}\n${USAGE}`);
+        }
+      }
+      const action = requireFlag(flags, 'action');
+      if (action !== 'quarantine' && action !== 'release') {
+        throw new Error(`--action must be one of: quarantine, release\n${USAGE}`);
+      }
+      requireFlag(flags, 'manifest');
+      requireFlag(flags, 'entry');
+      requireFlag(flags, 'lock');
+      const quarantinePath = requireFlag(flags, 'quarantine');
+      const reasonValues = flags.get('reason') ?? [];
+      if (action === 'quarantine') {
+        if (reasonValues.length !== 1) {
+          throw new Error(`--reason is required exactly once for --action quarantine\n${USAGE}`);
+        }
+      } else if (reasonValues.length !== 0) {
+        throw new Error(`--reason is forbidden for --action release\n${USAGE}`);
+      }
+
+      // Preflight runs before the quarantine store is read or replaced. A
+      // manifest/lock/entry/audit/tier failure therefore never touches the store.
+      const closure = readClosureFlags(flags);
+      const inspected = preflightQuarantine({
+        manifestText: closure.manifestText,
+        lockfileText: readLockfileText(requireFlag(flags, 'lock')),
+        entryBytes: closure.entryBytes,
+        artifacts: closure.artifacts,
+        platform: process.platform,
+      });
+
+      const result = withQuarantineLock(quarantinePath, () => {
+        const quarantineStoreText = readQuarantineStoreTextOrNull(quarantinePath);
+        const applied = applyQuarantineAction({
+          inspected,
+          action,
+          quarantineStoreText,
+          reason: reasonValues[0],
+          now: () => new Date().toISOString(),
+        });
+        writeQuarantineAtomically(quarantinePath, applied.storeText, {
+          platform: process.platform,
+        });
+        return applied;
+      });
+      process.stdout.write(`${JSON.stringify(result.summary, null, 2)}\n`);
       return 0;
     }
     process.stderr.write(`${USAGE}\n`);

@@ -19,6 +19,7 @@ import {
   authorizeTier2Launch,
   createTier2PolicyPack,
 } from '../host/tier2-policy-pack.mjs';
+import { quarantineAdmissionDenialForPath } from './quarantine-gate.mjs';
 import { parseStrictJson } from '../json/strict-json.mjs';
 import { createTier2Lifecycle } from '../host/tier2-lifecycle.mjs';
 import { canonicalTier2Runtime, readTier2Environment, stageTier2Launch } from './launch-root.mjs';
@@ -348,12 +349,22 @@ export async function runWindowsAppContainer(authorization, options = {}, host =
  * throw before the launcher path is resolved or any subprocess is spawned.
  *
  * @param {Parameters<typeof createTier2PolicyPack>[0]} packInput
- * @param {{ launcherPath?: string, launcherPinPath?: string, environment?: Record<string, string>, inheritableCanaryPath?: string, lifecycle?: import('../host/tier2-lifecycle.mjs').Tier2LifecycleOptions }} [options]
+ * @param {{ launcherPath?: string, launcherPinPath?: string, environment?: Record<string, string>, inheritableCanaryPath?: string, lifecycle?: import('../host/tier2-lifecycle.mjs').Tier2LifecycleOptions, quarantinePath?: string }} [options]
  * @param {{ platform?: string, arch?: string }} [host]
  * @returns {Promise<WindowsTier2RunResult>}
  */
 export async function launchWindowsTier2(packInput, options = {}, host = {}) {
   const pack = createTier2PolicyPack(packInput);
+  if (options.quarantinePath !== undefined) {
+    // Admission gate: after approval/identity/closure/profile validation and
+    // before authorization consumption, launcher staging, or any spawn. A
+    // matching quarantine refuses with E_GUEST_QUARANTINED at stage policy; a
+    // malformed store refuses with E_SCHEMA_INVALID at stage lockfile.
+    const denial = quarantineAdmissionDenialForPath(pack, options.quarantinePath);
+    if (denial !== null) {
+      throw denial;
+    }
+  }
   return runWindowsAppContainer(authorizeTier2Launch(pack), options, host);
 }
 
