@@ -376,11 +376,14 @@ Status (2026-12-27): the gate is now mandatory on both integrated launchers.
 `quarantinePath` (missing, empty, non-string, or relative refuses
 `E_SCHEMA_INVALID` at stage `policy` before the store is read, the authorization
 is consumed, or any spawn occurs) and consult the gate unconditionally after
-pack admission. The gate and its store closure (`quarantine-gate.mjs`,
+pack admission. An omitted or null options record is refused the same structured
+way. The gate and its store closure (`quarantine-gate.mjs`,
 `quarantine-store.mjs`, `quarantine-io.mjs`) are bound into both sandbox
 profiles' `programArtifacts`, so a quarantine-logic change rotates the profile
-digest. The spawn-recorder launch-gate suite now carries 7 tests; the
-target-specific runtime evidence is recorded in §4.3.
+digest; previously recorded Tier 2 policy digests are therefore stale and
+require a fresh `membrane approve` before launch. The spawn-recorder
+launch-gate suite now carries 7 tests; the target-specific runtime evidence is
+recorded in §4.3.
 
 - Automated coverage for the store schema and canonical ingestion, reason bounds,
   exact content-identity matching (including `approvalId` independence), upsert and
@@ -443,8 +446,13 @@ a malformed store or missing store parent directory fails closed at stage
 consent failures precede the gate.
 
 It does not prove quarantine enforcement on any other host, platform, launcher,
-or Tier 2 backend. Windows 11 x64 and unprivileged Linux launch remain `not-run`
-and Server 2025 evidence does not transfer to Windows 11. Cleanup or termination
+or Tier 2 backend. The gate is enforced by the two integrated launch entry
+points `launchLinuxTier2` and `launchWindowsTier2`; the lower-level Windows
+backend stage `runWindowsAppContainer` consumes a branded one-use authorization
+directly and is not a managed launch entry point. Other launch paths, including
+the Tier 0/1 host-adapter path, do not yet consult the durable store and remain
+`not-run`. Windows 11 x64 and unprivileged Linux launch remain `not-run` and
+Server 2025 evidence does not transfer to Windows 11. Cleanup or termination
 of running or quarantined instances and automatic revocation remain unproven
 everywhere. This is harness evidence only; no Tier 2 guest compatibility,
 supported-host, or production confinement claim follows.
@@ -460,8 +468,9 @@ host, platform, launcher, or Tier 2 backend remains `not-run`. It does not
 implement or prove:
 
 - Runtime quarantine enforcement, refusal before `host_spawn` on any
-  host/platform/launcher/Tier 2 backend beyond the two retained Tier 2 launcher
-  harnesses recorded in §4.3, cleanup or termination of running or
+  host/platform/launcher/Tier 2 backend or launch path beyond the two retained
+  Tier 2 launcher harnesses recorded in §4.3 (including the Tier 0/1
+  host-adapter path), cleanup or termination of running or
   quarantined instances, or automatic revocation; the CLI/store/matcher/launch-gate
   unit tests are not runtime containment and never widen an existing case.
 - Trace authenticity, origin attestation, completeness, ordering, tamper

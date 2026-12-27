@@ -183,7 +183,21 @@ test('both wired launchers run the quarantine gate before authorization and spaw
       false,
       `${name} launcher must not declare quarantinePath as optional`,
     );
+    assert.equal(
+      rawSource.includes('quarantinePath?:'),
+      false,
+      `${name} launcher must not declare quarantinePath with an optional marker`,
+    );
   }
+  // The Linux launcher keeps its backend runner module-private: the only
+  // exported launch entry point is the gate-enforcing launchLinuxTier2.
+  const linuxSource = stripComments(linuxLauncherSource);
+  assert.equal(
+    /export\s*(?:async\s+function\s+runLinuxBwrap\b|\{[^}]*\brunLinuxBwrap\b)/.test(linuxSource),
+    false,
+    'Linux launcher must not export the gate-less backend runner',
+  );
+  assert.match(linuxSource, /export async function launchLinuxTier2\(/);
 });
 
 test('the quarantine gate uses only the frozen code/stage and decision-record discipline', () => {

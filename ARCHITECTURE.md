@@ -134,7 +134,7 @@ JSON schemas (see §6). Reports and scratch state are local and gitignored.
 │       ├── host/                  # Policy packs, pi adapter, host evidence, Tier 2 host mediation
 │       ├── kernel/                # Kernel supervisor, envelope, evidence, QuickJS/Wasmtime backends
 │       ├── tier2/                 # Tier 2 launch root, launcher pin, quarantine admission gate, platform sandbox configs
-│       ├── cli/                   # Pure approval/inspect/trace cores, quarantine store/command core
+│       ├── cli/                   # Pure approval/inspect/trace + quarantine store/command cores; quarantine IO
 │       ├── dns-host.mjs / ip-address.mjs / reserved-http-headers.mjs / schema-error.mjs
 │       └── secret-reference.mjs
 ├── scripts/
