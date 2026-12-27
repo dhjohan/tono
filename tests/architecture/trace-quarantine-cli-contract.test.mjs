@@ -67,6 +67,9 @@ test('quarantine CLI contract freezes the separate store and exact identity', ()
   assert.match(spec, /serialized per resolved store path/);
   assert.match(spec, /E_INTEGRITY_MISMATCH/);
   assert.match(spec, /reason` is 1–256 characters/);
+  assert.match(spec, /wrapper-configuration failure, never the absent-store empty set/);
+  assert.match(spec, /crashes while holding the replacement mutex leaves the mutex in place/);
+  assert.match(spec, /stale mutex does not block launch admission/);
 });
 
 test('quarantine contract freezes pre-spawn refusal and non-interference', () => {
@@ -80,6 +83,8 @@ test('quarantine contract freezes pre-spawn refusal and non-interference', () =>
   assert.match(spec, /can never be invoked by a guest/);
   assert.match(spec, /never modifies the lockfile or grants\s+approval/);
   assert.match(spec, /No new code or stage is\s+introduced/);
+  assert.match(spec, /misconfiguration, not the absent-store empty set/);
+  assert.match(spec, /never silently disables enforcement/);
 });
 
 test('trace/quarantine contract records implementation and evidence status honestly', () => {
@@ -93,6 +98,20 @@ test('trace/quarantine contract records implementation and evidence status hones
   assert.match(spec, /tests\/membrane\/cli-quarantine\.test\.mjs/);
   assert.match(spec, /tests\/membrane\/quarantine-launch-gate\.test\.mjs/);
   assert.match(spec, /tests\/architecture\/quarantine-cli-boundary\.test\.mjs/);
+  assert.match(
+    spec,
+    /`membrane quarantine`\s+slice evidence is the CLI\/store\/launch-gate coverage in §4\.2/,
+  );
+  assert.equal(
+    spec.includes('has not been implemented'),
+    false,
+    'the §4 preamble must not still describe quarantine as unimplemented',
+  );
+  assert.equal(
+    (spec.match(/Runtime quarantine enforcement, refusal before/g) ?? []).length,
+    1,
+    'the §5 runtime-enforcement non-claim must appear exactly once',
+  );
   assert.match(adr, /contract freeze with `membrane trace` implemented/);
   assert.match(adr, /`membrane quarantine` implemented as a CLI\/store\/launch-gate slice/);
   assert.match(adr, /docs\/trace-quarantine-cli-spec\.md/);
