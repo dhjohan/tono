@@ -147,9 +147,12 @@ windows-server-2025-x64` only when the registry reports Windows Server 2025
   dependency (AppContainer is an OS API).
 - `membrane trace` and `membrane quarantine` were deferred behind the consent
   and launcher slices; their minimal contracts are now frozen in ADR 0007 and
-  `docs/trace-quarantine-cli-spec.md` and remain unimplemented until their own
-  slices land. DSH/Cordis, `dsh-Go`, macOS, and production confinement remain
-  excluded.
+  `docs/trace-quarantine-cli-spec.md`. Both CLI slices have since landed:
+  `membrane trace` is a read-only CLI/schema-layer validator, and the
+  `membrane quarantine` admission gate is mandatory on both wired Tier 2
+  launchers with target-specific pre-spawn refusal evidence on Ubuntu 24.04 x64
+  and Windows Server 2025 x64 (`docs/trace-quarantine-cli-spec.md` §4.3).
+  DSH/Cordis, `dsh-Go`, macOS, and production confinement remain excluded.
 
 ## Explicit non-claims
 

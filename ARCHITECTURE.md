@@ -133,13 +133,13 @@ JSON schemas (see §6). Reports and scratch state are local and gitignored.
 │       ├── policy/                # Phase D pure host-policy decision layer
 │       ├── host/                  # Policy packs, pi adapter, host evidence, Tier 2 host mediation
 │       ├── kernel/                # Kernel supervisor, envelope, evidence, QuickJS/Wasmtime backends
-│       ├── tier2/                 # Tier 2 launch root, launcher pin, platform sandbox configs
-│       ├── cli/                   # Pure approval/inspect core
+│       ├── tier2/                 # Tier 2 launch root, launcher pin, quarantine admission gate, platform sandbox configs
+│       ├── cli/                   # Pure approval/inspect/trace cores, quarantine store/command core
 │       ├── dns-host.mjs / ip-address.mjs / reserved-http-headers.mjs / schema-error.mjs
 │       └── secret-reference.mjs
 ├── scripts/
 │   ├── bootstrap/                 # Bootstrap/pi host-adapter runners and evidence builders
-│   ├── cli/                       # `membrane` CLI entry + lockfile durability IO
+│   ├── cli/                       # `membrane` CLI entry + approval/quarantine durability IO
 │   ├── kernel/                    # Kernel harness runners, build scripts, parity
 │   └── tier2/                     # Linux/Windows Tier 2 evidence harnesses + launcher pin tools
 ├── fixtures/                      # Checked-in proof fixtures; never production launcher code
@@ -303,6 +303,12 @@ The complete catalogs are in `docs/capability-schema-invariants.md`,
   `TIER2-RESOURCE-LIMITS` proves quota termination + charged accounting, not a tight
   wall-clock CPU cap. `TIER2-KILL-TREE` uses a bounded identity-aware absence poll (a
   recycled PID counts as gone; a matching-creation-time survivor at the deadline fails).
+- Quarantine admission is mandatory on both integrated Tier 2 launchers: the wrapper-owned
+  `quarantinePath` is required and absolute, the gate runs after pack admission and before
+  authorization consumption or any spawn, and the gate/store closure is bound into both
+  sandbox profiles. An exact quarantined content identity refuses `E_GUEST_QUARANTINED` at
+  stage `policy`; a malformed or misconfigured store refuses `E_SCHEMA_INVALID` at stage
+  `lockfile`; re-approval with a new `approvalId` never bypasses it.
 
 ---
 
@@ -357,6 +363,24 @@ Key uniqueness: `pluginId@version`. Matching rules 1–6 in
   `replacement.lock`; the file is fsynced, atomically renamed onto `membrane.lock`, and on
   POSIX the parent directory is fsynced after the rename. Windows has no directory-fsync
   semantic (recorded limitation; durability rests on filesystem metadata journaling).
+
+### `membrane.quarantine.v1` (quarantine store)
+
+Separate wrapper-owned canonical JSON file addressed by an operator-supplied
+`--quarantine <path>` (never a manifest or lockfile field; `docs/trace-quarantine-cli-spec.md`
+§3, ADR 0007). Closed top-level keys `schema` (exactly `membrane.quarantine.v1`) and
+`entries`; each entry has exactly `pluginId`, `version`, `tier`, `entrySha256`,
+`manifestSha256`, `capabilitiesSha256`, `hostContracts`, `reason` (1–256 chars, no
+control characters), and `quarantinedAtUtc` (ISO-8601 date-time). Entries are ordered by
+`pluginId@version`; duplicate content identities are rejected. Matching is exact on the
+seven-field approved content identity; `approvalId` is not stored and not matched, so
+re-approval never clears a quarantine. Release removes exactly the matching entry and
+writes the canonical store. Replacement is serialized per resolved store path with a
+`<store>.quarantine-mutex` hard-link mutex and the atomic temp-dir + fsync + rename
+recipe (POSIX parent-directory fsync; Windows metadata-journaling limitation). A
+malformed, symlinked, or non-regular store fails closed with `E_SCHEMA_INVALID` at stage
+`lockfile`; a missing store parent is a misconfiguration, never an empty set (CLI:
+`E_INTEGRITY_MISMATCH`; launch gate: `E_SCHEMA_INVALID`, both at stage `lockfile`).
 
 ### Other durable/generated artifacts
 
@@ -421,6 +445,7 @@ npm run kernel:parity          # 10-scenario cross-kernel comparison
 npm run membrane -- approve --manifest <path> --entry <path> --lock <path> --approval-id <id>
 npm run membrane -- inspect --manifest <path> --entry <path> --lock <path>
 npm run membrane -- trace --schema <bootstrap-trace|host-evidence> --file <path>
+npm run membrane -- quarantine --action <quarantine|release> --manifest <path> --entry <path> --lock <path> --quarantine <path> [--reason <text>] [--artifact <path>]...
 npm run tier2:linux            # Ubuntu 24.04 x64 only
 npm run tier2:windows          # Windows Server 2025 x64 only
 cargo fmt --manifest-path runtime/wasmtime-daemon/Cargo.toml -- --check
