@@ -30,6 +30,7 @@ import {
 } from './linux-cgroup.mjs';
 import { buildLinuxSeccompFilter } from './seccomp-filter.mjs';
 import { waitForChildClose, waitForChildSpawn } from './child-process.mjs';
+import { quarantineAdmissionDenialForPath } from './quarantine-gate.mjs';
 
 export const BWRAP_PINNED_VERSION = '0.9.0';
 export const BWRAP_PINNED_PACKAGE_REVISION = '0.9.0-1ubuntu0.3';
@@ -51,6 +52,8 @@ export const RUNTIME_MOUNT = '/runtime/node';
  * @property {Record<string, string>} [environment] explicit wrapper allowlisted env
  * @property {AbortSignal} [signal] wrapper-initiated terminal disposal
  * @property {import('../host/tier2-lifecycle.mjs').Tier2LifecycleOptions} [lifecycle]
+ * @property {string} [quarantinePath] wrapper-owned trusted quarantine store path;
+ *   never supplied by the guest or a caller of the launch contract
  */
 
 /**
@@ -549,6 +552,16 @@ async function runLinuxBwrap(authorization, options = {}, host = {}) {
  */
 export async function launchLinuxTier2(packInput, options = {}, host = {}) {
   const pack = createTier2PolicyPack(packInput);
+  if (options.quarantinePath !== undefined) {
+    // Admission gate: after approval/identity/closure/profile validation and
+    // before authorization consumption, backend staging, or any spawn. A
+    // matching quarantine refuses with E_GUEST_QUARANTINED at stage policy; a
+    // malformed store refuses with E_SCHEMA_INVALID at stage lockfile.
+    const denial = quarantineAdmissionDenialForPath(pack, options.quarantinePath);
+    if (denial !== null) {
+      throw denial;
+    }
+  }
   return runLinuxBwrap(authorizeTier2Launch(pack), options, host);
 }
 
