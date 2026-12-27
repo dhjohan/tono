@@ -177,6 +177,20 @@ function storeText(entries) {
 }
 
 /**
+ * @param {string} target
+ * @param {string} path
+ * @returns {boolean}
+ */
+function trySymlink(target, path) {
+  try {
+    symlinkSync(target, path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * @param {string} directory
  * @param {string[]} args
  * @returns {import('node:child_process').SpawnSyncReturns<string>}
@@ -749,7 +763,7 @@ test('a held quarantine mutex blocks the operation and is released by the next o
   }
 });
 
-test('a pre-positioned malformed or symlinked mutex fails closed and survives', () => {
+test('a pre-positioned malformed or symlinked mutex fails closed and survives', (t) => {
   const directory = mkdtempSync(join(tmpdir(), 'tono-quarantine-mutex-poison-'));
   try {
     const storePath = join(directory, 'quarantine.json');
@@ -767,7 +781,10 @@ test('a pre-positioned malformed or symlinked mutex fails closed and survives', 
     assert.equal(readFileSync(storePath, 'utf8'), initial);
 
     rmSync(mutexPath, { force: true });
-    symlinkSync(canary, mutexPath);
+    if (!trySymlink(canary, mutexPath)) {
+      t.skip('symlink creation unavailable');
+      return;
+    }
     assertSchemaError(() =>
       withQuarantineLock(storePath, () => 'must-not-run', { attempts: 5, delayMs: 1 }),
     );
@@ -823,7 +840,7 @@ test('concurrent lock-protected replacements serialize and keep the store valid'
   }
 });
 
-test('readQuarantineStoreTextOrNull distinguishes absent, missing-parent, symlink, and directory stores', () => {
+test('readQuarantineStoreTextOrNull distinguishes absent, missing-parent, symlink, and directory stores', (t) => {
   const directory = mkdtempSync(join(tmpdir(), 'tono-quarantine-read-'));
   try {
     const existing = join(directory, 'present.json');
@@ -834,7 +851,10 @@ test('readQuarantineStoreTextOrNull distinguishes absent, missing-parent, symlin
       readQuarantineStoreTextOrNull(join(directory, 'missing', 'store.json')),
     );
     const symlinkPath = join(directory, 'link.json');
-    symlinkSync(existing, symlinkPath);
+    if (!trySymlink(existing, symlinkPath)) {
+      t.skip('symlink creation unavailable');
+      return;
+    }
     assertSchemaError(() => readQuarantineStoreTextOrNull(symlinkPath));
     assertSchemaError(() => readQuarantineStoreTextOrNull(directory));
   } finally {
@@ -1100,7 +1120,7 @@ test('the CLI quarantines concurrently and preserves both entries', async () => 
   }
 });
 
-test('the CLI refuses a pre-positioned symlink store and an invalid mutex without writes', () => {
+test('the CLI refuses a pre-positioned symlink store and an invalid mutex without writes', (t) => {
   const directory = mkdtempSync(join(tmpdir(), 'tono-quarantine-cli-poison-'));
   try {
     const fixture = makeFixture(directory);
@@ -1108,33 +1128,37 @@ test('the CLI refuses a pre-positioned symlink store and an invalid mutex withou
     const targetPath = join(directory, 'target-store.json');
     const canary = 'operator-target-must-survive\n';
     writeFileSync(targetPath, canary);
-    symlinkSync(targetPath, storePath);
+    const symlinkOk = trySymlink(targetPath, storePath);
 
-    const quarantined = cli(directory, [
-      '--action',
-      'quarantine',
-      '--manifest',
-      fixture.manifestPath,
-      '--entry',
-      fixture.entryPath,
-      '--lock',
-      fixture.lockPath,
-      '--quarantine',
-      storePath,
-      '--reason',
-      'symlink store',
-      '--artifact',
-      fixture.nativePath,
-    ]);
-    assert.equal(quarantined.status, 1);
-    assert.equal(json(quarantined.stderr).code, 'E_SCHEMA_INVALID');
-    assert.equal(json(quarantined.stderr).stage, 'lockfile');
-    assert.equal(lstatSync(storePath).isSymbolicLink(), true);
-    assert.equal(readFileSync(targetPath, 'utf8'), canary);
+    if (symlinkOk) {
+      const quarantined = cli(directory, [
+        '--action',
+        'quarantine',
+        '--manifest',
+        fixture.manifestPath,
+        '--entry',
+        fixture.entryPath,
+        '--lock',
+        fixture.lockPath,
+        '--quarantine',
+        storePath,
+        '--reason',
+        'symlink store',
+        '--artifact',
+        fixture.nativePath,
+      ]);
+      assert.equal(quarantined.status, 1);
+      assert.equal(json(quarantined.stderr).code, 'E_SCHEMA_INVALID');
+      assert.equal(json(quarantined.stderr).stage, 'lockfile');
+      assert.equal(lstatSync(storePath).isSymbolicLink(), true);
+      assert.equal(readFileSync(targetPath, 'utf8'), canary);
+      rmSync(storePath, { force: true });
+    } else {
+      t.skip('symlink creation unavailable');
+    }
 
-    // Replace the symlink with a regular store containing the approved
-    // identity, then pre-position an invalid mutex before releasing.
-    rmSync(storePath, { force: true });
+    // Seed a regular store with the approved identity, then pre-position an
+    // invalid mutex before releasing; neither the store nor the mutex changes.
     const seeded = cli(directory, [
       '--action',
       'quarantine',
