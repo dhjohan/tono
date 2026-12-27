@@ -36,7 +36,10 @@ guest compatibility, supported-host, or production confinement claim exists;
 the status of unprivileged Linux launch remains `not-run`; real public egress
 and real renderer surfaces remain `not-run`; `membrane trace` and `membrane
 quarantine` are future slices. Phase G remains open for those unimplemented
-slices and broader adversarial evidence.
+slices and broader adversarial evidence. CLI contract freeze (2026-12-26):
+`docs/trace-quarantine-cli-spec.md` and ADR 0007 freeze the minimal `membrane
+trace` and `membrane quarantine` contracts and the pre-spawn quarantine refusal
+rule; both commands remain unimplemented and no runtime enforcement is claimed.
 
 ## 1. Purpose and boundary
 
@@ -402,10 +405,11 @@ the rename's durability rests on the filesystem's metadata journaling — a
 recorded platform limitation, not a silent fallback. A pre-existing approval
 mutex fails the replacement closed and is never followed, truncated, or
 removed by the failing process. `membrane trace` and `membrane quarantine`
-arrive in later slices with their own evidence; no general CLI framework
-precedes these two commands. CLI paths are operator-supplied arguments to a
-trusted local tool; the approval action itself is the user's explicit command,
-never a guest request.
+arrive in later slices with their own evidence; their minimal contracts are
+frozen separately in `docs/trace-quarantine-cli-spec.md` (ADR 0007) and no
+general CLI framework precedes these commands. CLI paths are operator-supplied
+arguments to a trusted local tool; the approval action itself is the user's
+explicit command, never a guest request.
 
 ## 8. Phase D consumption boundary
 

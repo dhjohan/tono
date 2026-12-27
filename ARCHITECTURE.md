@@ -118,9 +118,10 @@ JSON schemas (see §6). Reports and scratch state are local and gitignored.
 │   ├── host-adapter-spec.md       # Phase F contract and retained matrix
 │   ├── kernel-runtime-spec.md     # Phase E contract and invariants
 │   ├── tier2-os-sandbox-spec.md   # Phase G contract, consent, evidence cases
+│   ├── trace-quarantine-cli-spec.md # Phase G trace/quarantine CLI contract
 │   ├── pi-launch-policy.md / pi-canary-harness.md / dsh-protected-profile.md
 │   ├── host-entry-point-analysis.md / host-extension-discovery-map.md
-│   └── adr/                       # ADR 0001–0006 (architecture decisions)
+│   └── adr/                       # ADR 0001–0007 (architecture decisions)
 ├── src/
 │   ├── bootstrap/                 # Launch-wrapper identity, digest, trace, evidence primitives
 │   └── membrane/
@@ -464,4 +465,5 @@ Recipe for a new session: read `AGENTS.md`, this file, and the relevant spec; ru
 | Host adapter (Phase F)                  | `docs/host-adapter-spec.md`                                                                                                        |
 | Hooks/UI mediation (Phase F gate)       | `docs/adr/0006-hooks-and-ui-mediation.md`, `docs/declarative-ui-spec.md`                                                           |
 | Tier 2 OS sandbox/CLI (Phase G)         | `docs/tier2-os-sandbox-spec.md`, `docs/adr/0005-tier2-os-sandbox-and-consent.md`                                                   |
+| Trace/quarantine CLI (Phase G)          | `docs/trace-quarantine-cli-spec.md`, `docs/adr/0007-trace-and-quarantine-cli.md`                                                   |
 | Invariant catalog                       | `docs/capability-schema-invariants.md`                                                                                             |

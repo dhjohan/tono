@@ -506,7 +506,9 @@ Contract and decision: `docs/tier2-os-sandbox-spec.md` and ADR 0005 freeze the
 wrapper-owned consent model (durable approval per exact plugin identity in
 `membrane.lock`, sandbox profile bound into the Tier 2 policy digest) and the
 per-platform sandbox order (Ubuntu 24.04 x64 bubblewrap + seccomp first,
-Windows 11 x64 AppContainer second). A Linux-only milestone is harness
+Windows 11 x64 AppContainer second). `docs/trace-quarantine-cli-spec.md` and ADR 0007
+freeze the minimal `membrane trace` and `membrane quarantine` CLI contracts without
+new manifest/lockfile fields. A Linux-only milestone is harness
 evidence only; Phase G cannot close until both retained platforms pass.
 
 Implementation slices:
@@ -544,6 +546,17 @@ and renderer evidence remain unavailable. Full adversarial matrix expansion,
 also remain outside the harness result. No support or production claim follows.
 
 Status (2026-12-21): the Windows harness stability fixes from PR #89 (`ed02352`) landed without touching `runtime/tier2-appcontainer/**` or the launcher pin. `TIER2-KILL-TREE` now uses a bounded identity-aware absence poll (a recycled PID counts as gone; a matching-creation-time survivor at the deadline fails), and `TIER2-RESOURCE-LIMITS` derives its CPU assertion from the approved budget (`deriveCpuSeconds`, 10% accounting tolerance) with quota termination required before the wall deadline. The approved 2 s budget and 13 Windows / 15 Linux case counts are unchanged; Windows evidence still requires Windows Server 2025 x64.
+
+Status (2026-12-26): ADR 0007 and `docs/trace-quarantine-cli-spec.md` freeze the
+minimal `membrane trace` and `membrane quarantine` CLI contracts before
+implementation. `membrane trace` is a read-only strict validator/summarizer over
+the existing bootstrap-trace and host-evidence JSONL schemas; `membrane quarantine`
+manages a separate wrapper-owned `membrane.quarantine.v1` store bound to the exact
+approved content identity (no manifest/lockfile schema change) and refuses launch
+with the frozen `E_GUEST_QUARANTINED` code before `host_spawn`. Both commands remain
+unimplemented and land in their own later slices with tests and target-specific
+evidence; no runtime quarantine enforcement, trace authenticity, or evidence-status
+claim follows from this contract freeze.
 
 ---
 
