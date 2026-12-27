@@ -28,6 +28,7 @@ import {
 } from '../../src/membrane/cli/quarantine-store.mjs';
 import {
   LINUX_BWRAP_PROFILE,
+  WINDOWS_APPCONTAINER_PROFILE,
   createTier2PolicyPack,
 } from '../../src/membrane/host/tier2-policy-pack.mjs';
 import { SchemaError } from '../../src/membrane/schema-error.mjs';
@@ -302,6 +303,99 @@ test('the wired Windows launcher refuses an exact quarantine before any spawn', 
   } finally {
     recorder.restore();
     rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+/**
+ * Invoke the wired Linux launcher with deliberately invalid launch options.
+ * The cast is deliberate: the static launch signature already requires an
+ * absolute `quarantinePath`, and these tests prove the runtime guard also
+ * rejects the shapes the static type forbids.
+ *
+ * @param {Parameters<typeof launchLinuxTier2>[0]} packInput
+ * @param {Record<string, unknown>} options invalid launch options
+ * @returns {Promise<unknown>}
+ */
+function launchLinuxWithRawOptions(packInput, options) {
+  return launchLinuxTier2(
+    packInput,
+    /** @type {Parameters<typeof launchLinuxTier2>[1]} */ (options),
+  );
+}
+
+/**
+ * @param {Parameters<typeof launchWindowsTier2>[0]} packInput
+ * @param {Record<string, unknown>} options invalid launch options
+ * @returns {Promise<unknown>}
+ */
+function launchWindowsWithRawOptions(packInput, options) {
+  return launchWindowsTier2(
+    packInput,
+    /** @type {Parameters<typeof launchWindowsTier2>[1]} */ (options),
+  );
+}
+
+test('the wired launchers refuse a missing, empty, or relative quarantinePath before any spawn', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'tono-quarantine-gate-path-'));
+  const recorder = patchSpawnRecorder();
+  try {
+    const pack = approvedPack('quarantined-plugin', 'approval-one');
+    const invalidOptions = /** @type {Array<[string, Record<string, unknown>]>} */ ([
+      ['missing', {}],
+      ['empty', { quarantinePath: '' }],
+      ['relative', { quarantinePath: 'relative/quarantine.json' }],
+    ]);
+    /**
+     * @type {Array<[string, (packInput: Parameters<typeof launchLinuxTier2>[0], options: Record<string, unknown>) => Promise<unknown>]>}
+     */
+    const launchers = [
+      ['linux', launchLinuxWithRawOptions],
+      ['windows', launchWindowsWithRawOptions],
+    ];
+    for (const [name, launch] of launchers) {
+      for (const [label, options] of invalidOptions) {
+        await assert.rejects(
+          launch(pack.packInput, options),
+          (error) => {
+            assert.ok(error instanceof SchemaError, `${name} ${label}`);
+            assert.equal(error.code, 'E_SCHEMA_INVALID', `${name} ${label}`);
+            assert.equal(error.stage, 'policy', `${name} ${label}`);
+            return true;
+          },
+          `${name} ${label} quarantinePath`,
+        );
+      }
+      // A store whose parent directory does not exist fails closed at stage
+      // lockfile, still before any spawn.
+      await assert.rejects(
+        launch(pack.packInput, { quarantinePath: join(directory, 'missing-parent', 'q.json') }),
+        (error) => {
+          assert.ok(error instanceof SchemaError, `${name} missing parent`);
+          assert.equal(error.code, 'E_SCHEMA_INVALID', `${name} missing parent`);
+          assert.equal(error.stage, 'lockfile', `${name} missing parent`);
+          return true;
+        },
+        `${name} missing parent`,
+      );
+    }
+    assert.equal(recorder.calls(), 0);
+  } finally {
+    recorder.restore();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('both sandbox profiles bind the quarantine gate and store closure', () => {
+  const required = [
+    'src/membrane/tier2/quarantine-gate.mjs',
+    'src/membrane/cli/quarantine-store.mjs',
+    'src/membrane/cli/quarantine-io.mjs',
+  ];
+  for (const profile of [LINUX_BWRAP_PROFILE, WINDOWS_APPCONTAINER_PROFILE]) {
+    const paths = profile.programArtifacts.map((artifact) => artifact.path);
+    for (const requiredPath of required) {
+      assert.ok(paths.includes(requiredPath), `${profile.profileId} must bind ${requiredPath}`);
+    }
   }
 });
 

@@ -22,7 +22,12 @@ import {
 import { quarantineAdmissionDenialForPath } from './quarantine-gate.mjs';
 import { parseStrictJson } from '../json/strict-json.mjs';
 import { createTier2Lifecycle } from '../host/tier2-lifecycle.mjs';
-import { canonicalTier2Runtime, readTier2Environment, stageTier2Launch } from './launch-root.mjs';
+import {
+  canonicalTier2Runtime,
+  readTier2Environment,
+  requireQuarantinePath,
+  stageTier2Launch,
+} from './launch-root.mjs';
 import { waitForChildClose, waitForChildSpawn } from './child-process.mjs';
 import { verifyLauncherExecutable } from './launcher-pin.mjs';
 
@@ -345,25 +350,45 @@ export async function runWindowsAppContainer(authorization, options = {}, host =
 }
 
 /**
+ * Options for the integrated launch. `quarantinePath` is mandatory: the
+ * quarantine admission gate runs on every launch and refuses to proceed
+ * without an absolute wrapper-owned store path.
+ *
+ * @typedef {Object} WindowsTier2LaunchOptions
+ * @property {string} quarantinePath wrapper-owned trusted quarantine store path;
+ *   required and absolute; never supplied by the guest or a caller of the
+ *   launch contract
+ * @property {string} [launcherPath] explicit wrapper-owned launcher executable
+ * @property {string} [launcherPinPath] explicit wrapper-owned launcher pin file
+ * @property {Record<string, string>} [environment] explicit wrapper allowlisted env
+ * @property {string} [inheritableCanaryPath] wrapper-owned inheritable canary for
+ *   descriptor-hygiene evidence
+ * @property {import('../host/tier2-lifecycle.mjs').Tier2LifecycleOptions} [lifecycle]
+ */
+
+/**
  * Integrated admission + authorization + AppContainer launch. Consent failures
- * throw before the launcher path is resolved or any subprocess is spawned.
+ * throw before the launcher path is resolved or any subprocess is spawned, and
+ * the mandatory quarantine gate runs before authorization consumption or any
+ * spawn.
  *
  * @param {Parameters<typeof createTier2PolicyPack>[0]} packInput
- * @param {{ launcherPath?: string, launcherPinPath?: string, environment?: Record<string, string>, inheritableCanaryPath?: string, lifecycle?: import('../host/tier2-lifecycle.mjs').Tier2LifecycleOptions, quarantinePath?: string }} [options]
+ * @param {WindowsTier2LaunchOptions} options
  * @param {{ platform?: string, arch?: string }} [host]
  * @returns {Promise<WindowsTier2RunResult>}
  */
-export async function launchWindowsTier2(packInput, options = {}, host = {}) {
+export async function launchWindowsTier2(packInput, options, host = {}) {
   const pack = createTier2PolicyPack(packInput);
-  if (options.quarantinePath !== undefined) {
-    // Admission gate: after approval/identity/closure/profile validation and
-    // before authorization consumption, launcher staging, or any spawn. A
-    // matching quarantine refuses with E_GUEST_QUARANTINED at stage policy; a
-    // malformed store refuses with E_SCHEMA_INVALID at stage lockfile.
-    const denial = quarantineAdmissionDenialForPath(pack, options.quarantinePath);
-    if (denial !== null) {
-      throw denial;
-    }
+  // Mandatory admission gate: after approval/identity/closure/profile
+  // validation and before authorization consumption, launcher staging, or any
+  // spawn. The wrapper-owned store path is required and absolute; a matching
+  // quarantine refuses with E_GUEST_QUARANTINED at stage policy, a malformed
+  // store refuses with E_SCHEMA_INVALID at stage lockfile, and a missing or
+  // relative path refuses with E_SCHEMA_INVALID at stage policy.
+  requireQuarantinePath(options.quarantinePath);
+  const denial = quarantineAdmissionDenialForPath(pack, options.quarantinePath);
+  if (denial !== null) {
+    throw denial;
   }
   return runWindowsAppContainer(authorizeTier2Launch(pack), options, host);
 }

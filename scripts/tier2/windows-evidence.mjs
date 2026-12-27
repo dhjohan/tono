@@ -8,8 +8,17 @@ import { join } from 'node:path';
 import { createServer } from 'node:net';
 import { fileURLToPath } from 'node:url';
 
+import {
+  applyQuarantineAction,
+  preflightQuarantine,
+} from '../../src/membrane/cli/quarantine-command.mjs';
+import {
+  readQuarantineStoreTextOrNull,
+  writeQuarantineAtomically,
+} from '../../src/membrane/cli/quarantine-io.mjs';
 import { computePolicyDigest, createPolicyPack } from '../../src/membrane/host/policy-pack.mjs';
 import { WINDOWS_APPCONTAINER_PROFILE } from '../../src/membrane/host/tier2-policy-pack.mjs';
+import { SdkWireError } from '../../src/membrane/sdk/errors.mjs';
 import { launchWindowsTier2 } from '../../src/membrane/tier2/windows-appcontainer.mjs';
 import { verifyLauncherExecutable } from '../../src/membrane/tier2/launcher-pin.mjs';
 import { SchemaError } from '../../src/membrane/schema-error.mjs';
@@ -186,14 +195,23 @@ async function main() {
     const packInput = (
       /** @type {{ lockfileText?: string, artifacts?: typeof fixture.artifacts }} */ overrides = {},
     ) => nativePackInput(fixture, approved, WINDOWS_APPCONTAINER_PROFILE, overrides);
+    // The mandatory quarantine admission gate is exercised on every launch:
+    // normal runs consult an absent store inside this existing directory (the
+    // empty set), and the dedicated quarantine cases below write real stores
+    // beside it.
+    const quarantineDir = join(scratch, 'quarantine');
+    mkdirSync(quarantineDir, { recursive: true });
+    const quarantinePath = join(quarantineDir, 'membrane.quarantine.json');
     const run = (
       /** @type {Record<string, string>} */ environment,
       /** @type {string | undefined} */ inheritableCanaryPath = undefined,
+      /** @type {string} */ storePath = quarantinePath,
     ) =>
       launchWindowsTier2(packInput(), {
         launcherPath: LAUNCHER,
         environment,
         inheritableCanaryPath,
+        quarantinePath: storePath,
       }).catch((error) => ({
         status: 'error',
         exitCode: -1,
@@ -210,6 +228,10 @@ async function main() {
     const cases = [];
 
     /**
+     * A consent failure must refuse with the frozen integrity code before the
+     * quarantine gate is consulted, with the mandatory store path supplied and
+     * zero host spawns.
+     *
      * @param {string} caseId
      * @param {Parameters<typeof launchWindowsTier2>[0]} input
      */
@@ -227,18 +249,24 @@ async function main() {
       };
       let refused = false;
       let errorCode = 'none';
+      let errorStage = 'none';
       try {
-        await launchWindowsTier2(input, { launcherPath: LAUNCHER });
+        await launchWindowsTier2(input, { launcherPath: LAUNCHER, quarantinePath });
       } catch (error) {
         refused = error instanceof SchemaError;
         errorCode = error instanceof SchemaError ? error.code : 'unexpected';
+        errorStage = error instanceof SchemaError ? error.stage : 'unexpected';
       } finally {
         childProcess.spawn = originalSpawn;
         childProcess.spawnSync = originalSpawnSync;
       }
-      const ok = refused && spawnCalls === 0;
+      const ok = refused && spawnCalls === 0 && errorCode === 'E_INTEGRITY_MISMATCH';
       cases.push(
-        result(caseId, ok, `refused=${refused} code=${errorCode} host_spawn=${spawnCalls}`),
+        result(
+          caseId,
+          ok,
+          `refused=${refused} code=${errorCode} stage=${errorStage} host_spawn=${spawnCalls}`,
+        ),
       );
     }
 
@@ -255,6 +283,186 @@ async function main() {
       return { ...artifact, bytes };
     });
     await consentCase('TIER2-CONSENT-MISMATCH', packInput({ artifacts: tamperedArtifacts }));
+
+    // Mandatory runtime quarantine admission: a real operator store built
+    // through the quarantine CLI core refuses the exact approved content
+    // identity before any spawn, re-approval with a new approvalId cannot
+    // bypass it, and consent still fails closed before the gate is consulted.
+    {
+      const deniedStorePath = join(quarantineDir, 'denied-store.json');
+      let spawnCalls = 0;
+      const originalSpawn = childProcess.spawn;
+      const originalSpawnSync = childProcess.spawnSync;
+      childProcess.spawn = () => {
+        spawnCalls += 1;
+        throw new Error('host_spawn observed');
+      };
+      childProcess.spawnSync = () => {
+        spawnCalls += 1;
+        throw new Error('pre-spawn backend spawn observed');
+      };
+      let denied = false;
+      let deniedDetail = 'no denial';
+      let reapprovalDenied = false;
+      let consentBeforeQuarantine = false;
+      try {
+        const inspected = preflightQuarantine({
+          manifestText: fixture.manifestText,
+          lockfileText: approved.lockfileText,
+          entryBytes: fixture.entryBytes,
+          artifacts: fixture.artifacts,
+          platform: 'win32',
+        });
+        const applied = applyQuarantineAction({
+          inspected,
+          action: 'quarantine',
+          quarantineStoreText: readQuarantineStoreTextOrNull(deniedStorePath),
+          reason: 'runtime harness quarantine',
+          now: () => new Date().toISOString(),
+        });
+        writeQuarantineAtomically(deniedStorePath, applied.storeText);
+        try {
+          await launchWindowsTier2(packInput(), {
+            launcherPath: LAUNCHER,
+            quarantinePath: deniedStorePath,
+          });
+        } catch (error) {
+          denied =
+            error instanceof SdkWireError &&
+            error.code === 'E_GUEST_QUARANTINED' &&
+            error.stage === 'policy' &&
+            /dec-[0-9a-f]{16}/.test(error.message);
+          deniedDetail = String(error);
+        }
+        // Re-approving identical content with a new approvalId must not clear
+        // the quarantine: approvalId is not part of the stored identity.
+        const reapproved = approveNativeFixture(fixture, 'win32', 'tier2-windows-harness-3');
+        try {
+          await launchWindowsTier2(
+            nativePackInput(fixture, reapproved, WINDOWS_APPCONTAINER_PROFILE),
+            {
+              launcherPath: LAUNCHER,
+              quarantinePath: deniedStorePath,
+            },
+          );
+        } catch (error) {
+          reapprovalDenied =
+            error instanceof SdkWireError &&
+            error.code === 'E_GUEST_QUARANTINED' &&
+            error.stage === 'policy';
+        }
+        // Consent still fails closed before the quarantine gate is consulted.
+        try {
+          await launchWindowsTier2(
+            packInput({ lockfileText: JSON.stringify({ lockVersion: 1, entries: [] }) }),
+            { launcherPath: LAUNCHER, quarantinePath: deniedStorePath },
+          );
+        } catch (error) {
+          consentBeforeQuarantine =
+            error instanceof SchemaError && error.code === 'E_INTEGRITY_MISMATCH';
+        }
+      } finally {
+        childProcess.spawn = originalSpawn;
+        childProcess.spawnSync = originalSpawnSync;
+      }
+      const deniedOk = denied && reapprovalDenied && consentBeforeQuarantine && spawnCalls === 0;
+      cases.push(
+        result(
+          'TIER2-QUARANTINE-DENIED',
+          deniedOk,
+          `denied=${denied} reapprovalDenied=${reapprovalDenied} consentBeforeQuarantine=${consentBeforeQuarantine} host_spawn=${spawnCalls} detail=${JSON.stringify(deniedDetail.slice(0, 200))}`,
+        ),
+      );
+    }
+
+    // A malformed store and a missing store parent directory both refuse with
+    // E_SCHEMA_INVALID at stage lockfile before any spawn.
+    {
+      const malformedStorePath = join(quarantineDir, 'malformed-store.json');
+      let spawnCalls = 0;
+      const originalSpawn = childProcess.spawn;
+      const originalSpawnSync = childProcess.spawnSync;
+      childProcess.spawn = () => {
+        spawnCalls += 1;
+        throw new Error('host_spawn observed');
+      };
+      childProcess.spawnSync = () => {
+        spawnCalls += 1;
+        throw new Error('pre-spawn backend spawn observed');
+      };
+      let malformedDenied = false;
+      let missingParentDenied = false;
+      try {
+        writeFileSync(malformedStorePath, '{not json');
+        try {
+          await launchWindowsTier2(packInput(), {
+            launcherPath: LAUNCHER,
+            quarantinePath: malformedStorePath,
+          });
+        } catch (error) {
+          malformedDenied =
+            error instanceof SchemaError &&
+            error.code === 'E_SCHEMA_INVALID' &&
+            error.stage === 'lockfile';
+        }
+        try {
+          await launchWindowsTier2(packInput(), {
+            launcherPath: LAUNCHER,
+            quarantinePath: join(scratch, 'missing-parent', 'q.json'),
+          });
+        } catch (error) {
+          missingParentDenied =
+            error instanceof SchemaError &&
+            error.code === 'E_SCHEMA_INVALID' &&
+            error.stage === 'lockfile';
+        }
+      } finally {
+        childProcess.spawn = originalSpawn;
+        childProcess.spawnSync = originalSpawnSync;
+      }
+      const malformedOk = malformedDenied && missingParentDenied && spawnCalls === 0;
+      cases.push(
+        result(
+          'TIER2-QUARANTINE-MALFORMED',
+          malformedOk,
+          `malformed=${malformedDenied} missingParent=${missingParentDenied} host_spawn=${spawnCalls}`,
+        ),
+      );
+    }
+
+    // Release through the CLI core clears the gate: the exact same approved
+    // identity then launches successfully against the released store.
+    {
+      const deniedStorePath = join(quarantineDir, 'denied-store.json');
+      const inspected = preflightQuarantine({
+        manifestText: fixture.manifestText,
+        lockfileText: approved.lockfileText,
+        entryBytes: fixture.entryBytes,
+        artifacts: fixture.artifacts,
+        platform: 'win32',
+      });
+      const released = applyQuarantineAction({
+        inspected,
+        action: 'release',
+        quarantineStoreText: readQuarantineStoreTextOrNull(deniedStorePath),
+        now: () => new Date().toISOString(),
+      });
+      writeQuarantineAtomically(deniedStorePath, released.storeText);
+      const releasedRun = await run({ TIER2_PROBE: 'positive' }, undefined, deniedStorePath);
+      const releasedOk =
+        releasedRun.status === 'exited' &&
+        releasedRun.exitCode === 0 &&
+        releasedRun.observedExit &&
+        releasedRun.stdout.includes('NATIVE-ADDON-RAN') &&
+        releasedRun.stdout.includes(TIER2_GUEST_MARKER);
+      cases.push(
+        result(
+          'TIER2-QUARANTINE-RELEASED',
+          releasedOk,
+          `exit=${releasedRun.exitCode} native=${releasedRun.stdout.includes('NATIVE-ADDON-RAN')} marker=${releasedRun.stdout.includes(TIER2_GUEST_MARKER)} observed=${releasedRun.observedExit} stderr=${JSON.stringify(releasedRun.stderr.slice(0, 200))}`,
+        ),
+      );
+    }
 
     let inprocessRefused = false;
     try {
@@ -609,7 +817,7 @@ async function main() {
       ),
     );
 
-    const allPass = cases.length === 13 && cases.every((entry) => entry.status === 'pass');
+    const allPass = cases.length === 16 && cases.every((entry) => entry.status === 'pass');
     return {
       report: {
         ...baseReport,

@@ -8,9 +8,10 @@
 
 import { lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 
 import { consumeTier2LaunchAuthorization } from '../host/tier2-policy-pack.mjs';
+import { policyFail } from '../schema-error.mjs';
 
 /**
  * @typedef {Object} StagedTier2Launch
@@ -36,6 +37,23 @@ export function canonicalTier2Runtime(executable) {
     throw new Error('Tier 2 runtime executable must be a regular file');
   }
   return canonical;
+}
+
+/**
+ * Require the wrapper-owned quarantine store path handed to an integrated
+ * Tier 2 launch. The quarantine admission gate is mandatory on every launch:
+ * a missing, empty, non-string, or relative path fails closed with
+ * `E_SCHEMA_INVALID` at stage `policy` before the store is read, the
+ * authorization is consumed, backend staging happens, or any spawn occurs.
+ *
+ * @param {unknown} value
+ * @returns {string}
+ */
+export function requireQuarantinePath(value) {
+  if (typeof value !== 'string' || value.length === 0 || !isAbsolute(value)) {
+    throw policyFail('tier2 quarantine path', 'must be an absolute wrapper-owned path', value);
+  }
+  return value;
 }
 
 /**

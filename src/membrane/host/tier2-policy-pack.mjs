@@ -136,6 +136,12 @@ export const LINUX_BWRAP_PROFILE = buildSandboxProfile(
     'src/membrane/tier2/seccomp-filter.mjs',
     'src/membrane/tier2/launch-root.mjs',
     'src/membrane/tier2/child-process.mjs',
+    // The mandatory quarantine admission gate and its store closure: a change
+    // to quarantine logic must rotate the profile digest even when the launcher
+    // sources themselves are untouched.
+    'src/membrane/tier2/quarantine-gate.mjs',
+    'src/membrane/cli/quarantine-store.mjs',
+    'src/membrane/cli/quarantine-io.mjs',
   ],
 );
 
@@ -158,6 +164,12 @@ export const WINDOWS_APPCONTAINER_PROFILE = buildSandboxProfile(
     'src/membrane/tier2/launcher-pin.mjs',
     'runtime/tier2-appcontainer/launcher.sha256.json',
     '.cargo/config.toml',
+    // The mandatory quarantine admission gate and its store closure: a change
+    // to quarantine logic must rotate the profile digest even when the launcher
+    // sources themselves are untouched.
+    'src/membrane/tier2/quarantine-gate.mjs',
+    'src/membrane/cli/quarantine-store.mjs',
+    'src/membrane/cli/quarantine-io.mjs',
   ],
 );
 

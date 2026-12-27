@@ -19,7 +19,12 @@ import {
   createTier2PolicyPack,
 } from '../host/tier2-policy-pack.mjs';
 import { createTier2Lifecycle } from '../host/tier2-lifecycle.mjs';
-import { canonicalTier2Runtime, readTier2Environment, stageTier2Launch } from './launch-root.mjs';
+import {
+  canonicalTier2Runtime,
+  readTier2Environment,
+  requireQuarantinePath,
+  stageTier2Launch,
+} from './launch-root.mjs';
 import {
   createLinuxCgroup,
   disposeLinuxCgroup,
@@ -52,8 +57,20 @@ export const RUNTIME_MOUNT = '/runtime/node';
  * @property {Record<string, string>} [environment] explicit wrapper allowlisted env
  * @property {AbortSignal} [signal] wrapper-initiated terminal disposal
  * @property {import('../host/tier2-lifecycle.mjs').Tier2LifecycleOptions} [lifecycle]
- * @property {string} [quarantinePath] wrapper-owned trusted quarantine store path;
- *   never supplied by the guest or a caller of the launch contract
+ */
+
+/**
+ * Options for the integrated launch. `quarantinePath` is mandatory: the
+ * quarantine admission gate runs on every launch and refuses to proceed
+ * without an absolute wrapper-owned store path.
+ *
+ * @typedef {Object} LinuxTier2LaunchOptions
+ * @property {string} quarantinePath wrapper-owned trusted quarantine store path;
+ *   required and absolute; never supplied by the guest or a caller of the
+ *   launch contract
+ * @property {Record<string, string>} [environment] explicit wrapper allowlisted env
+ * @property {AbortSignal} [signal] wrapper-initiated terminal disposal
+ * @property {import('../host/tier2-lifecycle.mjs').Tier2LifecycleOptions} [lifecycle]
  */
 
 /**
@@ -543,24 +560,26 @@ async function runLinuxBwrap(authorization, options = {}, host = {}) {
 
 /**
  * Integrated admission + authorization + bubblewrap launch. Consent failures
- * occur before backend discovery or any subprocess creation.
+ * occur before backend discovery or any subprocess creation, and the mandatory
+ * quarantine gate runs before authorization consumption or any spawn.
  *
  * @param {Parameters<typeof createTier2PolicyPack>[0]} packInput
- * @param {LinuxBwrapRunOptions} [options]
+ * @param {LinuxTier2LaunchOptions} options
  * @param {{ platform?: string, arch?: string }} [host]
  * @returns {Promise<LinuxBwrapRunResult>}
  */
-export async function launchLinuxTier2(packInput, options = {}, host = {}) {
+export async function launchLinuxTier2(packInput, options, host = {}) {
   const pack = createTier2PolicyPack(packInput);
-  if (options.quarantinePath !== undefined) {
-    // Admission gate: after approval/identity/closure/profile validation and
-    // before authorization consumption, backend staging, or any spawn. A
-    // matching quarantine refuses with E_GUEST_QUARANTINED at stage policy; a
-    // malformed store refuses with E_SCHEMA_INVALID at stage lockfile.
-    const denial = quarantineAdmissionDenialForPath(pack, options.quarantinePath);
-    if (denial !== null) {
-      throw denial;
-    }
+  // Mandatory admission gate: after approval/identity/closure/profile
+  // validation and before authorization consumption, backend staging, or any
+  // spawn. The wrapper-owned store path is required and absolute; a matching
+  // quarantine refuses with E_GUEST_QUARANTINED at stage policy, a malformed
+  // store refuses with E_SCHEMA_INVALID at stage lockfile, and a missing or
+  // relative path refuses with E_SCHEMA_INVALID at stage policy.
+  requireQuarantinePath(options.quarantinePath);
+  const denial = quarantineAdmissionDenialForPath(pack, options.quarantinePath);
+  if (denial !== null) {
+    throw denial;
   }
   return runLinuxBwrap(authorizeTier2Launch(pack), options, host);
 }
