@@ -194,7 +194,11 @@ strict duplicate-key-rejecting parser. Its top-level key set is closed:
 - A malformed or unreadable existing store fails closed with `E_SCHEMA_INVALID` at
   the existing stage `lockfile`; it is never repaired, truncated, or overwritten.
   An absent store is an empty quarantine set for admission and can be created by
-  `--action quarantine`.
+  `--action quarantine`. A configured store path whose parent directory does not
+  exist is a wrapper-configuration failure, never the absent-store empty set: the
+  CLI reports it as `E_INTEGRITY_MISMATCH` at stage `lockfile` before any store
+  read or write, and the launch admission gate refuses it as `E_SCHEMA_INVALID` at
+  stage `lockfile` before any spawn.
 
 ### 3.2 Quarantine identity
 
@@ -259,7 +263,12 @@ membrane quarantine --action release --manifest <path> --entry <path> --lock <pa
   the containing directory; Windows has the recorded metadata-journaling
   limitation. A pre-positioned quarantine mutex/symlink fails closed and is never
   followed, truncated, or removed by the failing process. A failure at any step
-  leaves the previous store intact and never reports success.
+  leaves the previous store intact and never reports success. A process that
+  crashes while holding the replacement mutex leaves the mutex in place: later CLI
+  store mutations fail closed after the wait budget rather than removing a mutex
+  they do not own, and an operator must remove the stale mutex to resume
+  mutations. The launch gate reads the store read-only and never takes the mutex,
+  so a stale mutex does not block launch admission.
 - Success prints a closed JSON summary and exits `0`:
 
   ```json
@@ -300,7 +309,10 @@ closure, and profile validation and before creating any guest process or emittin
   `E_SCHEMA_INVALID` at stage `lockfile`. An absent store is an empty quarantine
   set and admission proceeds through the normal approval checks; a missing or
   mismatched lock entry still refuses under `docs/tier2-os-sandbox-spec.md` §2.3
-  even when no quarantine entry exists.
+  even when no quarantine entry exists. A store path whose parent directory does
+  not exist is a misconfiguration, not the absent-store empty set: the gate
+  refuses it with `E_SCHEMA_INVALID` at stage `lockfile` before any spawn, so a
+  misconfigured path never silently disables enforcement.
 - Quarantine matching is per content identity: one plugin's quarantine never
   blocks another plugin, and an unmatched identity proceeds only after all other
   approval checks pass.
@@ -315,8 +327,8 @@ closure, and profile validation and before creating any guest process or emittin
 
 Each implementation slice lands separately with its own short-lived branch and PR;
 no enforcement claim is made until its evidence exists. The `membrane trace`
-slice evidence is the CLI/schema-layer coverage in §4.1; `membrane quarantine`
-has not been implemented.
+slice evidence is the CLI/schema-layer coverage in §4.1; the `membrane quarantine`
+slice evidence is the CLI/store/launch-gate coverage in §4.2.
 
 ### 4.1 `membrane trace` slice
 
@@ -397,8 +409,6 @@ passes. It does not implement or prove:
   resistance, signature or hash verification, secret scanning of hand-crafted
   files, or any evidence pass from `membrane trace`.
 - Schema-valid traces never upgrade `MI-*` status.
-- Runtime quarantine enforcement, refusal before `host_spawn`, cleanup or
-  termination of running or quarantined instances, or automatic revocation.
 - OS-sandbox confinement, Tier 0/1/2 guest compatibility, a supported pi/DSH host,
   real network/secret/renderer mediation, DSH/Cordis, `dsh-Go`, macOS, Web/TUI, or
   production deployment.
