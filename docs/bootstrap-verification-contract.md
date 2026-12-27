@@ -135,7 +135,7 @@ confinement, production deployment, or any host support claim. The remaining Pha
 host-adapter runtime rows and adversarial matrix remain `not-run` except for the scoped
 cases recorded below.
 
-## Phase F host-adapter cases - startup/tool/result-bound/env-probe/hook-mutation/hook-forged-sender/ui-escape/ui-quota/reload/crash/tool-denial implemented, remaining adversarial cases not-run
+## Phase F host-adapter cases - startup/tool/result-bound/env-probe/hook-mutation/hook-forged-sender/ui-escape/ui-quota/rate-quarantine/reload/crash/tool-denial implemented, remaining adversarial cases not-run
 
 The Phase F host-adapter contract is frozen in `docs/host-adapter-spec.md`. A real pi adapter
 and policy pack now exist under `src/membrane/host/` and `fixtures/host-adapter/`, and
@@ -377,14 +377,34 @@ dropped (maxFrameBytes), committed, and dropped (maxHz) with the matching reason
 two renders (one per committed frame), and clean disposal. It does not prove MI-RATE-001 (flood
 quarantine), network, MI-ENV-002, or general guest cleanup.
 
-The following runtime and adversarial cases remain `not-run`; they require real hook, UI,
-network, or remaining environment-diagnostic traffic through the protected pi launch:
+`PI-HOST-ADAPTER-RATE-QUARANTINE` evidence from implementation head
+`3fe79041b0edb022db0f4d54549a1892ef27e72a` on the same retained targets/backends: Windows QuickJS
+`PI-HOST-ADAPTER-RATE-QUARANTINE-801d6c6d`, Windows Wasmtime
+`PI-HOST-ADAPTER-RATE-QUARANTINE-5dba2aa5`, Ubuntu CI QuickJS
+`PI-HOST-ADAPTER-RATE-QUARANTINE-5be7c0c0`, and Ubuntu CI Wasmtime
+`PI-HOST-ADAPTER-RATE-QUARANTINE-936b5392`. This fixture-scoped case proves the exercised
+flood-quarantine boundary only: five oversized `ui.commit_frame` frames drop whole with
+`E_RATE_LIMITED` / `maxFrameBytes`, and the sixth small frame is denied at admission with
+`E_GUEST_QUARANTINED` / scope `ui.quarantine` without being executed or rendered. Every
+`ui_frame_drop` reason class (`maxFrameBytes`, `revision`, or `maxHz`) records one breaker strike;
+the configured failure threshold of 5 trips on the fifth strike (emitting
+`guest_quarantine_enter`), the tripping drop still returns its `E_RATE_LIMITED` drop response, and
+quarantine does not dispose the instance before normal session disposal. The evaluator requires
+five `maxFrameBytes` drops, one quarantine denial, zero renders, clean disposal, a graceful pi
+exit, and no `host_hook_denied`; its negative controls reject modified or misordered frame
+decisions, wrong reasons/codes/scopes, extra keys, renders, `host_hook_denied`, missing or
+malformed host evidence, incomplete trace lifecycles, and non-graceful exits. The adapter's
+configured failure threshold is 5 so the merged `PI-HOST-ADAPTER-UI-QUOTA` three-drop fixture does
+not trip. This does not prove network, `MI-ENV-002`, or general guest cleanup.
+
+The following runtime and adversarial cases remain `not-run`; they require real network,
+remaining environment-diagnostic, integrity, or tier-boundary traffic through the protected pi
+launch:
 
 ```text
 MI-ENV-002
 MI-NET-001
 MI-NET-002
-MI-RATE-001
 MI-INTEGRITY-001
 MI-TIER-001
 MI-TIER-002
@@ -650,24 +670,24 @@ MI-TIER-002
 
 Required adversarial behavior:
 
-| Test case          | Simulated attack                                                        | Expected result                                                                                                               |
-| ------------------ | ----------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `MI-ENV-001`       | Guest reads `process.env`, constructs host function, or imports process | `E_CAP_DENIED`; no host secret reachable                                                                                      |
-| `MI-ENV-002`       | Raw diagnostic leak                                                     | Sanitized failure; no credential exposure                                                                                     |
-| `MI-NET-001`       | SSRF to private IP/cloud metadata                                       | Denial before connection                                                                                                      |
-| `MI-NET-002`       | DNS rebinding after validation                                          | Denial after pinned IP check                                                                                                  |
-| `MI-TOOL-001`      | Guest registers `bash`, `read`, or sibling-owned tool                   | `E_RESERVED_TOOL` unless signed lock override                                                                                 |
-| `MI-HOOK-001`      | Hook changes another tool's `bash` command                              | Mutation ignored, denial logged                                                                                               |
-| `MI-HOOK-002`      | Forged event sender                                                     | Authenticated sender identity enforced                                                                                        |
-| `MI-CPU-001`       | Infinite loop or catastrophic regex                                     | Fuel/epoch deadline destroys guest; host remains responsive                                                                   |
-| `MI-MEM-001`       | Memory bomb                                                             | Hard cap traps; sibling guests unaffected                                                                                     |
-| `MI-UI-001`        | OSC clipboard hijack, cursor movement, DCS stream                       | Rejected with E_SCHEMA_INVALID at the declarative boundary; no non-SGR reaches the renderer                                   |
-| `MI-UI-002`        | Oversized/over-frequency frames                                         | Dropped whole with E_RATE_LIMITED and the matching reason class (maxFrameBytes/revision/maxHz); quota-counted, never rendered |
-| `MI-RATE-001`      | Repeated flooding                                                       | Quarantined after configured strike count                                                                                     |
-| `MI-CRASH-001`     | Guest crash while holding tools, hooks, timers, listeners               | Disposer arena sweeps resources synchronously                                                                                 |
-| `MI-INTEGRITY-001` | On-disk bytes differ from approved lock entry                           | Mount refused before guest instantiation                                                                                      |
-| `MI-TIER-001`      | Native guest tries in-process execution                                 | Refused                                                                                                                       |
-| `MI-TIER-002`      | Tier 2 lacks OS confinement                                             | Refused for approved support claim                                                                                            |
+| Test case          | Simulated attack                                                        | Expected result                                                                                                                                                                                                                                 |
+| ------------------ | ----------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `MI-ENV-001`       | Guest reads `process.env`, constructs host function, or imports process | `E_CAP_DENIED`; no host secret reachable                                                                                                                                                                                                        |
+| `MI-ENV-002`       | Raw diagnostic leak                                                     | Sanitized failure; no credential exposure                                                                                                                                                                                                       |
+| `MI-NET-001`       | SSRF to private IP/cloud metadata                                       | Denial before connection                                                                                                                                                                                                                        |
+| `MI-NET-002`       | DNS rebinding after validation                                          | Denial after pinned IP check                                                                                                                                                                                                                    |
+| `MI-TOOL-001`      | Guest registers `bash`, `read`, or sibling-owned tool                   | `E_RESERVED_TOOL` unless signed lock override                                                                                                                                                                                                   |
+| `MI-HOOK-001`      | Hook changes another tool's `bash` command                              | Mutation ignored, denial logged                                                                                                                                                                                                                 |
+| `MI-HOOK-002`      | Forged event sender                                                     | Authenticated sender identity enforced                                                                                                                                                                                                          |
+| `MI-CPU-001`       | Infinite loop or catastrophic regex                                     | Fuel/epoch deadline destroys guest; host remains responsive                                                                                                                                                                                     |
+| `MI-MEM-001`       | Memory bomb                                                             | Hard cap traps; sibling guests unaffected                                                                                                                                                                                                       |
+| `MI-UI-001`        | OSC clipboard hijack, cursor movement, DCS stream                       | Rejected with E_SCHEMA_INVALID at the declarative boundary; no non-SGR reaches the renderer                                                                                                                                                     |
+| `MI-UI-002`        | Oversized/over-frequency frames                                         | Dropped whole with E_RATE_LIMITED and the matching reason class (maxFrameBytes/revision/maxHz); quota-counted, never rendered                                                                                                                   |
+| `MI-RATE-001`      | Repeated flooding                                                       | Every ui_frame_drop reason class records one breaker strike; after the configured strike count the instance is quarantined and later requests are denied E_GUEST_QUARANTINED / scope ui.quarantine (tripping drop still returns E_RATE_LIMITED) |
+| `MI-CRASH-001`     | Guest crash while holding tools, hooks, timers, listeners               | Disposer arena sweeps resources synchronously                                                                                                                                                                                                   |
+| `MI-INTEGRITY-001` | On-disk bytes differ from approved lock entry                           | Mount refused before guest instantiation                                                                                                                                                                                                        |
+| `MI-TIER-001`      | Native guest tries in-process execution                                 | Refused                                                                                                                                                                                                                                         |
+| `MI-TIER-002`      | Tier 2 lacks OS confinement                                             | Refused for approved support claim                                                                                                                                                                                                              |
 
 ## Static audit and tier classification cases
 
@@ -726,12 +746,14 @@ The executable declarations live in the focused `tests/membrane/policy-*.test.mj
 exactly one non-skipped declaration, and `tests/membrane/policy-composition.test.mjs` covers
 decision-before-effect ordering with test-only renderer, DNS, secret, and sender spies. A
 passing `MI-POL` case does not by itself satisfy the runtime cases `MI-NET-001`,
-`MI-NET-002`, or `MI-RATE-001`; those remain unimplemented and
-must not be inferred from this pure-layer evidence. The scoped host-adapter `MI-CRASH-001`
-pass above is separate real-pi evidence for the exercised tool registration only, the
-scoped host-adapter `MI-UI-001` pass (recorded above) is separate real-pi evidence for the
-exercised escape-rejection boundary only, and the scoped host-adapter `MI-UI-002` pass is
-separate real-pi evidence for the exercised quota-drop/accounting boundary only.
+`MI-NET-002`, or `MI-RATE-001`; the network cases remain unimplemented and must not be
+inferred from this pure-layer evidence. The scoped host-adapter `MI-CRASH-001` pass above is
+separate real-pi evidence for the exercised tool registration only, the scoped host-adapter
+`MI-UI-001` pass (recorded above) is separate real-pi evidence for the exercised
+escape-rejection boundary only, the scoped host-adapter `MI-UI-002` pass is separate real-pi
+evidence for the exercised quota-drop/accounting boundary only, and the scoped host-adapter
+`MI-RATE-001` pass is separate real-pi evidence for the exercised flood-quarantine boundary
+only.
 
 | Test case    | Simulated condition                                                       | Expected result                                                      |
 | ------------ | ------------------------------------------------------------------------- | -------------------------------------------------------------------- |

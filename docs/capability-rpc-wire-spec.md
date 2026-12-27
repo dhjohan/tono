@@ -137,18 +137,18 @@ name capability identifiers and schema conditions; it may not leak host state.
 
 Frozen `membrane.v1` error codes:
 
-| Code                   | Meaning                                                             |
-| ---------------------- | ------------------------------------------------------------------- |
-| `E_SCHEMA_INVALID`     | Input is malformed for its declared stage (manifest, lockfile, rpc) |
-| `E_INTEGRITY_MISMATCH` | Well-formed input disagrees with approved bytes (lock/digest)       |
-| `E_CAP_DENIED`         | Capability not approved or not granted; a durable denial            |
-| `E_RESERVED_TOOL`      | Registration targeted a reserved or host-owned tool name            |
-| `E_TOOL_OWNERSHIP`     | Guest acted on a tool it does not own                               |
-| `E_BACKPRESSURE`       | Guest is over its frame/queue budget; transient                     |
-| `E_RATE_LIMITED`       | Call exceeded its rate budget; transient                            |
-| `E_TRAP_DESTROYED`     | Guest instance trapped and destroyed, never resumed                 |
-| `E_GUEST_QUARANTINED`  | Guest is quarantined after a policy violation; later phases         |
-| `E_PROTOCOL_INVALID`   | Frame syntax, method, or code violates this document                |
+| Code                   | Meaning                                                                   |
+| ---------------------- | ------------------------------------------------------------------------- |
+| `E_SCHEMA_INVALID`     | Input is malformed for its declared stage (manifest, lockfile, rpc)       |
+| `E_INTEGRITY_MISMATCH` | Well-formed input disagrees with approved bytes (lock/digest)             |
+| `E_CAP_DENIED`         | Capability not approved or not granted; a durable denial                  |
+| `E_RESERVED_TOOL`      | Registration targeted a reserved or host-owned tool name                  |
+| `E_TOOL_OWNERSHIP`     | Guest acted on a tool it does not own                                     |
+| `E_BACKPRESSURE`       | Guest is over its frame/queue budget; transient                           |
+| `E_RATE_LIMITED`       | Call exceeded its rate budget; transient                                  |
+| `E_TRAP_DESTROYED`     | Guest instance trapped and destroyed, never resumed                       |
+| `E_GUEST_QUARANTINED`  | Guest is quarantined after a policy violation; later requests fail closed |
+| `E_PROTOCOL_INVALID`   | Frame syntax, method, or code violates this document                      |
 
 The distinction this taxonomy enforces:
 
