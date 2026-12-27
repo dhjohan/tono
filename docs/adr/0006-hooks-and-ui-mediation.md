@@ -1,6 +1,6 @@
 # ADR 0006: Hook and declarative-UI mediation boundary
 
-- Status: Accepted; runtime implementation and evidence slices not started
+- Status: Accepted; runtime implementation and fixture-scoped evidence slices recorded for `MI-HOOK-001`, `MI-HOOK-002`, `MI-UI-001`, `MI-UI-002`, and `MI-RATE-001`; network (`MI-NET-001`/`MI-NET-002`), raw-diagnostic environment (`MI-ENV-002`), and general guest cleanup remain `not-run`
 - Date: 2026-12-26
 - Depends on: ADR 0002 capability membrane (decision 6: validated declarative frames),
   ADR 0004 kernel runtime and supply chain
@@ -10,12 +10,13 @@
 
 ## Context
 
-The Phase F pi host adapter currently bridges exactly one guest surface: approved tool
-registration and model-issued invocation. The adapter calls only
+At the time this ADR was accepted, the Phase F pi host adapter bridged exactly one guest
+surface: approved tool registration and model-issued invocation. The adapter called only
 `pi.on("session_start")`, `pi.on("session_shutdown")`, `pi.registerTool`, and
-`pi.getAllTools`. There is no guest event-hook bridge and no UI-frame path. The runtime
-cases `MI-HOOK-001`, `MI-HOOK-002`, `MI-UI-001`, `MI-UI-002`, and `MI-RATE-001` are
-therefore feature-surface work, not evidence-only cases, and remain `not-run`.
+`pi.getAllTools`. There was no guest event-hook bridge and no UI-frame path. The runtime
+cases `MI-HOOK-001`, `MI-HOOK-002`, `MI-UI-001`, `MI-UI-002`, and `MI-RATE-001` were
+therefore feature-surface work, not evidence-only cases, and remained `not-run` pending the
+per-case slices below.
 
 Three layers already freeze the contract this gate must wire, without change:
 
@@ -154,10 +155,15 @@ The only pi UI methods the adapter may use to render a guest frame:
 
 ### 6. Flooding degrades the sender, not the host (`MI-RATE-001`)
 
-- Repeated `ui_frame_drop` quota violations strike the per-instance circuit breaker
-  (`docs/host-policy-spec.md` §6). After the configured strike threshold the instance is
-  quarantined: every subsequent request is denied fail-closed with
-  `E_GUEST_QUARANTINED`.
+- Every `ui_frame_drop` records one failure against the per-instance circuit breaker
+  (`docs/host-policy-spec.md` §6) regardless of reason class (`maxFrameBytes`, `revision`,
+  or `maxHz`); the tripping drop still returns its `E_RATE_LIMITED` drop response. After the
+  configured strike threshold the instance is quarantined: every subsequent guest request is
+  denied fail-closed at admission with `E_GUEST_QUARANTINED` /
+  scope `ui.quarantine` (journaled per denial). Quarantine does not dispose the instance on
+  trip; disposal follows normal session end or explicit disposal with zero retained
+  resources. The adapter's configured failure threshold is a host input (currently 5, so the
+  three-drop `MI-UI-002` fixture does not trip).
 - Quarantined disposal follows the spec §12 sequencing: mark the instance terminal,
   terminate the backend, reject new guest work, settle pending requests, sweep epoch
   resources through the disposer arena, verify zero retained resources, and emit
@@ -199,17 +205,19 @@ repairs them (`docs/declarative-ui-spec.md` §3 and §6; `docs/host-adapter-spec
 records "rejected at the declarative boundary"). Rejection is stronger than stripping:
 nothing non-SGR can reach the renderer, so the table's expected outcome holds. This
 reconciliation PR aligns the table row to the rejection wording and records the passing
-`PI-HOST-ADAPTER-UI-ESCAPE` evidence; `MI-UI-002` and `MI-RATE-001` remain `not-run`.
+`PI-HOST-ADAPTER-UI-ESCAPE` evidence; `MI-UI-002` and `MI-RATE-001` were subsequently
+recorded as passing fixture-scoped evidence in their own slices.
 
 ## Consequences
 
 - The hooks and UI slices become implementable without new wire methods, frame types, or
   manifest/lock schema changes; the frozen manifest, lockfile, RPC, and SDK surfaces are
   reused as-is.
-- `MI-HOOK-001`, `MI-HOOK-002`, `MI-UI-001`, and `MI-UI-002` now have passing
-  real-host-adapter evidence on the retained matrix (recorded in
+- `MI-HOOK-001`, `MI-HOOK-002`, `MI-UI-001`, `MI-UI-002`, and `MI-RATE-001` now have
+  passing fixture-scoped real-host-adapter evidence on the retained matrix (recorded in
   `docs/bootstrap-verification-contract.md` and `docs/host-adapter-spec.md` §15/§16);
-  `MI-RATE-001` remains `not-run`. This ADR proves nothing by itself.
+  network (`MI-NET-001`/`MI-NET-002`), raw-diagnostic environment (`MI-ENV-002`), and
+  general guest cleanup remain `not-run`. This ADR proves nothing by itself.
 - The host renderer surface stays text-only. No guest-controlled component, theme,
   dialog, or terminal input ever reaches pi.
 - Panel rendering and styled rendering through the pi sinks are deferred to a later ADR

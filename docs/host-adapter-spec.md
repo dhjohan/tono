@@ -76,11 +76,12 @@ The lifecycle cases are fixture-scoped smoke cases, not general guest cleanup ev
 crash case completes the host-adapter scope of `MI-CRASH-001` for the exercised tool
 registration only, and the two tool cases together complete the host-adapter scope of
 `MI-TOOL-001` for the exercised registration boundary. The unexercised Phase F runtime cases in
-Â§15 remain `not-run` (the fixture-scoped `PI-HOST-ADAPTER-ENV-PROBE` case above covers the exercised
-`MI-ENV-001` probe boundaries only, and `PI-HOST-ADAPTER-UI-ESCAPE` covers the exercised
-`MI-UI-001` escape-rejection boundary while `PI-HOST-ADAPTER-UI-QUOTA` covers the exercised
-`MI-UI-002` quota-drop/accounting boundary; the remaining unexercised runtime cases are
-`MI-RATE-001`, `MI-NET-001`/`MI-NET-002`, `MI-ENV-002`, and the
+§15 remain `not-run` (the fixture-scoped `PI-HOST-ADAPTER-ENV-PROBE` case above covers the exercised
+`MI-ENV-001` probe boundaries only, `PI-HOST-ADAPTER-UI-ESCAPE` covers the exercised
+`MI-UI-001` escape-rejection boundary, `PI-HOST-ADAPTER-UI-QUOTA` covers the exercised
+`MI-UI-002` quota-drop/accounting boundary, and `PI-HOST-ADAPTER-RATE-QUARANTINE` covers the
+exercised `MI-RATE-001` flood-quarantine boundary; the remaining unexercised runtime cases are
+`MI-NET-001`/`MI-NET-002`, `MI-ENV-002`, and the
 `PI-LIFECYCLE-RELOAD` row, which is the Phase F real-adapter case and also remains `not-run`.
 It is distinct from the bootstrap-layer `PI-LIFECYCLE-RELOAD` harness
 case, which passes on both retained targets and is recorded in
@@ -162,6 +163,25 @@ accounting boundary only: the ordered sequence yields committed, dropped (stale 
 (maxFrameBytes), committed, and dropped (maxHz) with the matching reason classes, exactly two
 renders (one per committed frame), and clean disposal. It does not prove MI-RATE-001 (flood
 quarantine), network, MI-ENV-002, or general guest cleanup.
+
+`PI-HOST-ADAPTER-RATE-QUARANTINE` evidence from implementation head
+`3fe79041b0edb022db0f4d54549a1892ef27e72a` on the same retained targets/backends: Windows QuickJS
+`PI-HOST-ADAPTER-RATE-QUARANTINE-801d6c6d`, Windows Wasmtime
+`PI-HOST-ADAPTER-RATE-QUARANTINE-5dba2aa5`, Ubuntu CI QuickJS
+`PI-HOST-ADAPTER-RATE-QUARANTINE-5be7c0c0`, and Ubuntu CI Wasmtime
+`PI-HOST-ADAPTER-RATE-QUARANTINE-936b5392`. This fixture-scoped case proves the exercised
+flood-quarantine boundary only: the guest sends five oversized `ui.commit_frame` frames that are
+each dropped whole with `E_RATE_LIMITED` / `maxFrameBytes`, and the sixth small frame is denied at
+admission with `E_GUEST_QUARANTINED` / scope `ui.quarantine` without being executed or rendered.
+Every `ui_frame_drop` reason class (`maxFrameBytes`, `revision`, or `maxHz`) records one breaker
+strike, and the configured failure threshold of 5 trips on the fifth strike (emitting
+`guest_quarantine_enter`); the tripping drop still returns its `E_RATE_LIMITED` drop response and
+quarantine does not dispose the instance before normal session disposal. The evaluator requires
+five `maxFrameBytes` drops, one `E_GUEST_QUARANTINED`/`ui.quarantine` denial, zero renders, clean
+disposal, a graceful pi exit, and no `host_hook_denied`; its negative controls reject modified or
+misordered frame decisions, wrong reasons/codes/scopes, extra keys, renders, `host_hook_denied`,
+missing or malformed host evidence, incomplete trace lifecycles, and non-graceful exits. This
+does not prove `MI-NET-001`/`MI-NET-002`, `MI-ENV-002`, or general guest cleanup.
 
 ## 1. Purpose and boundary
 
@@ -534,6 +554,7 @@ which passes on both retained targets and is recorded in `docs/bootstrap-verific
 | `PI-HOST-ADAPTER-HOOK-FORGED-SENDER` | Public faux-provider model-issued call to an approved tool while the guest subscribes with the correct identity (granted) and attempts a forged-identity subscription (`forged-attacker`:99, denied durably `E_CAP_DENIED` / `hooks tool_call`), echoes the host-stamped sender while including a forged sender claim and a mutation intent; the host ignores the forged claim and mutation, journals both denial decision ids at disposal, and the guest echo proves the original command and the host-owned sender (fixture-scoped only)   |
 | `PI-HOST-ADAPTER-UI-ESCAPE`          | Public faux-provider model-issued call to an approved tool while the guest sends a RAW ui.commit_frame with an OSC escape in a text node (must be rejected E_SCHEMA_INVALID at stage ui with no commit/render) and a valid escape-free frame (must commit and render through one ui_frame_rendered host-evidence record); clean disposal and graceful exit (fixture-scoped only)                                                                                                                                                             |
 | `PI-HOST-ADAPTER-UI-QUOTA`           | Public faux-provider model-issued call to an approved tool while the guest sends five ordered RAW ui.commit_frame frames and must produce committed, dropped (stale revision), dropped (maxFrameBytes), committed, dropped (maxHz) with the matching reason classes, exactly two renders (one per committed frame), clean disposal, and graceful exit (fixture-scoped only)                                                                                                                                                                  |
+| `PI-HOST-ADAPTER-RATE-QUARANTINE`    | Public faux-provider model-issued call to an approved `kernel_rate_probe` tool while the guest sends six RAW ui.commit_frame frames: five oversized frames drop with E_RATE_LIMITED / maxFrameBytes and the fifth records the breaker trip (guest_quarantine_enter), then a small sixth frame is denied at admission with E_GUEST_QUARANTINED / scope ui.quarantine; evaluator requires five drops, one denial, zero renders, clean disposal, no host_hook_denied, and graceful exit (fixture-scoped only)                                   |
 | `PI-PROTECTED-001`                   | Managed pi launch, adapter identity/readiness, zero canary execution, host-controller policy digest bound, and the runtime cases below                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `PI-LIFECYCLE-RELOAD`                | Real adapter reload: old guest/tool state swept before new readiness                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `MI-TOOL-001`                        | Reserved/sibling/out-of-scope registration denied; approved tool invokes guest; zero unauthorized pi tools                                                                                                                                                                                                                                                                                                                                                                                                                                   |
@@ -570,6 +591,7 @@ a post-readiness model-issued invocation crash. `PI-HOST-ADAPTER-TOOL-DENIALS` a
 `PI-HOST-ADAPTER-HOOK-FORGED-SENDER` likewise passes on those targets/backends as of 2026-12-26.
 `PI-HOST-ADAPTER-UI-ESCAPE` likewise passes on those targets/backends as of 2026-12-26.
 `PI-HOST-ADAPTER-UI-QUOTA` likewise passes on those targets/backends as of 2026-12-26.
+`PI-HOST-ADAPTER-RATE-QUARANTINE` likewise passes on those targets/backends as of 2026-12-26.
 
 Node 24.9.0 and Windows CI results, if collected, are additional results and do not replace
 the exact retained target. DSH/Cordis requires separate direct baselines, isolated-home

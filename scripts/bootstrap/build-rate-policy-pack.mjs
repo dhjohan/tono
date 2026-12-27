@@ -7,8 +7,9 @@
  * digest to obtain a pass. After regenerating, run `npm run format`.
  *
  * The manifest approves a `ui` capability group with a small maxFrameBytes so the guest's
- * oversized frames drop (recording breaker strikes), and one tool. Three quota drops trip
- * the per-instance breaker; the next request is denied E_GUEST_QUARANTINED.
+ * oversized frames drop (recording breaker strikes), and one tool. Five quota drops trip the
+ * per-instance breaker (the adapter threshold is 5); the next request is denied
+ * E_GUEST_QUARANTINED.
  */
 
 import { createHash } from 'node:crypto';

@@ -2,8 +2,8 @@
  * Test-only public pi provider for the Phase F rate-quarantine evidence (MI-RATE-001).
  *
  * It emits one model-issued `kernel_rate_probe` call, then a final text response. The guest
- * drops two oversized frames at boot, trips the breaker on a third in the probe, and has the
- * quarantined admission deny a fourth frame; the probe echoes all four supervisor responses.
+ * sends five oversized frames at boot (the fifth trips the breaker), then has the quarantined
+ * admission deny a sixth small frame; the probe echoes all six supervisor responses.
  */
 
 import {

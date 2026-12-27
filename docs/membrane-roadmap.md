@@ -291,13 +291,13 @@ zero-side-effect denial paths are covered by
 The Phase D gate above is not fully satisfied at runtime. It is interpreted here
 as two distinct evidence levels:
 
-| Gate criterion                                                  | Pure-layer evidence                                                        | Runtime status                                                                                                                          |
-| --------------------------------------------------------------- | -------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| Denied capabilities produce `E_CAP_DENIED` traces               | Frozen decision records, journal, `MI-POL-001`                             | Real trace emission and host-adapter translation: `not-run`                                                                             |
-| Tool overriding fails without signed lockfile authorization     | Fixed-order authorization and zero-commit evidence, `MI-POL-002`/`003`     | Scoped host-adapter registration boundary: pass; broader registry integration: `not-run`                                                |
-| Reload and crash sweeps register deterministically              | Deterministic epoch sweep and isolation evidence, `MI-POL-004`/`005`       | Kernel-harness crash cleanup: pass; host-adapter cleanup for the exercised tool registration: pass; broader resource classes: `not-run` |
-| Frame limits are enforced synchronously on the host render path | Stage-`ui` guard, quota tests, fake-render ordering, `MI-POL-007`          | Real host render path: `not-run`                                                                                                        |
-| Secret headers are injected only at the host egress boundary    | Placeholder-only plans, read denials, fake-egress resolution, `MI-POL-008` | Real secret store and egress sender: `not-run`                                                                                          |
+| Gate criterion                                                  | Pure-layer evidence                                                        | Runtime status                                                                                                                                     |
+| --------------------------------------------------------------- | -------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Denied capabilities produce `E_CAP_DENIED` traces               | Frozen decision records, journal, `MI-POL-001`                             | Scoped host-adapter denial evidence for exercised paths: pass; broader runtime capability enforcement: `not-run`                                   |
+| Tool overriding fails without signed lockfile authorization     | Fixed-order authorization and zero-commit evidence, `MI-POL-002`/`003`     | Scoped host-adapter registration boundary: pass; broader registry integration: `not-run`                                                           |
+| Reload and crash sweeps register deterministically              | Deterministic epoch sweep and isolation evidence, `MI-POL-004`/`005`       | Kernel-harness crash cleanup: pass; host-adapter cleanup for the exercised tool registration: pass; broader resource classes: `not-run`            |
+| Frame limits are enforced synchronously on the host render path | Stage-`ui` guard, quota tests, fake-render ordering, `MI-POL-007`          | Scoped host-adapter UI boundary (escape rejection, quota drops, flood quarantine): pass; real renderer surfaces and broader integration: `not-run` |
+| Secret headers are injected only at the host egress boundary    | Placeholder-only plans, read denials, fake-egress resolution, `MI-POL-008` | Real secret store and egress sender: `not-run`                                                                                                     |
 
 Passing the pure-layer tests does not establish capability enforcement,
 confinement, host support, or a completed Phase D runtime gate.
@@ -384,9 +384,10 @@ Gate:
 
 The QuickJS worker remains an experimental fallback and is not hardware or OS isolation.
 The Wasmtime daemon is a separate process plus the Wasmtime sandbox, not an OS sandbox and
-not a Tier 2 contract. Neither backend supports an arbitrary guest bundle, real host IO, a
-pi/DSH adapter, Tier 1 UI rendering, or a supported host target yet. `not-run` host-adapter
-evidence remains `not-run`.
+not a Tier 2 contract. The kernel-harness backends are not themselves an arbitrary guest
+bundle, real host IO, a pi/DSH adapter, Tier 1 UI rendering, or a supported host target.
+Phase F fixture-scoped host-adapter evidence is recorded separately; network, raw-diagnostic
+environment, and general guest cleanup cases remain `not-run`.
 
 ---
 
@@ -456,15 +457,18 @@ and passes on both retained targets (see `docs/bootstrap-verification-contract.m
 The result-bound case is fixture-scoped tool-result sanitization and rejection evidence only.
 The environment-probe case is fixture-scoped evidence for the exercised common globals,
 Function-constructor, `process.env`, and denied `fs`/`secrets` capability-request boundaries
-only. General guest cleanup, hooks, UI, and network behavior remain `not-run`; raw-diagnostic
-environment case `MI-ENV-002` also remains `not-run`. The
+only. General guest cleanup and network behavior remain `not-run`; raw-diagnostic
+environment case `MI-ENV-002` also remains `not-run`. The fixture-scoped `MI-HOOK-001`,
+`MI-HOOK-002`, `MI-UI-001`, `MI-UI-002`, and `MI-RATE-001` cases also pass on those
+targets/backends and are recorded in `docs/host-adapter-spec.md` §15/§16 and
+`docs/bootstrap-verification-contract.md`. The
 Phase E kernel harness, the persistent session, and the startup/tool/reload smoke harnesses are
 not runtime capability evidence. DSH/Cordis remains excluded pending its own reconnaissance and
 composition proof.
 
 Status (2026-12-21): the retained pi fixture remains intentionally pinned at `1.8.0`. The `1.10.0` bump (PR #92) was closed after its CI failed host-version mismatch and requires a dedicated migration gate, not a routine bump.
 
-Status (2026-12-26): `PI-HOST-ADAPTER-RESULT-BOUND` and the fixture-scoped `PI-HOST-ADAPTER-ENV-PROBE` case for `MI-ENV-001` pass on the retained targets and both backends; the Wasmtime daemon now escapes U+2028/U+2029 in newline-delimited protocol output so Node.js `24.9.0` line readers cannot split a protocol frame. Raw-diagnostic `MI-ENV-002`, hooks, UI, and network cases remain `not-run`.
+Status (2026-12-26): `PI-HOST-ADAPTER-RESULT-BOUND`, the fixture-scoped `MI-ENV-001` `PI-HOST-ADAPTER-ENV-PROBE` case, the `MI-HOOK-001`/`MI-HOOK-002` hook cases, the `MI-UI-001`/`MI-UI-002` UI cases, and the `MI-RATE-001` `PI-HOST-ADAPTER-RATE-QUARANTINE` case pass on the retained targets and both backends; the Wasmtime daemon now escapes U+2028/U+2029 in newline-delimited protocol output so Node.js `24.9.0` line readers cannot split a protocol frame. Raw-diagnostic `MI-ENV-002` and network (`MI-NET-001`/`MI-NET-002`) cases remain `not-run`.
 
 Status (2026-12-26): ADR 0006 freezes the hooks/UI mediation boundary before any wiring
 work: a closed host-owned hook mapping (`session_end` maps to pi `session_shutdown`;
@@ -472,8 +476,10 @@ work: a closed host-owned hook mapping (`session_end` maps to pi `session_shutdo
 `tool_call`/`tool_result` frames with lock-gated blocking and no argument mutation, a
 validate/guard/journal/shadow/render UI pipeline with three text-safe render sinks, and
 breaker-backed flooding containment. The host shadow framebuffer and host event-bus
-mediation slices below are gated by this ADR. Hooks, UI, and rate-limit cases remain
-`not-run` until their own retained-matrix evidence passes.
+mediation slices below are gated by this ADR. The hooks, UI, and rate-limit evidence
+slices now pass on the retained matrix and both backends as fixture-scoped evidence (recorded
+in `docs/host-adapter-spec.md` §15/§16 and `docs/bootstrap-verification-contract.md`); network,
+raw-diagnostic environment (`MI-ENV-002`), and general guest cleanup remain `not-run`.
 
 Implementation slices:
 

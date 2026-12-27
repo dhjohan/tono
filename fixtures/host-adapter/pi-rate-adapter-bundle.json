@@ -12,7 +12,7 @@
     },
     {
       "path": "fixtures/host-investigation/pi/rate-provider.mjs",
-      "sha256": "9f8baa8b0442a2de83c56dd1a7e8915558497ed12c24a2f9828c68baca50e2dc"
+      "sha256": "8d5bae059b676de7f870f701de4303ac7c1e82174f8a9902d6ab32b254b1b9c2"
     },
     {
       "path": "src/bootstrap/adapter-bundle.mjs",

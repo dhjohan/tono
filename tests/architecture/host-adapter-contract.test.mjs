@@ -43,6 +43,7 @@ test('Phase F records all host invariants and runtime case boundaries', () => {
     'MI-HOOK-002',
     'MI-UI-001',
     'MI-UI-002',
+    'MI-RATE-001',
     'MI-CRASH-001',
     'MI-NET-001',
     'MI-NET-002',
@@ -53,7 +54,7 @@ test('Phase F records all host invariants and runtime case boundaries', () => {
   }
   assert.match(
     contract,
-    /Phase F host-adapter cases - startup\/tool\/result-bound\/env-probe\/hook-mutation\/hook-forged-sender\/ui-escape\/ui-quota\/reload\/crash\/tool-denial implemented, remaining adversarial cases not-run/,
+    /Phase F host-adapter cases - startup\/tool\/result-bound\/env-probe\/hook-mutation\/hook-forged-sender\/ui-escape\/ui-quota\/rate-quarantine\/reload\/crash\/tool-denial implemented, remaining adversarial cases not-run/,
   );
   assert.match(contract, /PI-HOST-ADAPTER-RELOAD-ORDER/);
   assert.match(spec, /PI-HOST-ADAPTER-RELOAD-ORDER/);
@@ -69,6 +70,12 @@ test('Phase F records all host invariants and runtime case boundaries', () => {
   assert.match(spec, /PI-HOST-ADAPTER-RESULT-BOUND/);
   assert.match(contract, /PI-HOST-ADAPTER-ENV-PROBE/);
   assert.match(spec, /PI-HOST-ADAPTER-ENV-PROBE/);
+  assert.match(contract, /PI-HOST-ADAPTER-UI-ESCAPE/);
+  assert.match(spec, /PI-HOST-ADAPTER-UI-ESCAPE/);
+  assert.match(contract, /PI-HOST-ADAPTER-UI-QUOTA/);
+  assert.match(spec, /PI-HOST-ADAPTER-UI-QUOTA/);
+  assert.match(contract, /PI-HOST-ADAPTER-RATE-QUARANTINE/);
+  assert.match(spec, /PI-HOST-ADAPTER-RATE-QUARANTINE/);
   assert.match(spec, /TONO_HOST_EVIDENCE_FILE/);
 });
 
@@ -144,6 +151,26 @@ test('Phase F records refreshed implementation-head case IDs on all retained tar
       refreshedRecords.includes('PI-HOST-ADAPTER-UI-QUOTA'),
       'refreshed ui-quota records missing PI-HOST-ADAPTER-UI-QUOTA',
     );
+  }
+  const rateQuarantineHead = '3fe79041b0edb022db0f4d54549a1892ef27e72a';
+  for (const source of [spec, contract]) {
+    assert.match(source, new RegExp(`implementation head\\s*\\\`?${rateQuarantineHead}`));
+    const refreshedRecords = source.split(rateQuarantineHead).slice(1).join('');
+    assert.ok(
+      refreshedRecords.includes('PI-HOST-ADAPTER-RATE-QUARANTINE'),
+      'refreshed rate-quarantine records missing PI-HOST-ADAPTER-RATE-QUARANTINE',
+    );
+    for (const caseId of [
+      'PI-HOST-ADAPTER-RATE-QUARANTINE-801d6c6d',
+      'PI-HOST-ADAPTER-RATE-QUARANTINE-5dba2aa5',
+      'PI-HOST-ADAPTER-RATE-QUARANTINE-5be7c0c0',
+      'PI-HOST-ADAPTER-RATE-QUARANTINE-936b5392',
+    ]) {
+      assert.ok(
+        refreshedRecords.includes(caseId),
+        `refreshed rate-quarantine records missing ${caseId}`,
+      );
+    }
   }
 });
 
