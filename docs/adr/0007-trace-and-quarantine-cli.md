@@ -1,6 +1,6 @@
 # ADR 0007: Trace and quarantine CLI contract
 
-- Status: Accepted; contract freeze with `membrane trace` implemented as a CLI/schema-layer slice and `membrane quarantine` implemented as a CLI/store/launch-gate slice; the mandatory quarantine gate is proven before `host_spawn` on the two retained Tier 2 launcher harnesses (2026-12-27); the same gate is implemented for Tier 0/1 managed host-adapter launches (2026-12-28 addendum below) with target-specific CI evidence `not-run` pending the retained workflow run; enforcement on any other host/platform/launcher/Tier 2 backend remains `not-run`
+- Status: Accepted; contract freeze with `membrane trace` implemented as a CLI/schema-layer slice and `membrane quarantine` implemented as a CLI/store/launch-gate slice; the mandatory quarantine gate is proven before `host_spawn` on the two retained Tier 2 launcher harnesses (2026-12-27); the same gate is implemented for Tier 0/1 managed host-adapter launches (2026-12-28 addendum below), with fixture-scoped target-specific CI evidence passing on the retained targets/backends (2026-12-29); enforcement on any other host/platform/launcher/Tier 2 backend remains `not-run`
 - Date: 2026-12-26
 - Depends on: ADR 0002 capability membrane (decision 7: fail closed), ADR 0005 Tier 2 OS sandbox and consent (approval lockfile and CLI), ADR 0006 hooks and UI mediation (per-instance breaker quarantine)
 - Roadmap: `docs/membrane-roadmap.md` Phase G

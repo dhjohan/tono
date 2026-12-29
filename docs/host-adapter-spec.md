@@ -97,9 +97,10 @@ with a new `approvalId` never clears the quarantine). Unit/config coverage lives
 `tests/bootstrap/policy-pack-launch.test.mjs` and `tests/membrane/host-adapter-quarantine.test.mjs`.
 The real-pi `PI-HOST-ADAPTER-QUARANTINE` CI case is wired into both retained workflows and executes
 the denied, re-approved, malformed, and released scenarios through the real adapter; its
-target-specific evidence on the retained matrix remains `not-run` until the workflow run records it.
-That case is fixture-scoped Tier 0/1 admission evidence only, not Tier 2 admission or general
-host-adapter confinement.
+target-specific evidence passes on the retained targets/backends (2026-12-29, implementation head
+`2f8f1364d78c3146940e4a915761e6414f440b7b`; see the evidence records below). That case is
+fixture-scoped Tier 0/1 admission evidence only, not Tier 2 admission or general host-adapter
+confinement.
 
 Code-audit remediation reran every real-pi case on the retained targets from implementation head
 `74997d1f196f57bc39e8855717839b748c8882c2`. These records replace the preceding IDs as the
@@ -195,6 +196,21 @@ disposal, a graceful pi exit, and no `host_hook_denied`; its negative controls r
 misordered frame decisions, wrong reasons/codes/scopes, extra keys, renders, `host_hook_denied`,
 missing or malformed host evidence, incomplete trace lifecycles, and non-graceful exits. This
 does not prove `MI-NET-001`/`MI-NET-002`, `MI-ENV-002`, or general guest cleanup.
+
+`PI-HOST-ADAPTER-QUARANTINE` evidence from implementation head
+`2f8f1364d78c3146940e4a915761e6414f440b7b` on the same retained targets/backends: Windows QuickJS
+`PI-HOST-ADAPTER-QUARANTINE-56cf1a99`, Windows Wasmtime
+`PI-HOST-ADAPTER-QUARANTINE-7152e02d`, Ubuntu CI QuickJS
+`PI-HOST-ADAPTER-QUARANTINE-16fc133a`, and Ubuntu CI Wasmtime
+`PI-HOST-ADAPTER-QUARANTINE-4f833669`. Additional Node.js `24.9.0` Wasmtime runs also passed
+on the retained CI runners (Ubuntu `PI-HOST-ADAPTER-QUARANTINE-3d9def45`, Windows
+`PI-HOST-ADAPTER-QUARANTINE-aea729c9`); these additional results do not replace the retained
+Node.js `22.19.0` matrix. This fixture-scoped case proves the exercised Tier 0/1 admission
+boundary only: the denied, re-approved, and malformed scenarios refuse before any run-root
+artifact or `host_spawn`, and the released store launches the pinned pi host through the real
+adapter with a clean startup/readiness/disposal trace and graceful exit. It does not prove
+Tier 2 admission, general host-adapter confinement, `MI-NET-001`/`MI-NET-002`, `MI-ENV-002`,
+or general guest cleanup.
 
 ## 1. Purpose and boundary
 
@@ -620,8 +636,7 @@ a post-readiness model-issued invocation crash. `PI-HOST-ADAPTER-TOOL-DENIALS` a
 `PI-HOST-ADAPTER-UI-ESCAPE` likewise passes on those targets/backends as of 2026-12-26.
 `PI-HOST-ADAPTER-UI-QUOTA` likewise passes on those targets/backends as of 2026-12-26.
 `PI-HOST-ADAPTER-RATE-QUARANTINE` likewise passes on those targets/backends as of 2026-12-26.
-`PI-HOST-ADAPTER-QUARANTINE` is wired into both retained workflows for QuickJS and Wasmtime; its
-target-specific evidence on the retained targets remains `not-run` pending the workflow run.
+`PI-HOST-ADAPTER-QUARANTINE` likewise passes on those targets/backends as of 2026-12-29.
 
 Node 24.9.0 and Windows CI results, if collected, are additional results and do not replace
 the exact retained target. DSH/Cordis requires separate direct baselines, isolated-home

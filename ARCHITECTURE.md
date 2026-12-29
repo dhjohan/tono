@@ -284,8 +284,11 @@ The complete catalogs are in `docs/capability-schema-invariants.md`,
   re-checks the store before any kernel backend, supervisor, or pi tool is created. An exact
   content-identity match refuses `E_GUEST_QUARANTINED` at stage `policy` with a `dec-*` decision
   id; a malformed or missing-parent store refuses `E_SCHEMA_INVALID` at stage `lockfile`;
-  `approvalId` is excluded so re-approval never clears a quarantine. Target-specific Tier 0/1
-  evidence remains `not-run` pending the retained CI run (`PI-HOST-ADAPTER-QUARANTINE`).
+  `approvalId` is excluded so re-approval never clears a quarantine. Fixture-scoped Tier 0/1
+  quarantine admission evidence (`PI-HOST-ADAPTER-QUARANTINE`) passes on the retained targets and
+  both backends (2026-12-29; records in `docs/host-adapter-spec.md` §15/§16 and
+  `docs/trace-quarantine-cli-spec.md` §4.4); no general host-adapter or Tier 2 admission claim
+  follows.
 
 ### Kernel
 
