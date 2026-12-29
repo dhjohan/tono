@@ -92,7 +92,7 @@
     },
     {
       "path": "src/membrane/kernel/supervisor.mjs",
-      "sha256": "8994eb2f9217c86526863277baf165abed5a29da5302400a5380fdf09584fea8"
+      "sha256": "f70b2f83a9a3dced2ba3011f868a57127bb757dda2868051faefcebf679bdf75"
     },
     {
       "path": "src/membrane/kernel/wasmtime/backend.mjs",
