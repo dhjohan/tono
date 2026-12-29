@@ -302,3 +302,47 @@ test('quarantine evidence rejects released launch lifecycle, provenance, and exi
     );
   }
 });
+
+test('quarantine evidence fails closed on missing or malformed provenance expectations', () => {
+  /** @type {Array<{ name: string, expected: string, mutate: (input: ReturnType<typeof passingInput>) => void }>} */
+  const cases = [
+    {
+      name: 'missing expectedPluginId',
+      expected: 'denied: expected pluginId is missing',
+      mutate: (input) => {
+        input.expectedPluginId = null;
+      },
+    },
+    {
+      name: 'empty expectedPluginId',
+      expected: 'reapproved: expected pluginId is missing',
+      mutate: (input) => {
+        input.expectedPluginId = '';
+      },
+    },
+    {
+      name: 'missing expectedAdapterDigest',
+      expected: 'expected adapter digest is missing or malformed',
+      mutate: (input) => {
+        input.expectedAdapterDigest = null;
+      },
+    },
+    {
+      name: 'malformed expectedAdapterDigest',
+      expected: 'expected adapter digest is missing or malformed',
+      mutate: (input) => {
+        input.expectedAdapterDigest = 'not-a-sha256-digest';
+      },
+    },
+  ];
+  for (const testCase of cases) {
+    const input = passingInput();
+    testCase.mutate(input);
+    const result = evaluateQuarantineEvidence(input);
+    assert.equal(result.status, 'fail', testCase.name);
+    assert.ok(
+      result.failures.some((failure) => failure.includes(testCase.expected)),
+      `${testCase.name}: expected failure containing ${JSON.stringify(testCase.expected)}, got ${JSON.stringify(result.failures)}`,
+    );
+  }
+});
