@@ -404,19 +404,31 @@ export function withQuarantineLock(storePath, operation, waitBudget = {}) {
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     const temporaryPath = `${mutexPath}.${randomBytes(8).toString('hex')}.tmp`;
     const descriptor = openSync(temporaryPath, 'wx', 0o600);
+    let linked = false;
     try {
-      writeFileSync(descriptor, payload, 'utf8');
-      fsyncSync(descriptor);
-    } finally {
-      closeSync(descriptor);
-    }
-    try {
-      linkSync(temporaryPath, mutexPath);
-    } catch (error) {
-      rmSync(temporaryPath, { force: true });
-      if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) {
-        throw error;
+      try {
+        writeFileSync(descriptor, payload, 'utf8');
+        fsyncSync(descriptor);
+      } finally {
+        closeSync(descriptor);
       }
+      try {
+        linkSync(temporaryPath, mutexPath);
+        linked = true;
+      } catch (error) {
+        if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) {
+          throw error;
+        }
+      }
+    } finally {
+      // This descriptor was created with 'wx', so the temporary path is always
+      // this process's own file: remove it on every exit path (write/fsync
+      // error, link error, EEXIST, and success alike). On success this
+      // unlinks the extra hard link so the mutex keeps link count 1 and no
+      // *.tmp file leaks beside the store.
+      rmSync(temporaryPath, { force: true });
+    }
+    if (!linked) {
       // The path exists: it is either a live holder or a pre-positioned
       // poison. Inspect before waiting, and never remove a path we do not own.
       // A disappear-race with the releasing holder is retried, not failed.

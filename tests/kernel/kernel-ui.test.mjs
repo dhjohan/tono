@@ -151,6 +151,50 @@ test('ui.commit_frame rejects an OSC-escape frame with E_SCHEMA_INVALID at stage
   await supervisor.dispose();
 });
 
+test('ui.commit_frame rejects a hostile claimed slot without trapping the guest', async () => {
+  const renders = /** @type {Array<Record<string, unknown>>} */ ([]);
+  const backend = createFakeBackend({
+    requests: [
+      // A claimed slot outside the frozen closed set (over-length, then a
+      // line break): both are declarative-boundary rejections, never trace
+      // validation failures and never guest traps.
+      uiCommitRequest(frame({ slot: 'a'.repeat(65), revision: 1, nodes: [] })),
+      uiCommitRequest(frame({ slot: 'statusline\n', revision: 1, nodes: [] })),
+    ],
+  });
+  const supervisor = createKernelSupervisor(
+    supervisorOptions({
+      backend,
+      manifestCapabilities: UI_CAPABILITIES,
+      keepAliveOnComplete: true,
+      onUiCommitRender: (committed) => renders.push(committed),
+    }),
+  );
+  await supervisor.start();
+  const result = await supervisor.run();
+  const snapshot = supervisor.snapshot();
+
+  const responses = backend.getResponses().map((raw) => JSON.parse(raw));
+  assert.equal(responses.length, 2);
+  for (const body of responses) {
+    assert.equal(body.decision, 'denied');
+    assert.equal(body.code, 'E_SCHEMA_INVALID');
+    assert.equal(body.scope, 'ui.commit_frame');
+    assert.match(body.decisionId, /^dec-[0-9a-f]{16}$/);
+  }
+  const rejects = snapshot.traces?.filter((trace) => trace.event === 'ui_frame_reject');
+  assert.equal(rejects?.length, 2);
+  for (const trace of rejects ?? []) {
+    assert.equal(trace.slot, null, 'a hostile claimed slot must never reach the trace record');
+    assert.equal(trace.code, 'E_SCHEMA_INVALID');
+    assert.equal(trace.stage, 'ui');
+  }
+  assert.equal(renders.length, 0, 'a rejected frame must never be rendered');
+  assert.equal(result.outcome, 'complete');
+  assert.equal(result.trapClass, null, 'a hostile slot denial must not trap the guest');
+  await supervisor.dispose();
+});
+
 test('ui.commit_frame drops a second commit that exceeds the per-slot rate quota', async () => {
   const renders = /** @type {Array<Record<string, unknown>>} */ ([]);
   const backend = createFakeBackend({
@@ -415,4 +459,66 @@ test('three quota drops trip the breaker and deny the next request E_GUEST_QUARA
   assert.equal(disposal.exitObserved, true);
   assert.equal(disposal.retainedResources, 0);
   assert.equal(backend.isDisposed(), true);
+});
+
+test('a quarantined denial traces capability_denied with the frozen code', async () => {
+  const backend = createFakeBackend({
+    requests: [
+      uiCommitRequest(
+        frame({
+          slot: 'statusline',
+          revision: 1,
+          nodes: [{ kind: 'text', text: 'x'.repeat(512) }],
+        }),
+      ),
+      uiCommitRequest(
+        frame({
+          slot: 'statusline',
+          revision: 2,
+          nodes: [{ kind: 'text', text: 'x'.repeat(512) }],
+        }),
+      ),
+      uiCommitRequest(
+        frame({
+          slot: 'statusline',
+          revision: 3,
+          nodes: [{ kind: 'text', text: 'x'.repeat(512) }],
+        }),
+      ),
+      uiCommitRequest(
+        frame({ slot: 'statusline', revision: 4, nodes: [{ kind: 'text', text: 'after' }] }),
+      ),
+    ],
+  });
+  const supervisor = createKernelSupervisor(
+    supervisorOptions({
+      backend,
+      manifestCapabilities: Object.freeze({
+        ...UI_CAPABILITIES,
+        ui: Object.freeze({ slots: UI_CAPABILITIES.ui.slots, maxFrameBytes: 64, maxHz: 10 }),
+      }),
+      failureThreshold: 3,
+      keepAliveOnComplete: true,
+    }),
+  );
+  await supervisor.start();
+  await supervisor.run();
+  const snapshot = supervisor.snapshot();
+
+  const responses = backend.getResponses().map((raw) => JSON.parse(raw));
+  assert.equal(responses[3].decision, 'denied');
+  assert.equal(responses[3].code, 'E_GUEST_QUARANTINED');
+  assert.equal(responses[3].scope, 'ui.quarantine');
+  const quarantineDenial = snapshot.traces?.find(
+    (trace) =>
+      trace.event === 'capability_denied' &&
+      trace.code === 'E_GUEST_QUARANTINED' &&
+      trace.stage === 'policy',
+  );
+  assert.ok(
+    quarantineDenial !== undefined,
+    'expected a capability_denied trace for the quarantined denial',
+  );
+  assert.equal(quarantineDenial.decisionId, responses[3].decisionId);
+  await supervisor.dispose();
 });

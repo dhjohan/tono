@@ -84,7 +84,7 @@
     },
     {
       "path": "src/membrane/kernel/supervisor.mjs",
-      "sha256": "8994eb2f9217c86526863277baf165abed5a29da5302400a5380fdf09584fea8"
+      "sha256": "f70b2f83a9a3dced2ba3011f868a57127bb757dda2868051faefcebf679bdf75"
     },
     {
       "path": "src/membrane/kernel/wasmtime/backend.mjs",
@@ -136,7 +136,7 @@
     },
     {
       "path": "src/membrane/quarantine/quarantine-io.mjs",
-      "sha256": "f537896aa5d1a9d33978648a4a6a59ae80598ebc5598176ff8ba0250e9563293"
+      "sha256": "f65a8184f802294947aaa6c215472aaf6a967f04ad0e32daf785d2afed719161"
     },
     {
       "path": "src/membrane/quarantine/quarantine-store.mjs",

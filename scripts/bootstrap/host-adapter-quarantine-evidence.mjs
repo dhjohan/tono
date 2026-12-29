@@ -51,10 +51,9 @@ function refusalChecks(refusal, label, failures, expected) {
     ) {
       failures.push(`${label}: denial did not include a dec-* decision id`);
     }
-    if (
-      typeof expected.pluginId === 'string' &&
-      !String(refusal.errorMessage).includes(expected.pluginId)
-    ) {
+    if (typeof expected.pluginId !== 'string' || expected.pluginId.length === 0) {
+      failures.push(`${label}: expected pluginId is missing`);
+    } else if (!String(refusal.errorMessage).includes(expected.pluginId)) {
       failures.push(`${label}: denial scope did not name the quarantined plugin`);
     }
   }
@@ -151,9 +150,11 @@ export function evaluateQuarantineEvidence(input) {
   launchProvenanceChecks(released.records, failures, input.expectedRunId ?? null);
   const adapter = adapterRecords(released.records);
   if (
-    typeof input.expectedAdapterDigest === 'string' &&
-    adapter.some((record) => record.artifactDigest !== input.expectedAdapterDigest)
+    typeof input.expectedAdapterDigest !== 'string' ||
+    !/^[0-9a-f]{64}$/.test(input.expectedAdapterDigest)
   ) {
+    failures.push('expected adapter digest is missing or malformed');
+  } else if (adapter.some((record) => record.artifactDigest !== input.expectedAdapterDigest)) {
     failures.push('released adapter trace records do not carry the expected adapter digest');
   }
   const lifecycle = lifecycleCounts(adapter);

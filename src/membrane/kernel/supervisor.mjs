@@ -13,6 +13,7 @@
  */
 
 import { createHash, randomUUID } from 'node:crypto';
+import { performance } from 'node:perf_hooks';
 
 import { deepFreeze } from '../manifest/canonical-json.mjs';
 import { kernelFail, sdkFail, SchemaError } from '../schema-error.mjs';
@@ -29,6 +30,7 @@ import { evaluateRegistrationBatchAllowed } from '../policy/tool-namespace.mjs';
 import { createUiFrameGuard } from '../policy/ui-frame-guard.mjs';
 import { isPlainObject, readSdkPayloadObject } from '../sdk/json-payload.mjs';
 import { TOOL_NAME_PATTERN } from '../sdk/tool-register.mjs';
+import { UI_SLOTS } from '../sdk/ui-frame.mjs';
 import {
   decodeHostCallResponse,
   decodeKernelRequest,
@@ -153,6 +155,10 @@ const BACKEND_SET = new Set(KERNEL_BACKENDS);
 const HOST_CALL_METHOD_SET = new Set(KERNEL_HOST_CALL_METHODS);
 const HOST_CALL_PARAM_KEYS = new Set(['name', 'arguments']);
 const HOST_CALL_REQUIRED_KEYS = new Set(['name']);
+// The frozen closed slot vocabulary of the shared SDK UI frame schema. Only a
+// closed-set member is safe to surface on a trace record; anything else a guest
+// claims as `slot` is rejected at the declarative boundary and traced as null.
+const UI_SLOT_SET = new Set(UI_SLOTS);
 
 /**
  * ADR 0006: the only manifest hooks with a pi 1.8.0 public event the adapter can
@@ -715,14 +721,20 @@ export function createKernelSupervisor(options) {
     }
     let evaluation;
     try {
-      evaluation = uiGuard.evaluateCommit(frame, { nowMs: Math.floor(Date.now()) });
-    } catch {
+      evaluation = uiGuard.evaluateCommit(frame, { nowMs: Math.floor(performance.now()) });
+    } catch (error) {
+      if (!(error instanceof SchemaError) || error.stage !== 'ui') {
+        throw error;
+      }
       // Invalid frame (escapes/control chars/bidi/invisible/unknown kind/style/closed-set
       // violation) is rejected at the declarative boundary with E_SCHEMA_INVALID stage ui.
+      // The guest-claimed slot is unvalidated at this point, so it reaches the trace only
+      // when it is a member of the frozen closed slot set; anything else traces as null
+      // rather than risking a trace-record validation failure inside this rejection path.
       const denial = journal.append(createPolicyDecisionRecord('denied', 'ui.commit_frame'));
       emit('ui_frame_reject', {
         decisionId: denial.decisionId,
-        slot: typeof frame.slot === 'string' ? frame.slot : null,
+        slot: typeof frame.slot === 'string' && UI_SLOT_SET.has(frame.slot) ? frame.slot : null,
         code: 'E_SCHEMA_INVALID',
         stage: 'ui',
       });
@@ -776,6 +788,10 @@ export function createKernelSupervisor(options) {
       }
       return encodeKernelResponse({ decision: 'committed', decisionId: recorded.decisionId });
     }
+    // Journal-then-apply (see ui-frame-guard): the drop decision was journaled
+    // above, so the pending quota-state transition runs now and drop accounting
+    // tracks every journaled outcome.
+    evaluation.apply();
     emit('ui_frame_drop', {
       decisionId: recorded.decisionId,
       slot,
@@ -796,17 +812,24 @@ export function createKernelSupervisor(options) {
    * @returns {Promise<string>}
    */
   async function handleGuestRequest(text) {
+    // The liveness check runs first: a quarantined flag never keeps a disposed,
+    // trapped, or never-started instance answering guest requests.
+    if (state !== 'ready' && state !== 'running') {
+      throw kernelFail('kernel guest request', 'instance is not live', state);
+    }
     if (quarantined) {
       const denial = journal.append(createPolicyDecisionRecord('denied', 'ui.quarantine'));
+      emit('capability_denied', {
+        decisionId: denial.decisionId,
+        code: 'E_GUEST_QUARANTINED',
+        stage: 'policy',
+      });
       return encodeKernelResponse({
         decision: 'denied',
         code: 'E_GUEST_QUARANTINED',
         decisionId: denial.decisionId,
         scope: 'ui.quarantine',
       });
-    }
-    if (state !== 'ready' && state !== 'running') {
-      throw kernelFail('kernel guest request', 'instance is not live', state);
     }
     if (requestFailure !== null) {
       return encodeKernelError('E_SCHEMA_INVALID');

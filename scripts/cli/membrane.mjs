@@ -237,7 +237,7 @@ function main() {
       }
       const summary = inspectTier2({
         ...readClosureFlags(flags),
-        lockfileText: readFileSync(requireFlag(flags, 'lock'), 'utf8'),
+        lockfileText: readLockfileText(requireFlag(flags, 'lock')),
         platform: process.platform,
       });
       process.stdout.write(`${JSON.stringify({ command, ...summary }, null, 2)}\n`);

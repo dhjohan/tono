@@ -28,6 +28,9 @@ const ALLOWED_IMPORT_PREFIXES = [
   'node:fs',
   'node:os',
   'node:path',
+  // The supervisor feeds the UI frame guard a monotonic observation clock, the
+  // same host-clock source the Tier 2 UI mediator uses (tier2-ui-mediation.mjs).
+  'node:perf_hooks',
   'node:readline',
   'node:url',
   'node:util',
@@ -45,6 +48,9 @@ const ALLOWED_IMPORT_PREFIXES = [
   '../schema-error.mjs',
   '../sdk/json-payload.mjs',
   '../sdk/tool-register.mjs',
+  // The frozen closed UI slot vocabulary shared with the SDK schema layer; the
+  // policy UI frame guard already imports it from the same module.
+  '../sdk/ui-frame.mjs',
   // The harness envelope reuses the frozen `membrane.v1` error taxonomy instead of
   // duplicating code strings at the host/guest boundary.
   '../rpc/wire-schema.mjs',

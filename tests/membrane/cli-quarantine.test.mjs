@@ -763,6 +763,44 @@ test('a held quarantine mutex blocks the operation and is released by the next o
   }
 });
 
+test('withQuarantineLock leaves no mutex or temporary file behind on any exit path', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'tono-quarantine-leak-'));
+  try {
+    const storePath = join(directory, 'quarantine.json');
+    writeFileSync(storePath, '{"schema":"membrane.quarantine.v1","entries":[]}\n');
+    // The lock resolves the store through its realpath, so inspect the same
+    // directory the mutex and its temporary files live in.
+    const storeDirectory = dirname(resolveQuarantineStorePath(storePath));
+    const leftoverFiles = () =>
+      readdirSync(storeDirectory).filter(
+        (name) => name.includes('.quarantine-mutex') || name.endsWith('.tmp'),
+      );
+
+    assert.equal(
+      withQuarantineLock(storePath, () => 'ran'),
+      'ran',
+    );
+    assert.deepEqual(
+      leftoverFiles(),
+      [],
+      'a successful operation must leave no mutex or *.tmp file behind',
+    );
+
+    assert.throws(() =>
+      withQuarantineLock(storePath, () => {
+        throw new Error('operation failure');
+      }),
+    );
+    assert.deepEqual(
+      leftoverFiles(),
+      [],
+      'a failing operation must leave no mutex or *.tmp file behind',
+    );
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test('a pre-positioned malformed or symlinked mutex fails closed and survives', (t) => {
   const directory = mkdtempSync(join(tmpdir(), 'tono-quarantine-mutex-poison-'));
   try {
