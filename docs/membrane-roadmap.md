@@ -470,6 +470,8 @@ Status (2026-12-21): the retained pi fixture remains intentionally pinned at `1.
 
 Status (2026-12-26): `PI-HOST-ADAPTER-RESULT-BOUND`, the fixture-scoped `MI-ENV-001` `PI-HOST-ADAPTER-ENV-PROBE` case, the `MI-HOOK-001`/`MI-HOOK-002` hook cases, the `MI-UI-001`/`MI-UI-002` UI cases, and the `MI-RATE-001` `PI-HOST-ADAPTER-RATE-QUARANTINE` case pass on the retained targets and both backends; the Wasmtime daemon now escapes U+2028/U+2029 in newline-delimited protocol output so Node.js `24.9.0` line readers cannot split a protocol frame. Raw-diagnostic `MI-ENV-002` and network (`MI-NET-001`/`MI-NET-002`) cases remain `not-run`.
 
+Status (2026-12-29): the fixture-scoped Tier 0/1 quarantine admission case `PI-HOST-ADAPTER-QUARANTINE` passes on the retained targets and both backends (evidence recorded in `docs/host-adapter-spec.md` §15/§16 and `docs/trace-quarantine-cli-spec.md` §4.4). Raw-diagnostic `MI-ENV-002`, network (`MI-NET-001`/`MI-NET-002`), and general guest cleanup remain `not-run`.
+
 Status (2026-12-26): ADR 0006 freezes the hooks/UI mediation boundary before any wiring
 work: a closed host-owned hook mapping (`session_end` maps to pi `session_shutdown`;
 `install`/`unload` have no pi equivalent and are denied fail-closed), observe-only
@@ -596,9 +598,18 @@ clears a quarantine), a malformed or missing-parent store refuses
 the empty set, and all adapter bundles were regenerated. Local plan/adapter
 config/evaluator tests cover the refused and released paths, and the real-pi
 `PI-HOST-ADAPTER-QUARANTINE` CI case is wired into both retained workflows.
-Target-specific Tier 0/1 host-adapter quarantine evidence on the retained matrix
-remains `not-run` pending the workflow run; no Tier 0/1 runtime quarantine
-enforcement claim is made until that evidence passes.
+Target-specific Tier 0/1 host-adapter quarantine evidence passes on the retained
+matrix (2026-12-29, implementation head
+`2f8f1364d78c3146940e4a915761e6414f440b7b`): Ubuntu CI QuickJS
+`PI-HOST-ADAPTER-QUARANTINE-16fc133a`, Windows QuickJS
+`PI-HOST-ADAPTER-QUARANTINE-56cf1a99`, Ubuntu CI Wasmtime
+`PI-HOST-ADAPTER-QUARANTINE-4f833669`, and Windows Wasmtime
+`PI-HOST-ADAPTER-QUARANTINE-7152e02d`; additional Node.js `24.9.0` Wasmtime
+runs also passed (Ubuntu `PI-HOST-ADAPTER-QUARANTINE-3d9def45`, Windows
+`PI-HOST-ADAPTER-QUARANTINE-aea729c9`) and do not replace the retained Node.js
+`22.19.0` matrix. This is fixture-scoped Tier 0/1 admission evidence only;
+enforcement on other hosts/platforms/launchers/Tier 2 backends and cleanup or
+automatic revocation remain `not-run` or unproven.
 
 ---
 

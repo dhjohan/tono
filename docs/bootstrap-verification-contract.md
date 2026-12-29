@@ -408,9 +408,16 @@ before any spawn; and a released (empty) store launches with a clean
 startup/readiness/disposal trace and graceful exit. The pure evaluator's negative controls reject
 missing or wrong-code/stage refusals, post-refusal traces or run roots, unchanged approval
 identity or policy digest, and released-launch provenance, adapter-digest, lifecycle-order, and
-exit failures. The case is wired into both the QuickJS and Wasmtime retained workflows; its
-target-specific CI evidence on the retained matrix remains `not-run` pending the workflow run on
-the implementation PR head. Local plan and adapter config coverage lives in
+exit failures, including missing or malformed provenance expectations. The case is wired into
+both the QuickJS and Wasmtime retained workflows; its target-specific CI evidence passes on the
+retained matrix (2026-12-29, implementation head
+`2f8f1364d78c3146940e4a915761e6414f440b7b`): Ubuntu CI QuickJS
+`PI-HOST-ADAPTER-QUARANTINE-16fc133a`, Windows QuickJS `PI-HOST-ADAPTER-QUARANTINE-56cf1a99`,
+Ubuntu CI Wasmtime `PI-HOST-ADAPTER-QUARANTINE-4f833669`, and Windows Wasmtime
+`PI-HOST-ADAPTER-QUARANTINE-7152e02d`. Additional Node.js `24.9.0` Wasmtime runs also passed
+(Ubuntu `PI-HOST-ADAPTER-QUARANTINE-3d9def45`, Windows `PI-HOST-ADAPTER-QUARANTINE-aea729c9`);
+these additional results do not replace the retained Node.js `22.19.0` matrix. Local plan and
+adapter config coverage lives in
 `tests/bootstrap/policy-pack-launch.test.mjs` and
 `tests/membrane/host-adapter-quarantine.test.mjs`. This fixture-scoped case covers the exercised
 Tier 0/1 admission path only; it does not prove Tier 2 admission or general host-adapter

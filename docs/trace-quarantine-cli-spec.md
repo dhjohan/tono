@@ -1,6 +1,6 @@
 # Trace and quarantine CLI specification
 
-- Status: Frozen Phase G contract; `membrane trace` and `membrane quarantine` implemented as CLI/store/launch-gate slices; the quarantine gate is mandatory on both wired Tier 2 launchers and its pre-spawn refusal is proven on the two retained Tier 2 harnesses (2026-12-27); the Tier 0/1 managed host-adapter launch path now consults the same gate (2026-12-28) and its real-pi `PI-HOST-ADAPTER-QUARANTINE` CI case is wired to both retained workflows, with target-specific host-adapter CI evidence `not-run` pending the workflow run; enforcement on any other host/platform/launcher/Tier 2 backend remains `not-run`
+- Status: Frozen Phase G contract; `membrane trace` and `membrane quarantine` implemented as CLI/store/launch-gate slices; the quarantine gate is mandatory on both wired Tier 2 launchers and its pre-spawn refusal is proven on the two retained Tier 2 harnesses (2026-12-27); the Tier 0/1 managed host-adapter launch path now consults the same gate (2026-12-28) and its real-pi `PI-HOST-ADAPTER-QUARANTINE` CI case is wired to both retained workflows and passes on the retained targets/backends (2026-12-29, §4.4); enforcement on any other host/platform/launcher/Tier 2 backend remains `not-run`
 - Date: 2026-12-26
 - Roadmap: `docs/membrane-roadmap.md` Phase G
 - Decision: `docs/adr/0007-trace-and-quarantine-cli.md`
@@ -27,11 +27,11 @@ host-adapter launches (`createProtectedPlan` requires an absolute wrapper-owned
 admission before run-root creation or `host_spawn`; `loadAdapterConfig` requires
 the closed `TONO_QUARANTINE_FILE` value and re-checks the store before backend
 creation). The real-pi `PI-HOST-ADAPTER-QUARANTINE` CI case is wired into both
-retained workflows and its target-specific host-adapter evidence remains
-`not-run` pending the workflow run (§4.4). Beyond those two Tier 2 harnesses,
-no runtime quarantine enforcement claim is made; `not-run` and `unsupported`
-remain never passes. No trace authenticity or evidence-status upgrade is
-claimed.
+retained workflows and its target-specific host-adapter evidence passes on the
+retained targets/backends (2026-12-29, §4.4). Beyond those two Tier 2 harnesses
+and the fixture-scoped Tier 0/1 host-adapter evidence in §4.4, no runtime quarantine enforcement
+claim is made; `not-run` and `unsupported` remain never
+passes. No trace authenticity or evidence-status upgrade is claimed.
 
 ## 1. Shared CLI conventions
 
@@ -428,8 +428,8 @@ store, missing parent, absent/non-matching/released store, re-approval with a
 new `approvalId`, and a backend factory that must not run on refusal), and pure
 evaluator tests in `tests/bootstrap/host-adapter-quarantine.test.mjs`. The
 real-pi `PI-HOST-ADAPTER-QUARANTINE` CI case is wired into both retained
-workflows; its target-specific evidence is recorded in §4.4 when the workflow
-run lands. These unit/config tests are not runtime containment.
+workflows and its target-specific evidence is recorded in §4.4. These
+unit/config tests are not runtime containment.
 
 - Automated coverage for the store schema and canonical ingestion, reason bounds,
   exact content-identity matching (including `approvalId` independence), upsert and
@@ -496,16 +496,16 @@ or Tier 2 backend. The gate is enforced by the two integrated launch entry
 points `launchLinuxTier2` and `launchWindowsTier2`; the lower-level Windows
 backend stage `runWindowsAppContainer` consumes a branded one-use authorization
 directly and is not a managed launch entry point. The Tier 0/1 managed
-host-adapter path now consults the same durable store through the shared gate
-(2026-12-28; §4.4), but its target-specific real-pi evidence remains `not-run`
-pending the retained CI workflow run. Other launch paths remain `not-run`.
+host-adapter path also consults the same durable store through the shared gate
+and passes its fixture-scoped real-pi evidence on the retained matrix
+(2026-12-29; §4.4). Other launch paths remain `not-run`.
 Windows 11 x64 and unprivileged Linux launch remain `not-run` and
 Server 2025 evidence does not transfer to Windows 11. Cleanup or termination
 of running or quarantined instances and automatic revocation remain unproven
 everywhere. This is harness evidence only; no Tier 2 guest compatibility,
 supported-host, or production confinement claim follows.
 
-### 4.4 Tier 0/1 host-adapter quarantine admission (2026-12-28)
+### 4.4 Tier 0/1 host-adapter quarantine admission (2026-12-28; evidence 2026-12-29)
 
 Status (2026-12-28): the durable quarantine admission gate is implemented for the
 Tier 0/1 managed host-adapter launch path in `src/bootstrap/membrane-pi.mjs`
@@ -532,11 +532,17 @@ re-approved with a new `approvalId` and policy digest is still refused; a
 malformed store is refused with `E_SCHEMA_INVALID` at stage `lockfile`; and a
 released store launches the pinned pi host through the real adapter with a clean
 startup/readiness/disposal trace and graceful exit. Its target-specific CI
-evidence on the retained matrix remains `not-run` pending the workflow run on
-the implementation PR head; no Tier 0/1 runtime quarantine enforcement claim is
-made until that evidence passes. This case is fixture-scoped Tier 0/1 admission
-evidence only; it does not prove Tier 2 admission, general host-adapter
-confinement, or guest cleanup.
+evidence passes on the retained matrix (2026-12-29, implementation head
+`2f8f1364d78c3146940e4a915761e6414f440b7b`): Ubuntu CI QuickJS
+`PI-HOST-ADAPTER-QUARANTINE-16fc133a`, Windows QuickJS
+`PI-HOST-ADAPTER-QUARANTINE-56cf1a99`, Ubuntu CI Wasmtime
+`PI-HOST-ADAPTER-QUARANTINE-4f833669`, and Windows Wasmtime
+`PI-HOST-ADAPTER-QUARANTINE-7152e02d`. Additional Node.js `24.9.0` Wasmtime
+runs also passed (Ubuntu `PI-HOST-ADAPTER-QUARANTINE-3d9def45`, Windows
+`PI-HOST-ADAPTER-QUARANTINE-aea729c9`); these additional results do not replace
+the retained Node.js `22.19.0` matrix. This case is fixture-scoped Tier 0/1
+admission evidence only; it does not prove Tier 2 admission, general
+host-adapter confinement, or guest cleanup.
 
 ## 5. Explicit non-claims
 
@@ -550,12 +556,13 @@ implement or prove:
 
 - Runtime quarantine enforcement, refusal before `host_spawn` on any
   host/platform/launcher/Tier 2 backend or launch path beyond the two retained
-  Tier 2 launcher harnesses recorded in §4.3: the Tier 0/1 managed host-adapter
-  gate is implemented (§4.4) but its target-specific real-pi evidence
-  (`PI-HOST-ADAPTER-QUARANTINE`) remains `not-run` pending the retained CI
-  workflow run, so no Tier 0/1 runtime quarantine enforcement claim is made;
-  cleanup or termination of running or quarantined instances, or automatic
-  revocation, are also not covered. The CLI/store/matcher/launch-gate
+  Tier 2 launcher harnesses recorded in §4.3 and the fixture-scoped Tier 0/1
+  managed host-adapter evidence recorded in §4.4: `PI-HOST-ADAPTER-QUARANTINE`
+  covers only the exercised Tier 0/1 admission scenarios on the retained
+  targets/backends; enforcement on other hosts, platforms, launchers, Tier 2
+  backends, and the lower-level authorization-direct backend stages remains
+  `not-run`; cleanup or termination of running or quarantined instances, or
+  automatic revocation, are also not covered. The CLI/store/matcher/launch-gate
   unit tests are not runtime containment and never widen an existing case.
 - Trace authenticity, origin attestation, completeness, ordering, tamper
   resistance, signature or hash verification, secret scanning of hand-crafted
