@@ -339,7 +339,7 @@ async function main() {
     errorMessage = error instanceof Error ? error.message : String(error);
   } finally {
     rpc?.close();
-    if (child !== null && (child.exitCode === null || child.signalCode === null)) {
+    if (child !== null && child.exitCode === null && child.signalCode === null) {
       try {
         const shutdown = await stopChild(child);
         hostExitCode ??= shutdown.exitCode;
