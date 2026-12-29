@@ -337,6 +337,30 @@ test('the membrane CLI approves and inspects through real files', () => {
     assert.equal(failure.membrane, 'schema-fail');
     assert.equal(failure.code, 'E_INTEGRITY_MISMATCH');
 
+    // A missing lockfile is a structured integrity mismatch at stage lockfile,
+    // never a raw ENOENT usage failure.
+    const missingLock = spawnSync(
+      process.execPath,
+      [
+        CLI_ENTRY,
+        'inspect',
+        '--manifest',
+        manifestPath,
+        '--entry',
+        entryPath,
+        '--lock',
+        join(directory, 'missing.lock'),
+        '--artifact',
+        nativePath,
+      ],
+      { encoding: 'utf8' },
+    );
+    assert.equal(missingLock.status, 1, missingLock.stderr);
+    const missingLockFailure = JSON.parse(missingLock.stderr);
+    assert.equal(missingLockFailure.membrane, 'schema-fail');
+    assert.equal(missingLockFailure.code, 'E_INTEGRITY_MISMATCH');
+    assert.equal(missingLockFailure.stage, 'lockfile');
+
     // Unknown command is a usage failure, never a silent success.
     const usage = spawnSync(process.execPath, [CLI_ENTRY, 'frobnicate'], { encoding: 'utf8' });
     assert.equal(usage.status, 2);
