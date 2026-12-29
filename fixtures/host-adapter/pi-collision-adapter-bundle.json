@@ -136,7 +136,7 @@
     },
     {
       "path": "src/membrane/quarantine/quarantine-io.mjs",
-      "sha256": "f537896aa5d1a9d33978648a4a6a59ae80598ebc5598176ff8ba0250e9563293"
+      "sha256": "f65a8184f802294947aaa6c215472aaf6a967f04ad0e32daf785d2afed719161"
     },
     {
       "path": "src/membrane/quarantine/quarantine-store.mjs",
