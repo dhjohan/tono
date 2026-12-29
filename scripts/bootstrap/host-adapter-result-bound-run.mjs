@@ -231,6 +231,7 @@ async function main() {
       runId,
       traceFile,
       runRoot,
+      quarantinePath: join(runRoot, 'quarantine.json'),
       mode: 'rpc',
       environment: buildMinimalEnvironment(process.env, { PI_OFFLINE: '1' }),
       adapterBundle: {

@@ -55,6 +55,7 @@ function adapterEnvironment(overrides = {}) {
     TONO_POLICY_LOCK: LOCK_PATH,
     TONO_GUEST_ARTIFACT: ENTRY_PATH,
     TONO_POLICY_DIGEST: POLICY_DIGEST,
+    TONO_QUARANTINE_FILE: join(PACK_ROOT, 'quarantine.json'),
     TONO_ADAPTER_DIGEST: EXTENSION_DIGEST,
     TONO_KERNEL_BACKEND: 'quickjs',
     ...overrides,
@@ -153,6 +154,7 @@ test('adapter environment is closed and rejects caller identity overrides', () =
   assert.equal(valid.host, 'pi');
   assert.equal(valid.kernelBackend, 'quickjs');
   assert.equal(valid.hostEvidenceFile, null);
+  assert.equal(valid.quarantineFile, join(PACK_ROOT, 'quarantine.json'));
   const evidenceFile = join(PACK_ROOT, 'host-evidence.jsonl');
   assert.equal(
     readAdapterEnvironment(adapterEnvironment({ TONO_HOST_EVIDENCE_FILE: evidenceFile }))
@@ -160,6 +162,9 @@ test('adapter environment is closed and rejects caller identity overrides', () =
     evidenceFile,
   );
 
+  const missingQuarantine = Object.fromEntries(
+    Object.entries(adapterEnvironment()).filter(([key]) => key !== 'TONO_QUARANTINE_FILE'),
+  );
   for (const broken of [
     adapterEnvironment({ TONO_HOST: 'dsh' }),
     adapterEnvironment({ TONO_LAUNCH_MODE: 'direct' }),
@@ -170,6 +175,9 @@ test('adapter environment is closed and rejects caller identity overrides', () =
     adapterEnvironment({ TONO_KERNEL_DAEMON: '/tmp/daemon' }),
     adapterEnvironment({ TONO_HOST_EVIDENCE_FILE: 'relative/evidence.jsonl' }),
     adapterEnvironment({ TONO_HOST_EVIDENCE_FILE: '' }),
+    adapterEnvironment({ TONO_QUARANTINE_FILE: 'relative/quarantine.json' }),
+    adapterEnvironment({ TONO_QUARANTINE_FILE: '' }),
+    missingQuarantine,
   ]) {
     assert.throws(
       () => readAdapterEnvironment(broken),

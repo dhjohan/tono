@@ -397,6 +397,25 @@ malformed host evidence, incomplete trace lifecycles, and non-graceful exits. Th
 configured failure threshold is 5 so the merged `PI-HOST-ADAPTER-UI-QUOTA` three-drop fixture does
 not trip. This does not prove network, `MI-ENV-002`, or general guest cleanup.
 
+`PI-HOST-ADAPTER-QUARANTINE` runs via
+`node scripts/bootstrap/host-adapter-quarantine-run.mjs` for the Tier 0/1 managed host-adapter
+quarantine admission gate (ADR 0007 addendum). The harness records four scenarios through the
+pinned pi host and real adapter: an exact quarantine content identity is refused with
+`E_GUEST_QUARANTINED` at stage `policy` and a `dec-*` decision id before any run-root artifact
+exists or `host_spawn` is emitted; the same content re-approved with a new `approvalId` and policy
+digest is still refused; a malformed store is refused with `E_SCHEMA_INVALID` at stage `lockfile`
+before any spawn; and a released (empty) store launches with a clean
+startup/readiness/disposal trace and graceful exit. The pure evaluator's negative controls reject
+missing or wrong-code/stage refusals, post-refusal traces or run roots, unchanged approval
+identity or policy digest, and released-launch provenance, adapter-digest, lifecycle-order, and
+exit failures. The case is wired into both the QuickJS and Wasmtime retained workflows; its
+target-specific CI evidence on the retained matrix remains `not-run` pending the workflow run on
+the implementation PR head. Local plan and adapter config coverage lives in
+`tests/bootstrap/policy-pack-launch.test.mjs` and
+`tests/membrane/host-adapter-quarantine.test.mjs`. This fixture-scoped case covers the exercised
+Tier 0/1 admission path only; it does not prove Tier 2 admission or general host-adapter
+confinement.
+
 The following runtime and adversarial cases remain `not-run`; they require real network,
 remaining environment-diagnostic, integrity, or tier-boundary traffic through the protected pi
 launch:

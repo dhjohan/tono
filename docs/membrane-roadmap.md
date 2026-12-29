@@ -581,6 +581,25 @@ launcher harnesses only; Windows 11 x64, unprivileged Linux launch, and every
 other host/platform/launcher remain `not-run`, and no general runtime
 containment, guest cleanup, or support claim follows.
 
+Status (2026-12-28): the same durable quarantine admission gate is generalized
+to the Tier 0/1 managed host-adapter path (ADR 0007 addendum).
+`createProtectedPlan` requires an absolute wrapper-owned `quarantinePath` when a
+policy pack is supplied and consults `src/membrane/tier2/quarantine-gate.mjs`
+after pack admission before any run-root artifact is created or `host_spawn` is
+emitted; `src/membrane/host/adapter.mjs` adds the closed absolute
+`TONO_QUARANTINE_FILE` environment value and re-checks the store after pack
+admission and verified entry bytes before any kernel backend, supervisor, or pi
+tool is created. Exact content identity refuses `E_GUEST_QUARANTINED` at stage
+`policy` with a `dec-*` decision id (`approvalId` excluded, so re-approval never
+clears a quarantine), a malformed or missing-parent store refuses
+`E_SCHEMA_INVALID` at stage `lockfile`, an absent store in an existing parent is
+the empty set, and all adapter bundles were regenerated. Local plan/adapter
+config/evaluator tests cover the refused and released paths, and the real-pi
+`PI-HOST-ADAPTER-QUARANTINE` CI case is wired into both retained workflows.
+Target-specific Tier 0/1 host-adapter quarantine evidence on the retained matrix
+remains `not-run` pending the workflow run; no Tier 0/1 runtime quarantine
+enforcement claim is made until that evidence passes.
+
 ---
 
 # 5. Final branch and PR sequence

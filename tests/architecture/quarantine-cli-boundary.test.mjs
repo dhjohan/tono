@@ -13,11 +13,11 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 const quarantineCoreSource = readFileSync(
-  new URL('../../src/membrane/cli/quarantine-store.mjs', import.meta.url),
+  new URL('../../src/membrane/quarantine/quarantine-store.mjs', import.meta.url),
   'utf8',
 );
 const quarantineIoSource = readFileSync(
-  new URL('../../src/membrane/cli/quarantine-io.mjs', import.meta.url),
+  new URL('../../src/membrane/quarantine/quarantine-io.mjs', import.meta.url),
   'utf8',
 );
 const quarantineCommandSource = readFileSync(
@@ -38,6 +38,14 @@ const windowsLauncherSource = readFileSync(
 );
 const cliEntrySource = readFileSync(
   new URL('../../scripts/cli/membrane.mjs', import.meta.url),
+  'utf8',
+);
+const membranePiSource = readFileSync(
+  new URL('../../src/bootstrap/membrane-pi.mjs', import.meta.url),
+  'utf8',
+);
+const adapterSource = readFileSync(
+  new URL('../../src/membrane/host/adapter.mjs', import.meta.url),
   'utf8',
 );
 
@@ -198,6 +206,57 @@ test('both wired launchers run the quarantine gate before authorization and spaw
     'Linux launcher must not export the gate-less backend runner',
   );
   assert.match(linuxSource, /export async function launchLinuxTier2\(/);
+});
+
+test('the Tier 0/1 managed host-adapter path requires and runs the quarantine gate before effects', () => {
+  const bootstrap = stripComments(membranePiSource);
+  assert.match(
+    bootstrap,
+    /import \{ quarantineAdmissionDenialForPath \} from '\.\.\/membrane\/tier2\/quarantine-gate\.mjs'/,
+  );
+  const planStart = bootstrap.indexOf('export function createProtectedPlan');
+  assert.ok(planStart >= 0, 'planner must define createProtectedPlan');
+  const planRest = bootstrap.slice(planStart);
+  const planNext = planRest.indexOf('\nexport ', 10);
+  const planBody = planNext >= 0 ? planRest.slice(0, planNext) : planRest;
+  const requirePath = planBody.indexOf(
+    "assertAbsolutePath(input.quarantinePath, 'quarantinePath')",
+  );
+  const gateCall = planBody.indexOf('quarantineAdmissionDenialForPath(policy, quarantinePath)');
+  const runRoot = planBody.indexOf('const runRoot = input.runRoot');
+  assert.ok(requirePath >= 0, 'planner must require an absolute quarantinePath');
+  assert.ok(gateCall > requirePath, 'planner must call the gate after validating quarantinePath');
+  assert.ok(runRoot > gateCall, 'planner must gate before creating the run root');
+  assert.match(planBody, /adapterEnvironment\.TONO_QUARANTINE_FILE = quarantinePath/);
+
+  const adapter = stripComments(adapterSource);
+  assert.match(
+    adapter,
+    /import \{ quarantineAdmissionDenialForPath \} from '\.\.\/tier2\/quarantine-gate\.mjs'/,
+  );
+  const requiredStart = adapter.indexOf('const REQUIRED_ENV_KEYS = Object.freeze([');
+  const requiredEnd = adapter.indexOf(']);', requiredStart);
+  assert.ok(requiredStart >= 0 && requiredEnd > requiredStart, 'adapter must declare required env');
+  assert.ok(
+    adapter.slice(requiredStart, requiredEnd).includes("'TONO_QUARANTINE_FILE'"),
+    'adapter must require TONO_QUARANTINE_FILE',
+  );
+  const configStart = adapter.indexOf('export function loadAdapterConfig');
+  assert.ok(configStart >= 0, 'adapter must define loadAdapterConfig');
+  const configRest = adapter.slice(configStart);
+  const configNext = configRest.indexOf('\nexport ', 10);
+  const configBody = configNext >= 0 ? configRest.slice(0, configNext) : configRest;
+  const gate = configBody.indexOf(
+    'quarantineAdmissionDenialForPath(policy, environment.quarantineFile)',
+  );
+  const backend = configBody.indexOf('const backend =');
+  assert.ok(gate >= 0, 'adapter must call the quarantine gate');
+  assert.ok(backend > gate, 'adapter must gate before creating the backend');
+  assert.equal(
+    configBody.includes('environment.quarantineFile !== undefined'),
+    false,
+    'adapter must not make the quarantine gate conditional',
+  );
 });
 
 test('the quarantine gate uses only the frozen code/stage and decision-record discipline', () => {

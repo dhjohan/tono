@@ -1,14 +1,15 @@
 /**
- * Tier 2 launch admission gate for the durable quarantine store
+ * Launch admission gate for the durable quarantine store
  * (`docs/trace-quarantine-cli-spec.md` §3.4, ADR 0007).
  *
- * The gate runs after `createTier2PolicyPack` has revalidated the manifest,
- * lock entry, artifact closure, audit, tier, and sandbox profile, and before
- * `authorizeTier2Launch`/any guest process creation. It consults the
- * wrapper-owned quarantine store with the exact content-identity rules of
- * `quarantine-store.mjs` and refuses with the frozen
- * `E_GUEST_QUARANTINED` / stage `policy` wire denial using the host-policy
- * decision-record discipline. No new code, stage, or wire frame is introduced.
+ * The gate runs after the wrapper has revalidated the manifest, lock entry,
+ * artifact closure, audit, tier, and sandbox profile (Tier 2), after the host
+ * policy pack has been admitted (Tier 0/1), and before any guest process is
+ * created or `host_spawn` is emitted. It consults the wrapper-owned quarantine
+ * store with the exact content-identity rules of `quarantine-store.mjs` and
+ * refuses with the frozen `E_GUEST_QUARANTINED` / stage `policy` wire denial
+ * using the host-policy decision-record discipline. No new code, stage, or wire
+ * frame is introduced.
  *
  * This module performs the store read (IO) but no spawn, guest evaluation, or
  * network access; the decision itself is pure.
@@ -20,23 +21,27 @@ import {
   findQuarantineEntry,
   parseQuarantineStoreText,
   readQuarantineIdentity,
-} from '../cli/quarantine-store.mjs';
-import { readQuarantineStoreTextOrNull } from '../cli/quarantine-io.mjs';
+} from '../quarantine/quarantine-store.mjs';
+import { readQuarantineStoreTextOrNull } from '../quarantine/quarantine-io.mjs';
 
 /**
- * @typedef {import('../host/tier2-policy-pack.mjs').Tier2PolicyPack} Tier2PolicyPack
+ * @typedef {import('../host/tier2-policy-pack.mjs').Tier2PolicyPack | import('../host/policy-pack.mjs').PolicyPack} AdmittedPack
  */
 
 /**
  * @typedef {Object} QuarantineAdmissionResult
  * @property {'granted' | 'denied'} decision
  * @property {import('../policy/decision.mjs').PolicyDecisionRecord} decisionRecord
- * @property {import('../cli/quarantine-store.mjs').QuarantineEntry | null} entry
+ * @property {import('../quarantine/quarantine-store.mjs').QuarantineEntry | null} entry
  */
 
 /**
- * @param {Tier2PolicyPack} pack
- * @returns {import('../cli/quarantine-store.mjs').QuarantineIdentity}
+ * Compute the durable store's exact content identity from one admitted pack.
+ * Tier 0/1/2 packs carry the same seven identity fields; only the field label
+ * changes so a failure names the wrapper surface that admitted the pack.
+ *
+ * @param {AdmittedPack} pack
+ * @returns {import('../quarantine/quarantine-store.mjs').QuarantineIdentity}
  */
 export function quarantineIdentityFromPack(pack) {
   return readQuarantineIdentity(
@@ -49,7 +54,7 @@ export function quarantineIdentityFromPack(pack) {
       capabilitiesSha256: pack.capabilitiesSha256,
       hostContracts: pack.lockEntry.hostContracts,
     },
-    'tier2 policy pack',
+    pack.tier === 2 ? 'tier2 policy pack' : 'host policy pack',
   );
 }
 
@@ -58,7 +63,7 @@ export function quarantineIdentityFromPack(pack) {
  * is the absent-store empty set and grants. A malformed store text throws
  * `E_SCHEMA_INVALID` at stage `lockfile` before any spawn.
  *
- * @param {Tier2PolicyPack} pack
+ * @param {AdmittedPack} pack
  * @param {string | null} quarantineText
  * @returns {QuarantineAdmissionResult}
  */
@@ -89,7 +94,7 @@ export function evaluateQuarantineAdmission(pack, quarantineText) {
  * `dec-*` decision id and a scope naming the quarantined plugin/version; the
  * launcher surfaces it as the frozen code at stage `policy`.
  *
- * @param {Tier2PolicyPack} pack
+ * @param {AdmittedPack} pack
  * @param {string | null} quarantineText
  * @returns {Error | null}
  */
@@ -112,7 +117,7 @@ export function quarantineAdmissionDenial(pack, quarantineText) {
  * a missing store is the empty set, and a malformed store throws before any
  * spawn.
  *
- * @param {Tier2PolicyPack} pack
+ * @param {AdmittedPack} pack
  * @param {string} quarantinePath
  * @returns {Error | null}
  */

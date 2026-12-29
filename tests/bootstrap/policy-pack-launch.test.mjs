@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { existsSync, rmSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -8,6 +8,13 @@ import test from 'node:test';
 
 import { runMountPreflight } from '../../src/membrane/audit/mount-preflight.mjs';
 import { computePolicyDigest } from '../../src/membrane/host/policy-pack.mjs';
+import {
+  buildQuarantineEntry,
+  serializeQuarantineStoreEntries,
+  validateQuarantineEntry,
+} from '../../src/membrane/quarantine/quarantine-store.mjs';
+import { SchemaError } from '../../src/membrane/schema-error.mjs';
+import { SdkWireError } from '../../src/membrane/sdk/errors.mjs';
 import { createRunId } from '../../src/bootstrap/trace.mjs';
 import { createProtectedPlan, getDefaultAdapterPaths } from '../../src/bootstrap/membrane-pi.mjs';
 
@@ -17,6 +24,8 @@ const PACK_ROOT = fileURLToPath(
 const MANIFEST_PATH = join(PACK_ROOT, 'membrane.manifest.json');
 const LOCK_PATH = join(PACK_ROOT, 'membrane.lock');
 const ENTRY_PATH = join(PACK_ROOT, 'guest.mjs');
+// Absent store in an existing parent directory is the empty quarantine set.
+const QUARANTINE_PATH = join(PACK_ROOT, 'quarantine.json');
 
 const preflight = runMountPreflight({
   manifestText: readFileSync(MANIFEST_PATH, 'utf8'),
@@ -38,6 +47,26 @@ const POLICY_DIGEST = computePolicyDigest({
   approvalId: /** @type {string} */ (preflight.lockEntry.approvalId),
 });
 
+const QUARANTINE_SUMMARY = {
+  pluginId: preflight.manifest.pluginId,
+  version: preflight.manifest.version,
+  tier: preflight.tier,
+  entrySha256: preflight.entrySha256,
+  manifestSha256: preflight.manifestSha256,
+  capabilitiesSha256: preflight.capabilitiesSha256,
+  hostContracts: preflight.manifest.hostContracts,
+};
+
+/**
+ * @param {Record<string, unknown>} summary
+ * @param {string} reason
+ * @returns {string}
+ */
+function quarantineStoreTextFor(summary, reason) {
+  const entry = buildQuarantineEntry(summary, reason, '2026-12-28T00:00:00.000Z');
+  return serializeQuarantineStoreEntries([validateQuarantineEntry(entry)]);
+}
+
 testWithHost('the protected launch binds wrapper-owned policy paths and digests', () => {
   const { adapterPath, adapterDigestPath } = getDefaultAdapterPaths();
   const runRoot = join(tmpdir(), `tono-policy-launch-${randomUUID()}`);
@@ -49,6 +78,7 @@ testWithHost('the protected launch binds wrapper-owned policy paths and digests'
       traceFile: join(runRoot, 'trace.jsonl'),
       runRoot,
       mode: 'help',
+      quarantinePath: QUARANTINE_PATH,
       policyPack: {
         manifestPath: MANIFEST_PATH,
         lockPath: LOCK_PATH,
@@ -69,6 +99,7 @@ testWithHost('the protected launch binds wrapper-owned policy paths and digests'
     assert.equal(plan.protectedEnv.TONO_POLICY_LOCK, LOCK_PATH);
     assert.equal(plan.protectedEnv.TONO_GUEST_ARTIFACT, ENTRY_PATH);
     assert.equal(plan.protectedEnv.TONO_POLICY_DIGEST, POLICY_DIGEST);
+    assert.equal(plan.protectedEnv.TONO_QUARANTINE_FILE, QUARANTINE_PATH);
     assert.equal(plan.protectedEnv.TONO_ADAPTER_DIGEST, plan.adapterDigest);
     assert.equal(plan.homeDir, join(runRoot, 'home'));
     assert.equal(plan.protectedEnv.HOME, plan.homeDir);
@@ -100,6 +131,7 @@ testWithHost('the protected launch binds an optional absolute host evidence path
       runRoot,
       mode: 'help',
       hostEvidencePath,
+      quarantinePath: QUARANTINE_PATH,
       policyPack: {
         manifestPath: MANIFEST_PATH,
         lockPath: LOCK_PATH,
@@ -133,6 +165,7 @@ testWithHost('the protected launch refuses a policy digest mismatch', () => {
           traceFile: join(runRoot, 'trace.jsonl'),
           runRoot,
           mode: 'help',
+          quarantinePath: QUARANTINE_PATH,
           policyPack: {
             manifestPath: MANIFEST_PATH,
             lockPath: LOCK_PATH,
@@ -169,6 +202,7 @@ testWithHost('the protected launch verifies the full adapter import closure', ()
       traceFile: join(runRoot, 'trace.jsonl'),
       runRoot,
       mode: 'help',
+      quarantinePath: QUARANTINE_PATH,
       adapterBundle: {
         manifestPath: fileURLToPath(
           new URL('../../fixtures/host-adapter/adapter-bundle.json', import.meta.url),
@@ -203,6 +237,7 @@ testWithHost(
         traceFile: join(runRoot, 'trace.jsonl'),
         runRoot,
         mode: 'help',
+        quarantinePath: QUARANTINE_PATH,
         policyPack: {
           manifestPath: MANIFEST_PATH,
           lockPath: LOCK_PATH,
@@ -221,6 +256,7 @@ testWithHost(
             traceFile: join(runRoot, 'trace.jsonl'),
             runRoot,
             mode: 'help',
+            quarantinePath: QUARANTINE_PATH,
             policyPack: {
               manifestPath: MANIFEST_PATH,
               lockPath: LOCK_PATH,
@@ -232,6 +268,150 @@ testWithHost(
           }),
         /no Wasmtime daemon for the quickjs backend/,
       );
+    } finally {
+      rmSync(runRoot, { recursive: true, force: true });
+    }
+  },
+);
+
+testWithHost(
+  'the protected launch refuses a missing or relative quarantine path before creating the run root',
+  () => {
+    const { adapterPath, adapterDigestPath } = getDefaultAdapterPaths();
+    const policyPack =
+      /** @type {NonNullable<Parameters<typeof createProtectedPlan>[0]['policyPack']>} */ ({
+        manifestPath: MANIFEST_PATH,
+        lockPath: LOCK_PATH,
+        entryPath: ENTRY_PATH,
+        policyDigest: POLICY_DIGEST,
+        kernelBackend: 'quickjs',
+      });
+    for (const quarantinePath of [undefined, 'relative/quarantine.json']) {
+      const runRoot = join(tmpdir(), `tono-policy-launch-${randomUUID()}`);
+      assert.throws(
+        () =>
+          createProtectedPlan({
+            adapterPath,
+            expectedAdapterDigestPath: adapterDigestPath,
+            runId: createRunId(),
+            traceFile: join(runRoot, 'trace.jsonl'),
+            runRoot,
+            mode: 'help',
+            ...(quarantinePath === undefined ? {} : { quarantinePath }),
+            policyPack,
+          }),
+        /absolute quarantinePath/,
+      );
+      assert.equal(existsSync(runRoot), false);
+    }
+  },
+);
+
+testWithHost(
+  'the protected launch refuses an exact quarantine match before creating the run root',
+  () => {
+    const { adapterPath, adapterDigestPath } = getDefaultAdapterPaths();
+    const directory = mkdtempSync(join(tmpdir(), 'tono-policy-quarantine-'));
+    try {
+      const storePath = join(directory, 'quarantine.json');
+      writeFileSync(storePath, quarantineStoreTextFor(QUARANTINE_SUMMARY, 'operator quarantine'));
+      const runRoot = join(directory, 'run-root');
+      const traceFile = join(directory, 'trace.jsonl');
+      assert.throws(
+        () =>
+          createProtectedPlan({
+            adapterPath,
+            expectedAdapterDigestPath: adapterDigestPath,
+            runId: createRunId(),
+            traceFile,
+            runRoot,
+            mode: 'help',
+            quarantinePath: storePath,
+            policyPack: {
+              manifestPath: MANIFEST_PATH,
+              lockPath: LOCK_PATH,
+              entryPath: ENTRY_PATH,
+              policyDigest: POLICY_DIGEST,
+              kernelBackend: 'quickjs',
+            },
+          }),
+        (error) => {
+          assert.ok(error instanceof SdkWireError);
+          assert.equal(error.code, 'E_GUEST_QUARANTINED');
+          assert.equal(error.stage, 'policy');
+          assert.match(error.message, /dec-[0-9a-f]{16}/);
+          assert.match(error.message, /host-adapter-fixture/);
+          return true;
+        },
+      );
+      assert.equal(existsSync(runRoot), false);
+      assert.equal(existsSync(traceFile), false);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  },
+);
+
+testWithHost(
+  'the protected launch refuses a malformed quarantine store or a missing parent before creating the run root',
+  () => {
+    const { adapterPath, adapterDigestPath } = getDefaultAdapterPaths();
+    const directory = mkdtempSync(join(tmpdir(), 'tono-policy-quarantine-'));
+    try {
+      const malformedPath = join(directory, 'malformed.json');
+      writeFileSync(malformedPath, '{not-json');
+      const missingParentPath = join(directory, 'missing-parent', 'quarantine.json');
+      for (const quarantinePath of [malformedPath, missingParentPath]) {
+        const runRoot = join(directory, 'run-root');
+        assert.throws(
+          () =>
+            createProtectedPlan({
+              adapterPath,
+              expectedAdapterDigestPath: adapterDigestPath,
+              runId: createRunId(),
+              traceFile: join(directory, 'trace.jsonl'),
+              runRoot,
+              mode: 'help',
+              quarantinePath,
+              policyPack: {
+                manifestPath: MANIFEST_PATH,
+                lockPath: LOCK_PATH,
+                entryPath: ENTRY_PATH,
+                policyDigest: POLICY_DIGEST,
+                kernelBackend: 'quickjs',
+              },
+            }),
+          (error) => {
+            assert.ok(error instanceof SchemaError);
+            assert.equal(error.code, 'E_SCHEMA_INVALID');
+            assert.equal(error.stage, 'lockfile');
+            return true;
+          },
+        );
+        assert.equal(existsSync(runRoot), false);
+      }
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  },
+);
+
+testWithHost(
+  'an absent canary launch without a policy pack is unaffected by quarantine admission',
+  () => {
+    const { adapterPath, adapterDigestPath } = getDefaultAdapterPaths();
+    const runRoot = join(tmpdir(), `tono-policy-launch-${randomUUID()}`);
+    try {
+      const plan = createProtectedPlan({
+        adapterPath,
+        expectedAdapterDigestPath: adapterDigestPath,
+        runId: createRunId(),
+        traceFile: join(runRoot, 'trace.jsonl'),
+        runRoot,
+        mode: 'help',
+      });
+      assert.equal(plan.policyDigest, null);
+      assert.equal(plan.protectedEnv.TONO_QUARANTINE_FILE, undefined);
     } finally {
       rmSync(runRoot, { recursive: true, force: true });
     }

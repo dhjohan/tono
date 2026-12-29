@@ -25,7 +25,7 @@ import {
   buildQuarantineEntry,
   serializeQuarantineStoreEntries,
   validateQuarantineEntry,
-} from '../../src/membrane/cli/quarantine-store.mjs';
+} from '../../src/membrane/quarantine/quarantine-store.mjs';
 import {
   LINUX_BWRAP_PROFILE,
   WINDOWS_APPCONTAINER_PROFILE,
@@ -403,8 +403,8 @@ test('the wired launchers refuse a missing, empty, or relative quarantinePath be
 test('both sandbox profiles bind the quarantine gate and store closure', () => {
   const required = [
     'src/membrane/tier2/quarantine-gate.mjs',
-    'src/membrane/cli/quarantine-store.mjs',
-    'src/membrane/cli/quarantine-io.mjs',
+    'src/membrane/quarantine/quarantine-store.mjs',
+    'src/membrane/quarantine/quarantine-io.mjs',
   ];
   for (const profile of [LINUX_BWRAP_PROFILE, WINDOWS_APPCONTAINER_PROFILE]) {
     const paths = profile.programArtifacts.map((artifact) => artifact.path);

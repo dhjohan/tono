@@ -88,6 +88,19 @@ case, which passes on both retained targets and is recorded in
 `docs/bootstrap-verification-contract.md`; the Phase F host-adapter-scope reload cases are
 `PI-HOST-ADAPTER-RELOAD-ORDER` and `PI-HOST-ADAPTER-LIFECYCLE-RELOAD` above.
 
+The Tier 0/1 managed host-adapter launch path now runs the wrapper-owned durable quarantine
+admission gate in `createProtectedPlan` and `loadAdapterConfig` (`TONO_QUARANTINE_FILE` closed
+environment key; exact content identity refuses `E_GUEST_QUARANTINED` at stage `policy` with a
+`dec-*` decision id before run-root creation / `host_spawn` and before backend creation; a
+malformed or missing-parent store refuses `E_SCHEMA_INVALID` at stage `lockfile`; re-approval
+with a new `approvalId` never clears the quarantine). Unit/config coverage lives in
+`tests/bootstrap/policy-pack-launch.test.mjs` and `tests/membrane/host-adapter-quarantine.test.mjs`.
+The real-pi `PI-HOST-ADAPTER-QUARANTINE` CI case is wired into both retained workflows and executes
+the denied, re-approved, malformed, and released scenarios through the real adapter; its
+target-specific evidence on the retained matrix remains `not-run` until the workflow run records it.
+That case is fixture-scoped Tier 0/1 admission evidence only, not Tier 2 admission or general
+host-adapter confinement.
+
 Code-audit remediation reran every real-pi case on the retained targets from implementation head
 `74997d1f196f57bc39e8855717839b748c8882c2`. These records replace the preceding IDs as the
 current Windows 11 x64 / Ubuntu 24.04 x64 Node.js `22.19.0` evidence; startup and tool call are
@@ -263,6 +276,7 @@ TONO_POLICY_MANIFEST
 TONO_POLICY_LOCK
 TONO_GUEST_ARTIFACT
 TONO_POLICY_DIGEST
+TONO_QUARANTINE_FILE (mandatory absolute wrapper-owned quarantine store path)
 TONO_ADAPTER_DIGEST
 TONO_ADAPTER_BUNDLE_ROOT
 TONO_ADAPTER_BUNDLE_MANIFEST
@@ -278,6 +292,16 @@ Rules:
 - Caller-supplied `PI_*` and `MEMBRANE_CALLER_*` values remain rejected by the wrapper.
 - The adapter rereads and revalidates the exact manifest, lockfile, and guest artifact.
 - The adapter computes the policy digest and compares it to `TONO_POLICY_DIGEST`.
+- `TONO_QUARANTINE_FILE` is required for every managed policy-pack launch. The planner requires an
+  absolute wrapper-owned `quarantinePath` in `createProtectedPlan` and consults the shared durable
+  quarantine store immediately after pack admission, before any run-root artifact is created or
+  `host_spawn` is emitted; `loadAdapterConfig` requires a non-empty absolute
+  `TONO_QUARANTINE_FILE` and re-checks the store after pack admission and before any kernel
+  backend, supervisor, or pi tool is created. An exact content-identity match (the seven fields
+  of `docs/trace-quarantine-cli-spec.md` §3.2; `approvalId` excluded) refuses with
+  `E_GUEST_QUARANTINED` at stage `policy` and a `dec-*` decision id; a malformed, unreadable,
+  symlinked, non-regular, or missing-parent store refuses with `E_SCHEMA_INVALID` at stage
+  `lockfile`; an absent store in an existing parent is the empty quarantine set.
 - The adapter verifies its own bytes against `TONO_ADAPTER_DIGEST`.
 - When the wrapper provides an adapter bundle, the adapter re-verifies every file in the
   exact relative import closure of its own entrypoint and the canonical bundle digest.
@@ -300,12 +324,15 @@ The adapter enforces this order:
 4. Verify guest artifact bytes against `entrySha256`.
 5. Re-run the static audit and tier classification.
 6. Refuse Tier 2; admit Tier 0/1 only.
-7. Verify kernel runtime configuration/digest.
-8. Emit `adapter_import`.
-9. Initialize the host controller and policy journal.
-10. Emit `membrane_ready` bound to launch ID, adapter digest, process identity, policy digest,
+7. Re-check the durable quarantine store (`TONO_QUARANTINE_FILE`); refuse an exact content-identity
+   match with `E_GUEST_QUARANTINED` at stage `policy` or a malformed/missing-parent store with
+   `E_SCHEMA_INVALID` at stage `lockfile` before any kernel backend or pi tool is created.
+8. Verify kernel runtime configuration/digest.
+9. Emit `adapter_import`.
+10. Initialize the host controller and policy journal.
+11. Emit `membrane_ready` bound to launch ID, adapter digest, process identity, policy digest,
     host version, and kernel runtime identity.
-11. Start the guest session only after readiness evidence is emitted.
+12. Start the guest session only after readiness evidence is emitted.
 
 A malformed or mismatched input produces a structured sanitized failure and no guest start.
 
@@ -555,6 +582,7 @@ which passes on both retained targets and is recorded in `docs/bootstrap-verific
 | `PI-HOST-ADAPTER-UI-ESCAPE`          | Public faux-provider model-issued call to an approved tool while the guest sends a RAW ui.commit_frame with an OSC escape in a text node (must be rejected E_SCHEMA_INVALID at stage ui with no commit/render) and a valid escape-free frame (must commit and render through one ui_frame_rendered host-evidence record); clean disposal and graceful exit (fixture-scoped only)                                                                                                                                                             |
 | `PI-HOST-ADAPTER-UI-QUOTA`           | Public faux-provider model-issued call to an approved tool while the guest sends five ordered RAW ui.commit_frame frames and must produce committed, dropped (stale revision), dropped (maxFrameBytes), committed, dropped (maxHz) with the matching reason classes, exactly two renders (one per committed frame), clean disposal, and graceful exit (fixture-scoped only)                                                                                                                                                                  |
 | `PI-HOST-ADAPTER-RATE-QUARANTINE`    | Public faux-provider model-issued call to an approved `kernel_rate_probe` tool while the guest sends six RAW ui.commit_frame frames: five oversized frames drop with E_RATE_LIMITED / maxFrameBytes and the fifth records the breaker trip (guest_quarantine_enter), then a small sixth frame is denied at admission with E_GUEST_QUARANTINED / scope ui.quarantine; evaluator requires five drops, one denial, zero renders, clean disposal, no host_hook_denied, and graceful exit (fixture-scoped only)                                   |
+| `PI-HOST-ADAPTER-QUARANTINE`         | Managed pi launch with the real adapter: an exact quarantine content identity refuses `E_GUEST_QUARANTINED` at stage `policy` with a `dec-*` decision id before any run-root artifact exists or `host_spawn` is emitted; the same content re-approved with a new `approvalId` and policy digest is still refused; a malformed store refuses `E_SCHEMA_INVALID` at stage `lockfile`; a released (empty) store launches with a clean startup/readiness/disposal trace and graceful exit (fixture-scoped Tier 0/1 admission only)               |
 | `PI-PROTECTED-001`                   | Managed pi launch, adapter identity/readiness, zero canary execution, host-controller policy digest bound, and the runtime cases below                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `PI-LIFECYCLE-RELOAD`                | Real adapter reload: old guest/tool state swept before new readiness                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `MI-TOOL-001`                        | Reserved/sibling/out-of-scope registration denied; approved tool invokes guest; zero unauthorized pi tools                                                                                                                                                                                                                                                                                                                                                                                                                                   |
@@ -592,6 +620,8 @@ a post-readiness model-issued invocation crash. `PI-HOST-ADAPTER-TOOL-DENIALS` a
 `PI-HOST-ADAPTER-UI-ESCAPE` likewise passes on those targets/backends as of 2026-12-26.
 `PI-HOST-ADAPTER-UI-QUOTA` likewise passes on those targets/backends as of 2026-12-26.
 `PI-HOST-ADAPTER-RATE-QUARANTINE` likewise passes on those targets/backends as of 2026-12-26.
+`PI-HOST-ADAPTER-QUARANTINE` is wired into both retained workflows for QuickJS and Wasmtime; its
+target-specific evidence on the retained targets remains `not-run` pending the workflow run.
 
 Node 24.9.0 and Windows CI results, if collected, are additional results and do not replace
 the exact retained target. DSH/Cordis requires separate direct baselines, isolated-home

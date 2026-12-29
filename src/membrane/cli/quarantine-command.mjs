@@ -17,7 +17,7 @@ import {
   releaseQuarantineEntry,
   summarizeQuarantine,
   upsertQuarantineEntry,
-} from './quarantine-store.mjs';
+} from '../quarantine/quarantine-store.mjs';
 
 /**
  * @typedef {import('../host/tier2-artifacts.mjs').Tier2ArtifactInput} Tier2ArtifactInput

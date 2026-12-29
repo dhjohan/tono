@@ -133,6 +133,10 @@ jobs:
         env:
           TONO_EVIDENCE_KERNEL_BACKEND: wasmtime
         run: node scripts/bootstrap/host-adapter-tool-denial-run.mjs collision
+      - name: Run real-pi Wasmtime quarantine evidence
+        env:
+          TONO_EVIDENCE_KERNEL_BACKEND: wasmtime
+        run: node scripts/bootstrap/host-adapter-quarantine-run.mjs
 
   rust-audit:
     name: Rust dependency audit

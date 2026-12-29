@@ -140,8 +140,8 @@ export const LINUX_BWRAP_PROFILE = buildSandboxProfile(
     // to quarantine logic must rotate the profile digest even when the launcher
     // sources themselves are untouched.
     'src/membrane/tier2/quarantine-gate.mjs',
-    'src/membrane/cli/quarantine-store.mjs',
-    'src/membrane/cli/quarantine-io.mjs',
+    'src/membrane/quarantine/quarantine-store.mjs',
+    'src/membrane/quarantine/quarantine-io.mjs',
   ],
 );
 
@@ -168,8 +168,8 @@ export const WINDOWS_APPCONTAINER_PROFILE = buildSandboxProfile(
     // to quarantine logic must rotate the profile digest even when the launcher
     // sources themselves are untouched.
     'src/membrane/tier2/quarantine-gate.mjs',
-    'src/membrane/cli/quarantine-store.mjs',
-    'src/membrane/cli/quarantine-io.mjs',
+    'src/membrane/quarantine/quarantine-store.mjs',
+    'src/membrane/quarantine/quarantine-io.mjs',
   ],
 );
 
