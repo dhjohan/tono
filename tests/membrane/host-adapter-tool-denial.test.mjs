@@ -62,6 +62,7 @@ function toolDenialEnvironment(packRoot, overrides = {}) {
     TONO_POLICY_LOCK: join(packRoot, 'membrane.lock'),
     TONO_GUEST_ARTIFACT: join(packRoot, 'guest.mjs'),
     TONO_POLICY_DIGEST: pack.policyDigest,
+    TONO_QUARANTINE_FILE: join(packRoot, 'quarantine.json'),
     TONO_ADAPTER_DIGEST: EXTENSION_DIGEST,
     TONO_KERNEL_BACKEND: 'quickjs',
     ...overrides,

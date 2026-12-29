@@ -21,6 +21,7 @@ import { createKernelSupervisor } from '../kernel/supervisor.mjs';
 import { createWasmtimeBackend } from '../kernel/wasmtime/backend.mjs';
 import { createPolicyDecisionRecord } from '../policy/decision.mjs';
 import { policyFail } from '../schema-error.mjs';
+import { quarantineAdmissionDenialForPath } from '../tier2/quarantine-gate.mjs';
 import {
   loadPolicyPack,
   readVerifiedPolicyEntryBytes,
@@ -40,6 +41,7 @@ const ENV_KEYS = new Set([
   'TONO_POLICY_LOCK',
   'TONO_GUEST_ARTIFACT',
   'TONO_POLICY_DIGEST',
+  'TONO_QUARANTINE_FILE',
   'TONO_ADAPTER_DIGEST',
   'TONO_ADAPTER_BUNDLE_ROOT',
   'TONO_ADAPTER_BUNDLE_MANIFEST',
@@ -57,6 +59,7 @@ const REQUIRED_ENV_KEYS = Object.freeze([
   'TONO_POLICY_LOCK',
   'TONO_GUEST_ARTIFACT',
   'TONO_POLICY_DIGEST',
+  'TONO_QUARANTINE_FILE',
   'TONO_ADAPTER_DIGEST',
   'TONO_KERNEL_BACKEND',
 ]);
@@ -74,6 +77,7 @@ const KERNEL_BACKENDS = new Set(['quickjs', 'wasmtime']);
  * @property {string} lockPath
  * @property {string} entryPath
  * @property {string} policyDigest
+ * @property {string} quarantineFile
  * @property {string} adapterDigest
  * @property {'quickjs' | 'wasmtime'} kernelBackend
  * @property {string | null} kernelDaemon
@@ -189,6 +193,10 @@ export function readAdapterEnvironment(env) {
       adapterDigest,
     );
   }
+  const quarantineFile = readAbsolutePath(
+    readEnvString(env, 'TONO_QUARANTINE_FILE'),
+    'adapter env.TONO_QUARANTINE_FILE',
+  );
   const kernelBackend = readEnvString(env, 'TONO_KERNEL_BACKEND');
   if (!KERNEL_BACKENDS.has(kernelBackend)) {
     throw policyFail(
@@ -246,6 +254,7 @@ export function readAdapterEnvironment(env) {
       'adapter env.TONO_GUEST_ARTIFACT',
     ),
     policyDigest,
+    quarantineFile,
     adapterDigest,
     kernelBackend: /** @type {'quickjs' | 'wasmtime'} */ (kernelBackend),
     kernelDaemon: kernelDaemon ?? null,
@@ -314,6 +323,14 @@ export function loadAdapterConfig(input) {
   // The admission path already read and verified the entry bytes; reusing them
   // avoids a second, unchecked read of the same path (TOCTOU).
   const entryBytes = readVerifiedPolicyEntryBytes(policy);
+  // Re-check the durable quarantine store after pack admission and before any
+  // kernel backend, supervisor, or pi tool is created. A malformed store throws
+  // `E_SCHEMA_INVALID` at stage `lockfile`; an exact content-identity match
+  // refuses with the frozen `E_GUEST_QUARANTINED` / stage `policy` denial.
+  const quarantineDenial = quarantineAdmissionDenialForPath(policy, environment.quarantineFile);
+  if (quarantineDenial !== null) {
+    throw quarantineDenial;
+  }
   const backend =
     input.backendFactory !== undefined
       ? input.backendFactory(environment)

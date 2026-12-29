@@ -171,7 +171,9 @@ launch/harness mechanics stay in `scripts/`. Do not blur these boundaries.
 
 1. **Bootstrap / pi adapter (Phase F):** a wrapper-owned launch flow validates the manifest
    and lock, verifies adapter bundles and import closure by canonical digest, admits a
-   policy pack, starts a persistent kernel session, registers only approved tools, and
+   policy pack, consults the wrapper-owned durable quarantine store before any run-root
+   artifact or `host_spawn` (and the adapter re-checks it before backend creation), starts a
+   persistent kernel session, registers only approved tools, and
    disposes/reloads by instance epoch. Trace events and epoched host evidence are written
    only after the corresponding stage; denials are recorded before any effect.
 2. **Kernel supervisor (Phase E):** `src/membrane/kernel/supervisor.mjs` admits Tier 0/1 only,
@@ -275,6 +277,15 @@ The complete catalogs are in `docs/capability-schema-invariants.md`,
   denied batches commit zero tools; hook events are host-owned data; UI is declarative frames
   only; tool results are bounded and ANSI-scrubbed; trap/disposal settles pending work and
   sweeps zero registrations; stale epochs never resume.
+- Tier 0/1 managed host-adapter launches admit a policy pack only after the wrapper-owned durable
+  quarantine admission gate (`TONO_QUARANTINE_FILE` closed environment key): `createProtectedPlan`
+  requires an absolute `quarantinePath` when a policy pack is supplied and consults the shared
+  gate after pack admission before run-root creation or `host_spawn`, and `loadAdapterConfig`
+  re-checks the store before any kernel backend, supervisor, or pi tool is created. An exact
+  content-identity match refuses `E_GUEST_QUARANTINED` at stage `policy` with a `dec-*` decision
+  id; a malformed or missing-parent store refuses `E_SCHEMA_INVALID` at stage `lockfile`;
+  `approvalId` is excluded so re-approval never clears a quarantine. Target-specific Tier 0/1
+  evidence remains `not-run` pending the retained CI run (`PI-HOST-ADAPTER-QUARANTINE`).
 
 ### Kernel
 

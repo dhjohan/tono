@@ -55,6 +55,7 @@ function crashAdapterEnvironment(overrides = {}) {
     TONO_POLICY_LOCK: LOCK_PATH,
     TONO_GUEST_ARTIFACT: ENTRY_PATH,
     TONO_POLICY_DIGEST: POLICY_DIGEST,
+    TONO_QUARANTINE_FILE: join(PACK_ROOT, 'quarantine.json'),
     TONO_ADAPTER_DIGEST: EXTENSION_DIGEST,
     TONO_KERNEL_BACKEND: 'quickjs',
     ...overrides,

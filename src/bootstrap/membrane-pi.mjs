@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 import { parseStrictJson } from '../membrane/json/strict-json.mjs';
 import { loadPolicyPack } from '../membrane/host/policy-pack.mjs';
+import { quarantineAdmissionDenialForPath } from '../membrane/tier2/quarantine-gate.mjs';
 import { verifyAdapterBundle } from './adapter-bundle.mjs';
 import { fail } from './bootstrap-error.mjs';
 import { readExpectedAdapterDigest } from './adapter-digest.mjs';
@@ -220,6 +221,7 @@ function readExpectedAdapterDigestFile(expectedAdapterDigestPath) {
  * @property {string} [runRoot]
  * @property {'help' | 'rpc'} [mode]
  * @property {string} [hostEvidencePath]
+ * @property {string} [quarantinePath]
  * @property {Record<string, string | undefined>} [environment]
  * @property {PolicyPackInput} [policyPack]
  * @property {AdapterBundleInput} [adapterBundle]
@@ -333,22 +335,6 @@ export function createProtectedPlan(input) {
     fail(forbidden.stage, forbidden.expected, forbidden.actual);
   }
 
-  const runRoot = input.runRoot
-    ? assertAbsolutePath(input.runRoot, 'runRoot')
-    : mkdtempSync(join(tmpdir(), 'membrane-pi-'));
-  mkdirSync(runRoot, { recursive: true });
-
-  const projectRoot = join(runRoot, 'project');
-  const homeDir = join(runRoot, 'home');
-  const tempDir = join(runRoot, 'tmp');
-  const agentDir = join(runRoot, 'agent');
-  const sessionDir = join(runRoot, 'session');
-  mkdirSync(projectRoot, { recursive: true });
-  mkdirSync(homeDir, { recursive: true });
-  mkdirSync(tempDir, { recursive: true });
-  mkdirSync(agentDir, { recursive: true });
-  mkdirSync(sessionDir, { recursive: true });
-
   /** @type {string | null} */
   let hostEvidencePath = null;
   if (input.hostEvidencePath !== undefined) {
@@ -401,17 +387,27 @@ export function createProtectedPlan(input) {
     if (kernelBackend === 'quickjs' && kernelDaemon !== null) {
       fail('kernel-daemon', 'no Wasmtime daemon for the quickjs backend', kernelDaemon);
     }
+    // The quarantine store path is mandatory for every managed launch that admits
+    // an approved policy pack. It is validated before any run-root artifact exists,
+    // and the store is consulted immediately after pack admission so a refusal
+    // happens before any disk artifact is created or `host_spawn` is emitted.
+    const quarantinePath = assertAbsolutePath(input.quarantinePath, 'quarantinePath');
     const policy = loadPolicyPack({
       manifestPath,
       lockPath,
       entryPath,
       expectedPolicyDigest: input.policyPack.policyDigest,
     });
+    const quarantineDenial = quarantineAdmissionDenialForPath(policy, quarantinePath);
+    if (quarantineDenial !== null) {
+      throw quarantineDenial;
+    }
     policyDigest = policy.policyDigest;
     adapterEnvironment.TONO_POLICY_MANIFEST = manifestPath;
     adapterEnvironment.TONO_POLICY_LOCK = lockPath;
     adapterEnvironment.TONO_GUEST_ARTIFACT = entryPath;
     adapterEnvironment.TONO_POLICY_DIGEST = policyDigest;
+    adapterEnvironment.TONO_QUARANTINE_FILE = quarantinePath;
     adapterEnvironment.TONO_KERNEL_BACKEND = kernelBackend;
     if (kernelDaemon !== null) {
       adapterEnvironment.TONO_KERNEL_DAEMON = kernelDaemon;
@@ -428,6 +424,22 @@ export function createProtectedPlan(input) {
       }
     }
   }
+
+  const runRoot = input.runRoot
+    ? assertAbsolutePath(input.runRoot, 'runRoot')
+    : mkdtempSync(join(tmpdir(), 'membrane-pi-'));
+  mkdirSync(runRoot, { recursive: true });
+
+  const projectRoot = join(runRoot, 'project');
+  const homeDir = join(runRoot, 'home');
+  const tempDir = join(runRoot, 'tmp');
+  const agentDir = join(runRoot, 'agent');
+  const sessionDir = join(runRoot, 'session');
+  mkdirSync(projectRoot, { recursive: true });
+  mkdirSync(homeDir, { recursive: true });
+  mkdirSync(tempDir, { recursive: true });
+  mkdirSync(agentDir, { recursive: true });
+  mkdirSync(sessionDir, { recursive: true });
 
   const protectedArgs = [
     ...(mode === 'rpc' ? ['--mode', 'rpc'] : ['--help', '--no-session']),

@@ -74,3 +74,5 @@ jobs:
         run: node scripts/bootstrap/host-adapter-tool-denial-run.mjs denials
       - name: Run real pi QuickJS tool-collision evidence
         run: node scripts/bootstrap/host-adapter-tool-denial-run.mjs collision
+      - name: Run real pi QuickJS quarantine evidence
+        run: node scripts/bootstrap/host-adapter-quarantine-run.mjs

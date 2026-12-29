@@ -1,6 +1,6 @@
 # ADR 0007: Trace and quarantine CLI contract
 
-- Status: Accepted; contract freeze with `membrane trace` implemented as a CLI/schema-layer slice and `membrane quarantine` implemented as a CLI/store/launch-gate slice; the mandatory quarantine gate is proven before `host_spawn` on the two retained Tier 2 launcher harnesses (2026-12-27); enforcement on any other host/platform/launcher/Tier 2 backend remains `not-run`
+- Status: Accepted; contract freeze with `membrane trace` implemented as a CLI/schema-layer slice and `membrane quarantine` implemented as a CLI/store/launch-gate slice; the mandatory quarantine gate is proven before `host_spawn` on the two retained Tier 2 launcher harnesses (2026-12-27); the same gate is implemented for Tier 0/1 managed host-adapter launches (2026-12-28 addendum below) with target-specific CI evidence `not-run` pending the retained workflow run; enforcement on any other host/platform/launcher/Tier 2 backend remains `not-run`
 - Date: 2026-12-26
 - Depends on: ADR 0002 capability membrane (decision 7: fail closed), ADR 0005 Tier 2 OS sandbox and consent (approval lockfile and CLI), ADR 0006 hooks and UI mediation (per-instance breaker quarantine)
 - Roadmap: `docs/membrane-roadmap.md` Phase G
@@ -161,3 +161,42 @@ ADR nor the CLI slices establish:
   manifest, lockfile, wire, SDK, policy, kernel, or host-adapter contracts.
 
 Those require their own passing, target-specific evidence.
+
+## Addendum (2026-12-28): Tier 0/1 managed host-adapter admission gate
+
+The quarantine admission gate is generalized from Tier 2 launcher admission to every
+managed `membrane-pi`/host-adapter launch that admits an approved Tier 0/1 policy
+pack. The frozen store schema, identity rules, and wire discipline are unchanged:
+
+- **Env key.** The closed host-adapter environment gains one required value,
+  `TONO_QUARANTINE_FILE` (added to the closed `ENV_KEYS` set in
+  `src/membrane/host/adapter.mjs`; unknown `TONO_*` keys remain rejected). It is
+  mandatory for every managed launch that admits a policy pack: the planner
+  requires an absolute wrapper-owned `quarantinePath` in `createProtectedPlan`
+  when `policyPack` is supplied, and the adapter requires a non-empty absolute
+  `TONO_QUARANTINE_FILE` at config time. A missing, empty, non-string, or
+  relative value fails closed before any spawn. No-op bootstrap canary launches
+  that admit no policy pack (no approved `membrane.lock` identity) are unaffected
+  and do not carry the key.
+- **Refusal timing.** The gate runs twice, fail-closed: in `createProtectedPlan`
+  immediately after `loadPolicyPack` succeeds and before any run-root directory is
+  created or `host_spawn` is emitted, and again in `loadAdapterConfig` after
+  `loadPolicyPack` succeeds and before any kernel backend, supervisor, or pi
+  tool is created. An exact store match refuses with the frozen
+  `E_GUEST_QUARANTINED` / stage `policy` wire denial (a `dec-*` decision id and a
+  scope naming the quarantined `pluginId@version`). A malformed, unreadable,
+  symlinked, or non-regular store — or a store path whose parent directory does
+  not exist — refuses with `E_SCHEMA_INVALID` at stage `lockfile` before any
+  spawn. An absent store in an existing parent is the empty set and launches.
+- **Matching scope.** `quarantineIdentityFromPack` is generalized to every
+  admitted pack shape (the Tier 2 pack and the Tier 0/1 policy pack carry the
+  same seven identity fields: `pluginId`, `version`, `tier`, `entrySha256`,
+  `manifestSha256`, `capabilitiesSha256`, `hostContracts`). Tier 2 packs keep the
+  `tier2 policy pack` field label; Tier 0/1 packs use the `host policy pack`
+  label. `approvalId` remains deliberately excluded: re-approving identical
+  content never clears an operator quarantine.
+- **No new schemas, codes, or stages.** The addendum adds no manifest, lockfile,
+  wire, SDK, policy, kernel, or host-adapter contract changes, and ADR 0007 §3
+  remains the authority on the store and identity rules. Tier 0/1 enforcement
+  claims additionally require target-specific passing evidence on the claimed
+  targets; unit tests and spawn-recorder coverage are not runtime containment.

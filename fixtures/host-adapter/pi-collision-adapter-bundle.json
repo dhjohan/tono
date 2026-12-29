@@ -40,7 +40,7 @@
     },
     {
       "path": "src/membrane/host/adapter.mjs",
-      "sha256": "0e9f68d3b633367cc4f3cdacd002537d931805a45eace05977e9af2c9f213260"
+      "sha256": "7da838b28cd9dde9dc7485f49b9aecb370794c5ddf57b8b752bf4108c98c51c0"
     },
     {
       "path": "src/membrane/host/host-evidence.mjs",
@@ -135,6 +135,14 @@
       "sha256": "3b40bc51110b011408eddb608490f663d6fcb269be1559b4426cd51dcf50aa5c"
     },
     {
+      "path": "src/membrane/quarantine/quarantine-io.mjs",
+      "sha256": "f537896aa5d1a9d33978648a4a6a59ae80598ebc5598176ff8ba0250e9563293"
+    },
+    {
+      "path": "src/membrane/quarantine/quarantine-store.mjs",
+      "sha256": "6690f8aa6f587baa00730d1987d5b06e22e49f886850ac1ee485c9273911e432"
+    },
+    {
       "path": "src/membrane/rpc/sanitize-diagnostic.mjs",
       "sha256": "434900c526b0270778e6b929a26dd12f6f42fd55f12974c3ae4b95529563e6e9"
     },
@@ -177,6 +185,10 @@
     {
       "path": "src/membrane/text-safety.mjs",
       "sha256": "00508b6c757c927b0caa3efe1b1e19e4c35af74fc696e070b45824007e8ad564"
+    },
+    {
+      "path": "src/membrane/tier2/quarantine-gate.mjs",
+      "sha256": "a1078ba9dcc6509a1ce03cdceaff7e338b24903aed84df947f16bb982c03dda1"
     },
     {
       "path": "src/membrane/windows-paths.mjs",

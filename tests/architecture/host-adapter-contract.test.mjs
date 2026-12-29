@@ -76,6 +76,9 @@ test('Phase F records all host invariants and runtime case boundaries', () => {
   assert.match(spec, /PI-HOST-ADAPTER-UI-QUOTA/);
   assert.match(contract, /PI-HOST-ADAPTER-RATE-QUARANTINE/);
   assert.match(spec, /PI-HOST-ADAPTER-RATE-QUARANTINE/);
+  assert.match(contract, /PI-HOST-ADAPTER-QUARANTINE/);
+  assert.match(spec, /PI-HOST-ADAPTER-QUARANTINE/);
+  assert.match(spec, /TONO_QUARANTINE_FILE/);
   assert.match(spec, /TONO_HOST_EVIDENCE_FILE/);
 });
 
