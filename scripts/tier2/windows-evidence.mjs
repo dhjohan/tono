@@ -15,7 +15,7 @@ import {
 import {
   readQuarantineStoreTextOrNull,
   writeQuarantineAtomically,
-} from '../../src/membrane/cli/quarantine-io.mjs';
+} from '../../src/membrane/quarantine/quarantine-io.mjs';
 import { computePolicyDigest, createPolicyPack } from '../../src/membrane/host/policy-pack.mjs';
 import { WINDOWS_APPCONTAINER_PROFILE } from '../../src/membrane/host/tier2-policy-pack.mjs';
 import { SdkWireError } from '../../src/membrane/sdk/errors.mjs';

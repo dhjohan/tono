@@ -20,8 +20,8 @@ import {
   findQuarantineEntry,
   parseQuarantineStoreText,
   readQuarantineIdentity,
-} from '../cli/quarantine-store.mjs';
-import { readQuarantineStoreTextOrNull } from '../cli/quarantine-io.mjs';
+} from '../quarantine/quarantine-store.mjs';
+import { readQuarantineStoreTextOrNull } from '../quarantine/quarantine-io.mjs';
 
 /**
  * @typedef {import('../host/tier2-policy-pack.mjs').Tier2PolicyPack} Tier2PolicyPack
@@ -31,12 +31,12 @@ import { readQuarantineStoreTextOrNull } from '../cli/quarantine-io.mjs';
  * @typedef {Object} QuarantineAdmissionResult
  * @property {'granted' | 'denied'} decision
  * @property {import('../policy/decision.mjs').PolicyDecisionRecord} decisionRecord
- * @property {import('../cli/quarantine-store.mjs').QuarantineEntry | null} entry
+ * @property {import('../quarantine/quarantine-store.mjs').QuarantineEntry | null} entry
  */
 
 /**
  * @param {Tier2PolicyPack} pack
- * @returns {import('../cli/quarantine-store.mjs').QuarantineIdentity}
+ * @returns {import('../quarantine/quarantine-store.mjs').QuarantineIdentity}
  */
 export function quarantineIdentityFromPack(pack) {
   return readQuarantineIdentity(

@@ -43,14 +43,14 @@ import {
   upsertQuarantineEntry,
   validateQuarantineEntry,
   validateQuarantineStore,
-} from '../../src/membrane/cli/quarantine-store.mjs';
+} from '../../src/membrane/quarantine/quarantine-store.mjs';
 import {
   QUARANTINE_MUTEX_SCHEMA,
   readQuarantineStoreTextOrNull,
   resolveQuarantineStorePath,
   withQuarantineLock,
   writeQuarantineAtomically,
-} from '../../src/membrane/cli/quarantine-io.mjs';
+} from '../../src/membrane/quarantine/quarantine-io.mjs';
 import {
   applyQuarantineAction,
   preflightQuarantine,
@@ -228,7 +228,7 @@ function assertSchemaError(operation) {
  * @param {QuarantineIoCall[]} calls
  * @param {Map<number, string>} openPaths
  * @param {Set<string>} [failOn]
- * @returns {import('../../src/membrane/cli/quarantine-io.mjs').QuarantineIo}
+ * @returns {import('../../src/membrane/quarantine/quarantine-io.mjs').QuarantineIo}
  */
 function recordingIo(calls, openPaths, failOn = new Set()) {
   return {
@@ -412,7 +412,7 @@ test('content identity ignores approvalId and matches every field exactly', () =
   );
   assert.equal(quarantineContentKey(entryA), quarantineContentKey(entryB));
   const store =
-    /** @type {import('../../src/membrane/cli/quarantine-store.mjs').QuarantineStore} */ ({
+    /** @type {import('../../src/membrane/quarantine/quarantine-store.mjs').QuarantineStore} */ ({
       schema: 'membrane.quarantine.v1',
       entries: [entryB],
     });

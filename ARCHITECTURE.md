@@ -134,12 +134,13 @@ JSON schemas (see §6). Reports and scratch state are local and gitignored.
 │       ├── host/                  # Policy packs, pi adapter, host evidence, Tier 2 host mediation
 │       ├── kernel/                # Kernel supervisor, envelope, evidence, QuickJS/Wasmtime backends
 │       ├── tier2/                 # Tier 2 launch root, launcher pin, quarantine admission gate, platform sandbox configs
-│       ├── cli/                   # Pure approval/inspect/trace + quarantine store/command cores; quarantine IO
+│       ├── quarantine/            # Pure quarantine store schema/identity + durability IO
+│       ├── cli/                   # Pure approval/inspect/trace + quarantine command cores
 │       ├── dns-host.mjs / ip-address.mjs / reserved-http-headers.mjs / schema-error.mjs
 │       └── secret-reference.mjs
 ├── scripts/
 │   ├── bootstrap/                 # Bootstrap/pi host-adapter runners and evidence builders
-│   ├── cli/                       # `membrane` CLI entry + approval/quarantine durability IO
+│   ├── cli/                       # `membrane` CLI entry + approval durability IO
 │   ├── kernel/                    # Kernel harness runners, build scripts, parity
 │   └── tier2/                     # Linux/Windows Tier 2 evidence harnesses + launcher pin tools
 ├── fixtures/                      # Checked-in proof fixtures; never production launcher code

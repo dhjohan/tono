@@ -30,7 +30,7 @@ import {
   readQuarantineStoreTextOrNull,
   withQuarantineLock,
   writeQuarantineAtomically,
-} from '../../src/membrane/cli/quarantine-io.mjs';
+} from '../../src/membrane/quarantine/quarantine-io.mjs';
 import {
   isTraceCliSchema,
   summarizeTrace,

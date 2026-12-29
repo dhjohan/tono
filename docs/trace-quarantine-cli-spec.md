@@ -360,9 +360,10 @@ claim follows.
 ### 4.2 `membrane quarantine` slice
 
 Status (2026-12-26): implemented as a CLI/store/launch-gate slice in
-`src/membrane/cli/quarantine-store.mjs` (pure schema/identity/upsert/release),
-`quarantine-io.mjs` (atomic replacement, serialized mutex, symlink/pre-positioned
-refusals), `quarantine-command.mjs` (preflight-then-store orchestration),
+`src/membrane/quarantine/quarantine-store.mjs` (pure schema/identity/upsert/release),
+`src/membrane/quarantine/quarantine-io.mjs` (atomic replacement, serialized mutex,
+symlink/pre-positioned refusals), `src/membrane/cli/quarantine-command.mjs`
+(preflight-then-store orchestration),
 `src/membrane/tier2/quarantine-gate.mjs` (admission decision), the
 `membrane quarantine` CLI branch in `scripts/cli/membrane.mjs`, and the gate calls
 in `launchLinuxTier2`/`launchWindowsTier2`. Local coverage: 23 tests in

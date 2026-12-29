@@ -94,7 +94,7 @@ test('trace/quarantine contract records implementation and evidence status hones
   assert.match(spec, /`membrane quarantine` is\s+implemented as a CLI\/store\/launch-gate slice/);
   assert.match(spec, /unit tests are not runtime containment/);
   assert.match(spec, /This is\s+CLI\/schema-layer evidence only/);
-  assert.match(spec, /src\/membrane\/cli\/quarantine-store\.mjs/);
+  assert.match(spec, /src\/membrane\/quarantine\/quarantine-store\.mjs/);
   assert.match(spec, /tests\/membrane\/cli-quarantine\.test\.mjs/);
   assert.match(spec, /tests\/membrane\/quarantine-launch-gate\.test\.mjs/);
   assert.match(spec, /tests\/architecture\/quarantine-cli-boundary\.test\.mjs/);

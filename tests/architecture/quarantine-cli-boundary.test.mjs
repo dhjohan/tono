@@ -13,11 +13,11 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 const quarantineCoreSource = readFileSync(
-  new URL('../../src/membrane/cli/quarantine-store.mjs', import.meta.url),
+  new URL('../../src/membrane/quarantine/quarantine-store.mjs', import.meta.url),
   'utf8',
 );
 const quarantineIoSource = readFileSync(
-  new URL('../../src/membrane/cli/quarantine-io.mjs', import.meta.url),
+  new URL('../../src/membrane/quarantine/quarantine-io.mjs', import.meta.url),
   'utf8',
 );
 const quarantineCommandSource = readFileSync(
