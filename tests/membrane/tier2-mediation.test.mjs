@@ -963,3 +963,52 @@ test('a secret reflected in a mixed-case response header name is rejected', asyn
     },
   );
 });
+
+test('a secret reflected with different case in a response header value is rejected', async () => {
+  const secret = 'SeCrEtMixedCaseValue123';
+  const mediator = createTier2EgressMediator({
+    pack: admittedPack(),
+    instanceEpoch: 1,
+    resolveSecret: () => secret,
+    resolveHost: async () => [PUBLIC_IP],
+    transport: async () => ({
+      statusCode: 200,
+      headers: { 'x-echo': `prefix ${secret.toLowerCase()} suffix` },
+      body: new Uint8Array(0),
+    }),
+  });
+  await assert.rejects(
+    () => mediator.mediateEgress({ target: 'api.example.com:443', path: '/' }),
+    (error) => {
+      assert.ok(error instanceof SchemaError, 'expected a SchemaError');
+      assert.equal(error.actual, '"protected response"');
+      assertErrorOmits(error, [secret]);
+      return true;
+    },
+  );
+});
+
+test('an empty resolution denies the request before transport', async () => {
+  const journal = createDecisionJournal();
+  let transportCalls = 0;
+  const mediator = createTier2EgressMediator({
+    pack: admittedPack(),
+    instanceEpoch: 1,
+    resolveSecret: () => 'Bearer x',
+    resolveHost: async () => [],
+    transport: async () => {
+      transportCalls += 1;
+      return { statusCode: 200, headers: {}, body: new Uint8Array(0) };
+    },
+    journal,
+  });
+  await assert.rejects(
+    () => mediator.mediateEgress({ target: 'api.example.com:443' }),
+    (error) => error instanceof SdkWireError && error.code === 'E_CAP_DENIED',
+  );
+  assert.equal(transportCalls, 0);
+  assert.deepEqual(
+    journal.snapshot().map((record) => record.decision),
+    ['granted', 'denied'],
+  );
+});
