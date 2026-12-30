@@ -1205,6 +1205,21 @@ export function createKernelSupervisor(options) {
     if (state !== 'live') {
       return Object.freeze({ ok: false, code: 'E_TRAP_DESTROYED', decisionId: null });
     }
+    // A tripped breaker quarantines the live instance: host-to-guest calls are denied
+    // with a journaled decision, exactly like the guest-request quarantine boundary.
+    if (quarantined) {
+      const denial = journal.append(createPolicyDecisionRecord('denied', 'ui.quarantine'));
+      emit('capability_denied', {
+        decisionId: denial.decisionId,
+        code: 'E_GUEST_QUARANTINED',
+        stage: 'policy',
+      });
+      return Object.freeze({
+        ok: false,
+        code: 'E_GUEST_QUARANTINED',
+        decisionId: denial.decisionId,
+      });
+    }
     if (inFlight >= limits.maxInflightHostCalls) {
       return Object.freeze({ ok: false, code: 'E_BACKPRESSURE', decisionId: null });
     }
@@ -1366,6 +1381,21 @@ export function createKernelSupervisor(options) {
     }
     if (state !== 'live') {
       return Object.freeze({ ok: false, code: 'E_TRAP_DESTROYED', decisionId: null });
+    }
+    // A tripped breaker quarantines the live instance: event delivery to the guest is
+    // denied with a journaled decision, exactly like the guest-request boundary.
+    if (quarantined) {
+      const denial = journal.append(createPolicyDecisionRecord('denied', 'ui.quarantine'));
+      emit('capability_denied', {
+        decisionId: denial.decisionId,
+        code: 'E_GUEST_QUARANTINED',
+        stage: 'policy',
+      });
+      return Object.freeze({
+        ok: false,
+        code: 'E_GUEST_QUARANTINED',
+        decisionId: denial.decisionId,
+      });
     }
     if (inFlight >= limits.maxInflightHostCalls) {
       return Object.freeze({ ok: false, code: 'E_BACKPRESSURE', decisionId: null });
