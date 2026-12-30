@@ -31,6 +31,7 @@ import {
   collectToolResults,
   evaluateEnvProbeEvidence,
 } from './host-adapter-env-probe-evidence.mjs';
+import { writeShutdownDiagnostics } from './host-adapter-shutdown-diagnostics.mjs';
 
 const repoRoot = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const rawReportDir = join(repoRoot, 'reports', 'bootstrap', 'raw');
@@ -59,7 +60,7 @@ export const HOST_ADAPTER_ENV_PROBE_CASE_ID = 'PI-HOST-ADAPTER-ENV-PROBE';
 
 /**
  * @typedef {import('node:child_process').ChildProcessWithoutNullStreams} RpcChild
- * @typedef {{ send: (command: Record<string, unknown>) => Promise<Record<string, unknown>>, close: () => void }} RpcClient
+ * @typedef {{ send: (command: Record<string, unknown>) => Promise<Record<string, unknown>>, close: () => void, stderrTail: () => string }} RpcClient
  */
 
 /**
@@ -126,6 +127,9 @@ function createRpcClient(child) {
     },
     close() {
       lines.close();
+    },
+    stderrTail() {
+      return stderrChunks.join('');
     },
   };
 }
@@ -288,6 +292,14 @@ async function main() {
     records = readTraceRecords(traceFile);
   } catch (error) {
     errorMessage ??= error instanceof Error ? error.message : String(error);
+  }
+  if (shutdownResult?.forcedTermination === true) {
+    writeShutdownDiagnostics({
+      caseId: HOST_ADAPTER_ENV_PROBE_CASE_ID,
+      runId,
+      stderr: rpc?.stderrTail() ?? '',
+      records,
+    });
   }
   const evaluation = evaluateEnvProbeEvidence({
     toolResults,

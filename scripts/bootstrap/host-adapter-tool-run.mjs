@@ -27,6 +27,7 @@ import { createRunId, readTraceRecords } from '../../src/bootstrap/trace.mjs';
 import { MODEL_ID, PROVIDER_ID } from '../../fixtures/host-adapter/faux-ids.mjs';
 import { policyPackBackendOptions, selectHostEvidenceBackend } from './host-adapter-backend.mjs';
 import { adapterRecords, lifecycleCounts } from './host-adapter-reload-evidence.mjs';
+import { writeShutdownDiagnostics } from './host-adapter-shutdown-diagnostics.mjs';
 import { evaluateToolCallEvidence, findToolResult } from './host-adapter-tool-call-evidence.mjs';
 
 const repoRoot = resolve(fileURLToPath(new URL('../..', import.meta.url)));
@@ -45,7 +46,7 @@ export const HOST_ADAPTER_TOOL_CASE_ID = 'PI-HOST-ADAPTER-TOOL-CALL';
 
 /**
  * @typedef {import('node:child_process').ChildProcessWithoutNullStreams} RpcChild
- * @typedef {{ send: (command: Record<string, unknown>) => Promise<Record<string, unknown>>, close: () => void }} RpcClient
+ * @typedef {{ send: (command: Record<string, unknown>) => Promise<Record<string, unknown>>, close: () => void, stderrTail: () => string }} RpcClient
  */
 
 /**
@@ -112,6 +113,9 @@ function createRpcClient(child) {
     },
     close() {
       lines.close();
+    },
+    stderrTail() {
+      return stderrChunks.join('');
     },
   };
 }
@@ -280,6 +284,14 @@ async function main() {
     records = readTraceRecords(traceFile);
   } catch (error) {
     errorMessage ??= error instanceof Error ? error.message : String(error);
+  }
+  if (shutdownResult?.forcedTermination === true) {
+    writeShutdownDiagnostics({
+      caseId: HOST_ADAPTER_TOOL_CASE_ID,
+      runId,
+      stderr: rpc?.stderrTail() ?? '',
+      records,
+    });
   }
   const counts = lifecycleCounts(adapterRecords(records));
   const evaluation = evaluateToolCallEvidence({
