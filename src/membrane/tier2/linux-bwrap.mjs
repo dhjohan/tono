@@ -435,6 +435,15 @@ async function runLinuxBwrap(authorization, options = {}, host = {}) {
       backgroundError ??= new Error('stderr pipe failed');
     });
 
+    // Attach the completion listeners before awaiting the spawn handshake:
+    // a child that exits immediately must not close before the promise
+    // observes it, which would otherwise stall until the watchdog expires.
+    /** @type {Promise<{ code: number | null, signal: string | null }>} */
+    const completionPromise = new Promise((resolve, reject) => {
+      child.once('error', reject);
+      child.once('close', (code, signal) => resolve({ code, signal }));
+    });
+
     // The start event is published only after the OS confirms the spawn;
     // a failed spawn must surface as a rejected launch, never as a started
     // process.
@@ -462,11 +471,6 @@ async function runLinuxBwrap(authorization, options = {}, host = {}) {
       onAbort();
     }
 
-    /** @type {Promise<{ code: number | null, signal: string | null }>} */
-    const completionPromise = new Promise((resolve, reject) => {
-      child.once('error', reject);
-      child.once('close', (code, signal) => resolve({ code, signal }));
-    });
     /** @type {NodeJS.Timeout | undefined} */
     let watchdog;
     const watchdogFailure = new Promise((_, reject) => {
