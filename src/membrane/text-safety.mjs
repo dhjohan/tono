@@ -10,7 +10,7 @@
  * This module performs no IO and holds no state.
  */
 
-const LEADING_PUNCTUATION = new Set(['"', "'", '(', '[', '{', '`', ',', ':', '=', '<']);
+const LEADING_PUNCTUATION = new Set(['"', "'", '(', '[', '{', '`', ',', ';', ':', '=', '<']);
 
 // Explicit defense-in-depth set on top of the Unicode property check below:
 // it additionally rejects U+2028/U+2029 (line/paragraph separators, which are

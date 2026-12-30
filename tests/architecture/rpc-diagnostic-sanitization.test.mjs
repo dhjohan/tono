@@ -77,6 +77,9 @@ test('rejects POSIX absolute paths', () => {
 test('rejects Windows absolute paths and UNC paths', () => {
   for (const message of [
     'C:\\Users\\PC\\secret.txt',
+    ';C:\\Users\\PC\\secret.txt',
+    ';C:/Users/PC/secret.txt',
+    ';/etc/passwd',
     'failed at C:/Users/PC/secret.txt',
     '\\\\server\\share\\trace.jsonl',
     'failed at "\\\\server\\share\\trace.jsonl"',
