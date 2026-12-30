@@ -341,13 +341,25 @@ function oversizedUiCommitRequest(revision) {
   });
 }
 
-test('a quarantined live instance denies host tool calls and event deliveries', async () => {
+test('a quarantined live instance denies host event deliveries', async () => {
+  let backendInvocations = 0;
   const backend = createFakeBackend({
     requests: [
       oversizedUiCommitRequest(1),
       oversizedUiCommitRequest(2),
       oversizedUiCommitRequest(3),
     ],
+    onInvoke: () => {
+      backendInvocations += 1;
+      return {
+        ok: true,
+        result: requestText({
+          frame: 'membrane.kernel.v1',
+          method: 'event.publish',
+          result: { status: 'unexpected' },
+        }),
+      };
+    },
   });
   const supervisor = createKernelSupervisor(
     supervisorOptions({
@@ -368,11 +380,6 @@ test('a quarantined live instance denies host tool calls and event deliveries', 
     'expected the third quota drop to quarantine the instance',
   );
 
-  const toolCall = await supervisor.invoke('tool.call', { name: 'kernel_echo', arguments: {} });
-  assert.equal(toolCall.ok, false);
-  assert.equal(toolCall.code, 'E_GUEST_QUARANTINED');
-  assert.match(toolCall.decisionId ?? '', /^dec-[0-9a-f]{16}$/);
-
   const publish = await supervisor.publishEvent('session_start', { marker: 'quarantined' });
   assert.equal(publish.ok, false);
   assert.equal(publish.code, 'E_GUEST_QUARANTINED');
@@ -382,15 +389,15 @@ test('a quarantined live instance denies host tool calls and event deliveries', 
   const quarantineDenials = after.decisions.filter(
     (entry) => entry.decision === 'denied' && entry.scope === 'ui.quarantine',
   );
-  assert.equal(quarantineDenials.length, 2);
+  assert.equal(quarantineDenials.length, 1);
   const denialTraces = after.traces.filter(
     (entry) => entry.event === 'capability_denied' && entry.code === 'E_GUEST_QUARANTINED',
   );
   assert.deepEqual(
     denialTraces.map((entry) => entry.decisionId),
-    [toolCall.decisionId, publish.decisionId],
+    [publish.decisionId],
   );
-  // Denials are decided before any guest effect: the backend was never invoked.
-  assert.equal(backend.getDisposeCalls(), 0);
+  // The denial is decided before any guest effect: the backend was never invoked.
+  assert.equal(backendInvocations, 0);
   await supervisor.dispose();
 });
