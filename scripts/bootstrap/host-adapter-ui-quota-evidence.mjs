@@ -33,6 +33,13 @@ const FINAL_TEXT = 'membrane ui quota complete';
 const DECISION_ID_PATTERN = /^dec-[0-9a-f]{16}$/;
 const RESULT_KEYS = ['name', 'frames'];
 const FRAME_COUNT = 5;
+const EXPECTED_FRAMES = [
+  { decision: 'committed' },
+  { decision: 'dropped', reason: /revision/ },
+  { decision: 'dropped', reason: /maxFrameBytes/ },
+  { decision: 'committed' },
+  { decision: 'dropped', reason: /maxHz/ },
+];
 
 /**
  * @param {unknown} value
@@ -224,13 +231,19 @@ export function evaluateUiQuotaEvidence(input) {
     } else {
       /** @type {unknown} */
       let parsed;
+      let parsedJson = true;
       try {
         parsed = JSON.parse(result.text);
       } catch {
         failures.push('ui-quota probe tool result is not valid JSON');
+        parsedJson = false;
         parsed = null;
       }
-      if (isPlainObject(parsed)) {
+      if (!parsedJson) {
+        // Already reported the parse failure above.
+      } else if (!isPlainObject(parsed)) {
+        failures.push('ui-quota probe tool result did not parse to a plain object');
+      } else {
         if (!hasExactKeys(parsed, RESULT_KEYS)) {
           failures.push('ui-quota probe tool result did not have the exact bounded shape');
         }
@@ -244,27 +257,36 @@ export function evaluateUiQuotaEvidence(input) {
         if (frames.length !== FRAME_COUNT) {
           failures.push(`expected exactly ${FRAME_COUNT} frame responses, found ${frames.length}`);
         } else {
-          frames.forEach((frame, index) => checkQuotaFrame(frame, index, failures));
-          if (frames.length === FRAME_COUNT) {
-            const expectedReasons = [/revision/, /maxFrameBytes/, /maxHz/];
-            for (const index of [1, 2, 4]) {
-              const frame = frames[index];
-              if (isRecord(frame) && typeof frame.reason === 'string') {
-                if (!expectedReasons[[1, 2, 4].indexOf(index)].test(frame.reason)) {
-                  failures.push(
-                    `frames[${index}] reason ${String(frame.reason)} did not match the expected drop class`,
-                  );
-                }
+          frames.forEach((frame, index) => {
+            checkQuotaFrame(frame, index, failures);
+            if (!isRecord(frame)) {
+              return;
+            }
+            if (frame.decision !== 'committed' && frame.decision !== 'dropped') {
+              return;
+            }
+            const expected = EXPECTED_FRAMES[index];
+            if (frame.decision !== expected.decision) {
+              failures.push(
+                `frames[${index}] decision ${frame.decision} did not match expected ${expected.decision}`,
+              );
+              return;
+            }
+            if (expected.reason !== undefined) {
+              if (typeof frame.reason !== 'string' || !expected.reason.test(frame.reason)) {
+                failures.push(
+                  `frames[${index}] reason ${String(frame.reason)} did not match the expected drop class`,
+                );
               }
             }
-            if (
-              isRecord(frames[0]) &&
-              isRecord(frames[3]) &&
-              typeof frames[0].decisionId === 'string' &&
-              frames[0].decisionId === frames[3].decisionId
-            ) {
-              failures.push('the two committed frames share a decision id');
-            }
+          });
+          if (
+            isRecord(frames[0]) &&
+            isRecord(frames[3]) &&
+            typeof frames[0].decisionId === 'string' &&
+            frames[0].decisionId === frames[3].decisionId
+          ) {
+            failures.push('the two committed frames share a decision id');
           }
         }
       }
