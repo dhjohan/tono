@@ -45,6 +45,22 @@ test('rejects line-break injection in diagnostic messages', () => {
   assertSchemaFail(() => sanitizeDiagnosticMessage('line\rbreak'));
 });
 
+test('rejects control, bidi, and default-ignorable characters', () => {
+  for (const message of [
+    'tab\tcharacter',
+    'null\u0000byte',
+    'del\u007fcharacter',
+    'c1\u0085control',
+    'bidi\u202eoverride',
+    'isolate\u2066text',
+    'zero\u200bwidth',
+    'soft\u00adhyphen',
+    'line\u2028separator',
+  ]) {
+    assertSchemaFail(() => sanitizeDiagnosticMessage(message));
+  }
+});
+
 test('rejects POSIX absolute paths', () => {
   for (const message of [
     '/home/user/secret.txt',
