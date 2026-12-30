@@ -368,13 +368,19 @@ function assertNoReflectedSecrets(headers, body, secrets) {
   // Header values use Node's latin1 wire representation; checking that literal
   // form as well as UTF-8 also covers a non-ASCII value reflected into a body.
   const latin1Secrets = secrets.map((secret) => Buffer.from(secret, 'latin1'));
+  const loweredSecrets = secrets.map((secret) => secret.toLowerCase());
   const bodyBuffer = Buffer.from(body.buffer, body.byteOffset, body.byteLength);
-  // Node lowercases incoming header names, so compare names case-insensitively:
-  // a mixed-case reflection of a secret in a header name must not pass.
+  // Node lowercases incoming header names, so compare names and values
+  // case-insensitively: a mixed-case reflection of a secret in a header name or
+  // value must not pass.
   for (const [name, value] of Object.entries(headers)) {
     const loweredName = name.toLowerCase();
-    for (const secret of secrets) {
-      if (loweredName.includes(secret.toLowerCase()) || value.includes(secret)) {
+    const loweredValue = value.toLowerCase();
+    for (let index = 0; index < secrets.length; index += 1) {
+      if (
+        loweredName.includes(loweredSecrets[index]) ||
+        loweredValue.includes(loweredSecrets[index])
+      ) {
         throw policyFail(
           'tier2 egress response',
           'must not return injected secret material to the guest',
@@ -556,7 +562,18 @@ export function createTier2EgressMediator(options) {
       const denial = resolvedEvaluation.denial;
       throw wireDenial(denial.code, denial.field, denial.expectation, denial.actual, 'policy');
     }
-    const pinnedAddress = /** @type {string} */ (/** @type {unknown[]} */ (addresses)[0]);
+    const resolvedAddresses = /** @type {unknown[]} */ (addresses);
+    // Defense in depth: the firewall already denies an empty resolution with a
+    // durable decision record; this fails closed if that contract ever changes so
+    // the pinned address is never read from an empty result.
+    if (!Array.isArray(resolvedAddresses) || resolvedAddresses.length === 0) {
+      throw policyFail(
+        'tier2 egress resolved addresses',
+        'must yield at least one authorized address before connection',
+        'empty resolution',
+      );
+    }
+    const pinnedAddress = /** @type {string} */ (resolvedAddresses[0]);
 
     // 3. Secret planning; protected and wrapper-owned headers deny before any
     // resolver callback runs. Resolved values stay scoped to this operation.

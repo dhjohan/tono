@@ -1367,6 +1367,22 @@ export function createKernelSupervisor(options) {
     if (state !== 'live') {
       return Object.freeze({ ok: false, code: 'E_TRAP_DESTROYED', decisionId: null });
     }
+    // A tripped breaker quarantines the live instance: event delivery into the
+    // quarantined guest is denied with a journaled decision (ADR 0006: quarantine
+    // denies every subsequent guest request; host event delivery stops with it).
+    if (quarantined) {
+      const denial = journal.append(createPolicyDecisionRecord('denied', 'ui.quarantine'));
+      emit('capability_denied', {
+        decisionId: denial.decisionId,
+        code: 'E_GUEST_QUARANTINED',
+        stage: 'policy',
+      });
+      return Object.freeze({
+        ok: false,
+        code: 'E_GUEST_QUARANTINED',
+        decisionId: denial.decisionId,
+      });
+    }
     if (inFlight >= limits.maxInflightHostCalls) {
       return Object.freeze({ ok: false, code: 'E_BACKPRESSURE', decisionId: null });
     }

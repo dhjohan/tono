@@ -1,5 +1,5 @@
 import { schemaFail } from '../schema-error.mjs';
-import { containsAbsolutePath } from '../text-safety.mjs';
+import { containsAbsolutePath, hasUnsafeTextChars } from '../text-safety.mjs';
 
 /**
  * @typedef {unknown} SanitizerInput
@@ -21,8 +21,9 @@ function fail(expected, actual) {
 /**
  * Validate one guest-bound diagnostic message. The message must be a short single-line
  * description of a capability or schema condition. It must not contain an absolute host
- * path. Secret and environment-value sanitization belongs to the diagnostic producer;
- * this validator rejects detectable path leakage and line-break injection only.
+ * path or any control, bidi, or default-ignorable character. Secret and
+ * environment-value sanitization belongs to the diagnostic producer; this validator
+ * rejects detectable path leakage and unsafe text characters only.
  *
  * @param {SanitizerInput} value
  * @returns {string}
@@ -39,6 +40,9 @@ export function sanitizeDiagnosticMessage(value) {
   }
   if (value.includes('\n') || value.includes('\r')) {
     fail('must not contain line breaks', 'line break');
+  }
+  if (hasUnsafeTextChars(value)) {
+    fail('must not contain control or invisible characters', 'unsafe text character');
   }
   if (containsAbsolutePath(value)) {
     fail('must not contain an absolute host path', 'absolute path syntax');

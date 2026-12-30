@@ -311,3 +311,93 @@ test('supervisor rejects backend runtime digest drift at construction', () => {
   assert.equal(KERNEL_CAPABILITIES.tools.register.length, 2);
   assert.equal(KERNEL_LIMITS.callTimeoutMs > 0, true);
 });
+
+const QUARANTINE_UI_CAPABILITIES = Object.freeze({
+  tools: Object.freeze({
+    register: Object.freeze(['kernel_echo']),
+    allowOverrideBuiltins: false,
+  }),
+  ui: Object.freeze({
+    slots: Object.freeze(['statusline']),
+    maxFrameBytes: 64,
+    maxHz: 10,
+  }),
+  limits: Object.freeze({ ...KERNEL_LIMITS }),
+});
+
+/**
+ * @param {number} revision
+ * @returns {string}
+ */
+function oversizedUiCommitRequest(revision) {
+  return requestText({
+    frame: 'membrane.kernel.v1',
+    method: 'ui.commit_frame',
+    params: {
+      slot: 'statusline',
+      revision,
+      nodes: [{ kind: 'text', text: 'x'.repeat(512) }],
+    },
+  });
+}
+
+test('a quarantined live instance denies host event deliveries', async () => {
+  let backendInvocations = 0;
+  const backend = createFakeBackend({
+    requests: [
+      oversizedUiCommitRequest(1),
+      oversizedUiCommitRequest(2),
+      oversizedUiCommitRequest(3),
+    ],
+    onInvoke: () => {
+      backendInvocations += 1;
+      return {
+        ok: true,
+        result: requestText({
+          frame: 'membrane.kernel.v1',
+          method: 'event.publish',
+          result: { status: 'unexpected' },
+        }),
+      };
+    },
+  });
+  const supervisor = createKernelSupervisor(
+    supervisorOptions({
+      backend,
+      manifestCapabilities: QUARANTINE_UI_CAPABILITIES,
+      failureThreshold: 3,
+      keepAliveOnComplete: true,
+    }),
+  );
+  await supervisor.start();
+  const run = await supervisor.run();
+  assert.equal(run.outcome, 'complete');
+  assert.equal(run.live, true);
+  const before = supervisor.snapshot();
+  assert.equal(before.state, 'live');
+  assert.ok(
+    before.traces.some((trace) => trace.event === 'guest_quarantine_enter'),
+    'expected the third quota drop to quarantine the instance',
+  );
+
+  const publish = await supervisor.publishEvent('session_start', { marker: 'quarantined' });
+  assert.equal(publish.ok, false);
+  assert.equal(publish.code, 'E_GUEST_QUARANTINED');
+  assert.match(publish.decisionId ?? '', /^dec-[0-9a-f]{16}$/);
+
+  const after = supervisor.snapshot();
+  const quarantineDenials = after.decisions.filter(
+    (entry) => entry.decision === 'denied' && entry.scope === 'ui.quarantine',
+  );
+  assert.equal(quarantineDenials.length, 1);
+  const denialTraces = after.traces.filter(
+    (entry) => entry.event === 'capability_denied' && entry.code === 'E_GUEST_QUARANTINED',
+  );
+  assert.deepEqual(
+    denialTraces.map((entry) => entry.decisionId),
+    [publish.decisionId],
+  );
+  // The denial is decided before any guest effect: the backend was never invoked.
+  assert.equal(backendInvocations, 0);
+  await supervisor.dispose();
+});
