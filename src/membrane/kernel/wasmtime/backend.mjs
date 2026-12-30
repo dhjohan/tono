@@ -129,6 +129,8 @@ export function createWasmtimeBackend(options) {
 
   /** @type {import('node:child_process').ChildProcessWithoutNullStreams | null} */
   let child = null;
+  /** @type {import('node:readline').Interface | null} */
+  let lines = null;
   /** @type {KernelBackendConfig | null} */
   let config = null;
   /** @type {string | null} */
@@ -159,10 +161,27 @@ export function createWasmtimeBackend(options) {
   }
 
   /**
+   * Close the daemon transport: end the readline interface and destroy every pipe so no
+   * stream handle keeps the host event loop alive after the daemon is gone.
+   */
+  function closeTransport() {
+    if (lines !== null) {
+      lines.close();
+      lines = null;
+    }
+    if (child !== null) {
+      child.stdin.end();
+      child.stdout.destroy();
+      child.stderr.destroy();
+    }
+  }
+
+  /**
    * @param {boolean} graceful ask a persistent daemon to exit through its dispose command
    */
   async function terminate(graceful) {
     if (child === null || exitObserved) {
+      closeTransport();
       return { exitObserved };
     }
     const observed = new Promise((resolve) => {
@@ -186,6 +205,7 @@ export function createWasmtimeBackend(options) {
       child.kill();
     }
     exitObserved = exitObserved || result;
+    closeTransport();
     return { exitObserved };
   }
 
@@ -207,7 +227,7 @@ export function createWasmtimeBackend(options) {
    * @param {(reason: unknown) => void} readyReject
    */
   function handleLine(line, readyResolve, readyReject) {
-    if (line.length > MAX_WASMTIME_PROTOCOL_LINE_BYTES) {
+    if (Buffer.byteLength(line, 'utf8') > MAX_WASMTIME_PROTOCOL_LINE_BYTES) {
       if (runStarted) {
         finishRun({ outcome: 'trap', trapClass: 'protocol' });
       } else {
@@ -302,7 +322,7 @@ export function createWasmtimeBackend(options) {
               return;
             }
             const lineOut = `${JSON.stringify({ type: 'result', id: callId, payload: response })}\n`;
-            if (lineOut.length > MAX_WASMTIME_PROTOCOL_LINE_BYTES) {
+            if (Buffer.byteLength(lineOut, 'utf8') > MAX_WASMTIME_PROTOCOL_LINE_BYTES) {
               finishRun({ outcome: 'trap', trapClass: 'protocol' });
               void terminate(false);
               return;
@@ -402,41 +422,55 @@ export function createWasmtimeBackend(options) {
     config = value;
     const source = decodeGuestSource(value.artifactBytes);
     guestPath = join(tmpdir(), `membrane-kernel-${randomUUID()}.mjs`);
-    writeFileSync(guestPath, source, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
+    try {
+      writeFileSync(guestPath, source, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
 
-    const args = [
-      '--runtime',
-      runtimePath,
-      '--runtime-sha256',
-      WASMTIME_RUNTIME_DIGEST,
-      '--guest',
-      guestPath,
-      '--guest-sha256',
-      value.artifactDigest,
-      '--memory-bytes',
-      String(value.limits.memoryBytes),
-      '--fuel',
-      String(value.limits.fuelPerCall),
-      '--timeout-ms',
-      String(value.limits.callTimeoutMs),
-    ];
-    if (baseline) {
-      args.push('--baseline');
+      const args = [
+        '--runtime',
+        runtimePath,
+        '--runtime-sha256',
+        WASMTIME_RUNTIME_DIGEST,
+        '--guest',
+        guestPath,
+        '--guest-sha256',
+        value.artifactDigest,
+        '--memory-bytes',
+        String(value.limits.memoryBytes),
+        '--fuel',
+        String(value.limits.fuelPerCall),
+        '--timeout-ms',
+        String(value.limits.callTimeoutMs),
+      ];
+      if (baseline) {
+        args.push('--baseline');
+      }
+      if (persistent) {
+        args.push('--persistent');
+      }
+      child = spawn(options.daemonPath, args, {
+        env: {},
+        windowsHide: true,
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+    } catch (error) {
+      // A synchronous write or spawn failure never reaches the ready handshake, so the
+      // temporary guest file must be removed here before the failure propagates.
+      if (guestPath !== null) {
+        try {
+          unlinkSync(guestPath);
+        } catch {
+          // Best-effort local temporary cleanup; the startup failure is propagated.
+        }
+        guestPath = null;
+      }
+      throw error;
     }
-    if (persistent) {
-      args.push('--persistent');
-    }
-    child = spawn(options.daemonPath, args, {
-      env: {},
-      windowsHide: true,
-      stdio: ['pipe', 'pipe', 'pipe'],
-    });
 
     /** @type {((value: KernelBackendReady) => void) | null} */
     let readyResolve = null;
     /** @type {((reason: unknown) => void) | null} */
     let readyReject = null;
-    const lines = createInterface({ input: child.stdout });
+    lines = createInterface({ input: child.stdout });
     lines.on('line', (line) => {
       if (readyResolve !== null && readyReject !== null) {
         handleLine(line, readyResolve, readyReject);
@@ -565,6 +599,7 @@ export function createWasmtimeBackend(options) {
     failPendingInvocations('E_TRAP_DESTROYED');
     finishRun({ outcome: 'trap', trapClass: 'backend' });
     const result = await terminate(persistent && bootComplete);
+    closeTransport();
     if (guestPath !== null) {
       try {
         unlinkSync(guestPath);
