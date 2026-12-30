@@ -392,6 +392,9 @@ export function assertEgressAllowed(urlValue, egressEntries) {
   if (parsed === null || parsed.protocol !== HTTPS_PROTOCOL) {
     throw wireDenial('E_CAP_DENIED', 'net.egress', 'url is not an absolute https URL', urlValue);
   }
+  if (parsed.username !== '' || parsed.password !== '') {
+    throw wireDenial('E_CAP_DENIED', 'net.egress', 'url must not embed user credentials', urlValue);
+  }
   const port = parsed.port === '' ? HTTPS_DEFAULT_PORT : Number(parsed.port);
   if (!Number.isInteger(port) || port < 1 || port > MAX_PORT) {
     throw wireDenial('E_CAP_DENIED', 'net.egress', 'url port is not a numeric port', parsed.port);

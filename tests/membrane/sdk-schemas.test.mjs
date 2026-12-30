@@ -583,6 +583,14 @@ test('assertEgressAllowed matches host:port with the 443 default and denies anyt
     () => assertEgressAllowed('http://api.example.com/x', [EGRESS_HOST]),
     'E_CAP_DENIED',
   );
+  assertWireFail(
+    () => assertEgressAllowed('https://user:pass@api.example.com/x', [EGRESS_HOST]),
+    'E_CAP_DENIED',
+  );
+  assertWireFail(
+    () => assertEgressAllowed('https://user@api.example.com/x', [EGRESS_HOST]),
+    'E_CAP_DENIED',
+  );
   assertWireFail(() => assertEgressAllowed('not-a-url', [EGRESS_HOST]), 'E_CAP_DENIED');
   assertWireFail(() => assertEgressAllowed('https://api.example.com/x', undefined), 'E_CAP_DENIED');
 });
