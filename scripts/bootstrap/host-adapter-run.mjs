@@ -184,10 +184,13 @@ function createRpcClient(child) {
 
 /**
  * @param {RpcChild} child
- * @param {number} graceMs
+ * @param {number} [graceMs]
  * @returns {Promise<ChildShutdownResult>}
  */
-async function stopChild(child, graceMs) {
+// Grace must exceed the Wasmtime backend's internal 3 s daemon-exit wait
+// (backend.mjs terminate()) plus host teardown, or the harness SIGKILLs the host
+// mid-dispose. 10 s matches the shared stopChild in host-adapter-reload-run.mjs.
+async function stopChild(child, graceMs = 10_000) {
   if (child.exitCode !== null || child.signalCode !== null) {
     return { exitCode: child.exitCode, signalCode: child.signalCode, forcedTermination: false };
   }
@@ -278,7 +281,7 @@ async function main() {
     rpc?.close();
     if (child !== null) {
       try {
-        shutdownResult = await stopChild(child, 3000);
+        shutdownResult = await stopChild(child);
       } catch (error) {
         errorMessage ??= error instanceof Error ? error.message : String(error);
       }
