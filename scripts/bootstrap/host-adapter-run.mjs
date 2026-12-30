@@ -23,6 +23,7 @@ import { readExpectedAdapterDigest } from '../../src/bootstrap/adapter-digest.mj
 import { createRunId, readTraceRecords } from '../../src/bootstrap/trace.mjs';
 import { HOST_ADAPTER_IDENTITY } from '../../src/membrane/host/adapter.mjs';
 import { policyPackBackendOptions, selectHostEvidenceBackend } from './host-adapter-backend.mjs';
+import { writeShutdownDiagnostics } from './host-adapter-shutdown-diagnostics.mjs';
 
 const repoRoot = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const rawReportDir = join(repoRoot, 'reports', 'bootstrap', 'raw');
@@ -172,6 +173,9 @@ function createRpcClient(child) {
     close() {
       lines.close();
     },
+    stderrTail() {
+      return stderrChunks.join('');
+    },
   };
 }
 
@@ -299,6 +303,14 @@ async function main() {
     records = readTraceRecords(traceFile);
   } catch (error) {
     errorMessage ??= error instanceof Error ? error.message : String(error);
+  }
+  if (child !== null && shutdownResult.forcedTermination) {
+    writeShutdownDiagnostics({
+      caseId: HOST_ADAPTER_STARTUP_CASE_ID,
+      runId,
+      stderr: rpc?.stderrTail() ?? '',
+      records,
+    });
   }
   const evaluation = evaluateHostAdapterStartup({
     records,
