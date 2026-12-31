@@ -17,7 +17,15 @@
  * and any attempt to read a placeholder/referent through a guest-facing path
  * denies durably with `E_CAP_DENIED` at stage `policy`. No resolver, callback,
  * environment object, or secret store is accepted by this module.
+ *
+ * `containsReflectedSecret` is the response-side half of the same membrane: the
+ * pure check used by both host egress consumers (the Tier 2 mediator and the
+ * kernel harness) to fail closed before an injected secret reflected verbatim in
+ * a response crosses back to the guest. Each consumer owns its failure
+ * semantics; this module owns only the detection.
  */
+
+import { Buffer } from 'node:buffer';
 
 import { deepFreeze } from '../manifest/canonical-json.mjs';
 import { findReservedRequestHeader } from '../reserved-http-headers.mjs';
@@ -452,4 +460,48 @@ export function createPhantomSecretProxy(options) {
   }
 
   return Object.freeze({ evaluateEgressHeaders, assertEgressHeaders, evaluateSecretReferenceRead });
+}
+
+/**
+ * Detect an injected secret reflected verbatim in a response: in a response
+ * header name or value (case-insensitively), or in the literal response-body
+ * bytes (UTF-8 or latin1, byte-wise; Node's latin1 wire representation of header
+ * values is checked alongside UTF-8 so a non-ASCII value reflected into a body
+ * is caught either way). An empty `secrets` list always returns false. Pure
+ * comparison only: no resolver, IO, or allocation of host state is involved.
+ *
+ * @param {Record<string, string>} headers response headers with string values
+ * @param {Uint8Array} body raw response-body bytes
+ * @param {string[]} secrets injected secret values resolved for this send
+ * @returns {boolean} true when a secret is reflected
+ */
+export function containsReflectedSecret(headers, body, secrets) {
+  if (secrets.length === 0) {
+    return false;
+  }
+  const utf8Secrets = secrets.map((secret) => Buffer.from(secret, 'utf8'));
+  const latin1Secrets = secrets.map((secret) => Buffer.from(secret, 'latin1'));
+  const loweredSecrets = secrets.map((secret) => secret.toLowerCase());
+  const bodyBuffer = Buffer.from(body.buffer, body.byteOffset, body.byteLength);
+  // Node lowercases incoming header names, so compare names and values
+  // case-insensitively: a mixed-case reflection of a secret in a header name or
+  // value must not pass.
+  for (const [name, value] of Object.entries(headers)) {
+    const loweredName = name.toLowerCase();
+    const loweredValue = value.toLowerCase();
+    for (let index = 0; index < secrets.length; index += 1) {
+      if (
+        loweredName.includes(loweredSecrets[index]) ||
+        loweredValue.includes(loweredSecrets[index])
+      ) {
+        return true;
+      }
+    }
+  }
+  for (let index = 0; index < secrets.length; index += 1) {
+    if (bodyBuffer.includes(utf8Secrets[index]) || bodyBuffer.includes(latin1Secrets[index])) {
+      return true;
+    }
+  }
+  return false;
 }

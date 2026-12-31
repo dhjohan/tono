@@ -6,6 +6,14 @@
  * launch it re-reads the actual relative import closure, requires an exact path match, and
  * verifies every file digest plus the manifest's canonical bundle digest.
  *
+ * Module discovery is literal-only: static `import`/`export from`, one-literal-string
+ * `import(...)`, and the `new URL('literal', import.meta.url)` asset idiom. A `new URL`
+ * whose first argument is not a string literal (and whose base is not `import.meta.url`)
+ * is not a module reference and is admitted — HTTP and filesystem URL parsing legitimately
+ * occurs inside the closure (ADR 0008). A non-literal first argument with an
+ * `import.meta.url` base, a string literal outside the complete asset idiom, `require`,
+ * and `createRequire` all fail closed.
+ *
  * This is a file-integrity boundary, not a hermetic distribution or TOCTOU proof. Package
  * dependencies remain pinned by the lockfile and runtime digests.
  */
@@ -323,21 +331,93 @@ function relativeImportSpecifiers(source) {
     }
 
     if (token.value === 'new' && isIdentifier(at(index + 1), 'URL')) {
-      const specifier = at(index + 3);
-      const exact =
-        isPunct(at(index + 2), '(') &&
-        specifier?.type === 'string' &&
-        isPunct(at(index + 4), ',') &&
-        isIdentifier(at(index + 5), 'import') &&
-        isPunct(at(index + 6), '.') &&
-        isIdentifier(at(index + 7), 'meta') &&
-        isPunct(at(index + 8), '.') &&
-        isIdentifier(at(index + 9), 'url') &&
-        isPunct(at(index + 10), ')');
-      if (!exact || specifier === undefined) {
+      // ADR 0008: the adapter closure legitimately parses runtime URLs (the
+      // guest-initiated net.fetch mediation chain), and `new URL` is not a
+      // module reference. The asset discipline is unchanged: a string-literal
+      // first argument must still be the complete `new URL('literal',
+      // import.meta.url)` module-asset idiom, and a non-literal first argument
+      // paired with an import.meta.url base still fails closed. Only a
+      // `new URL` whose first argument is not a string literal (and whose base
+      // is not import.meta.url) is admitted; it cannot statically name a
+      // module. The import() and require scans remain the module-discovery
+      // boundary in both cases.
+      if (!isPunct(at(index + 2), '(')) {
+        unsupportedModuleLoading('new URL with a parenthesized argument list');
+      }
+      // Split the argument list at top-level commas, tracking every nesting
+      // frame (parentheses, brackets, braces, and template interpolations), so
+      // a comma inside an object, array, regex, string, or template chunk can
+      // never impersonate an argument boundary.
+      /** @type {import('../membrane/audit/js-scan.mjs').ScanToken[][]} */
+      const urlArgs = [[]];
+      let urlDepth = 1;
+      let urlCursor = index + 3;
+      for (; urlCursor < tokens.length; urlCursor += 1) {
+        const argumentToken = tokens[urlCursor];
+        const opens =
+          isPunct(argumentToken, '(') ||
+          isPunct(argumentToken, '[') ||
+          isPunct(argumentToken, '{') ||
+          isPunct(argumentToken, '${');
+        const closes =
+          isPunct(argumentToken, ')') || isPunct(argumentToken, ']') || isPunct(argumentToken, '}');
+        if (opens) {
+          urlDepth += 1;
+          urlArgs[urlArgs.length - 1].push(argumentToken);
+          continue;
+        }
+        if (closes) {
+          urlDepth -= 1;
+          if (urlDepth === 0) {
+            break;
+          }
+          urlArgs[urlArgs.length - 1].push(argumentToken);
+          continue;
+        }
+        if (isPunct(argumentToken, ',') && urlDepth === 1) {
+          urlArgs.push([]);
+          continue;
+        }
+        urlArgs[urlArgs.length - 1].push(argumentToken);
+      }
+      if (urlDepth !== 0) {
+        unsupportedModuleLoading('complete new URL expression');
+      }
+      /**
+       * @param {import('../membrane/audit/js-scan.mjs').ScanToken[]} arg
+       * @returns {boolean}
+       */
+      const isImportMetaUrlArg = (arg) =>
+        arg.length === 5 &&
+        isIdentifier(arg[0], 'import') &&
+        isPunct(arg[1], '.') &&
+        isIdentifier(arg[2], 'meta') &&
+        isPunct(arg[3], '.') &&
+        isIdentifier(arg[4], 'url');
+      const firstArg = /** @type {import('../membrane/audit/js-scan.mjs').ScanToken[]} */ (
+        urlArgs[0]
+      );
+      const secondArg = urlArgs[1];
+      const firstIsStringLiteral = firstArg.length === 1 && firstArg[0]?.type === 'string';
+      if (firstIsStringLiteral) {
+        // A string-literal first argument keeps the exact asset rule: only the
+        // complete `new URL('literal', import.meta.url)` module-asset idiom is
+        // supported, and only its specifier enters the closure.
+        if (urlArgs.length !== 2 || secondArg === undefined || !isImportMetaUrlArg(secondArg)) {
+          unsupportedModuleLoading('new URL with a literal specifier and import.meta.url');
+        }
+        addSpecifier(firstArg[0]);
+        continue;
+      }
+      // A `new URL` whose first argument is not a string literal cannot
+      // statically name a module asset. A non-literal first argument with an
+      // import.meta.url base still fails closed.
+      if (urlArgs.length === 2 && secondArg !== undefined && isImportMetaUrlArg(secondArg)) {
         unsupportedModuleLoading('new URL with a literal specifier and import.meta.url');
       }
-      addSpecifier(specifier);
+      // Otherwise it is HTTP/asset parsing, not a module reference; no
+      // specifier enters the closure.
+      continue;
     }
   }
   return [...specifiers];

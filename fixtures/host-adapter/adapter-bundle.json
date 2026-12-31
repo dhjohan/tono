@@ -4,7 +4,7 @@
   "files": [
     {
       "path": "src/bootstrap/adapter-bundle.mjs",
-      "sha256": "141b1a3c4c29e6753c1d6ed1b2cf42195a5774c31546c04304eff491a35c4a14"
+      "sha256": "7319adf7ad0b38f9ebcae3c97beff7d696156e8353111c969d4b2807bddfec98"
     },
     {
       "path": "src/bootstrap/trace.mjs",
@@ -55,16 +55,20 @@
       "sha256": "9b9daa5193c39367a3a913230afe9e4150928452ca01641bf48d965501eaf4c7"
     },
     {
+      "path": "src/membrane/ip-address.mjs",
+      "sha256": "9803ccd1b796850eb33ee5e10337a6191582e3e15baaea324bc020e64fdf3b43"
+    },
+    {
       "path": "src/membrane/json/strict-json.mjs",
       "sha256": "315e3d22123de20bcff7d6abdad94cc1472b40bea528314da30e10067499d99f"
     },
     {
       "path": "src/membrane/kernel/diagnostics.mjs",
-      "sha256": "a16c3380ef9826adf76752bd45864f337cd07c616bf1ca0fbee045acb74e17d6"
+      "sha256": "491de8a75f69ba8839385634becfaa11611ef850713413d763a2190455a72a16"
     },
     {
       "path": "src/membrane/kernel/envelope.mjs",
-      "sha256": "f2ecd1ec1a53764e1234331fd2c723e1a2d221fbc0ed96e54b855f164e4dc40a"
+      "sha256": "a6b339a19a0f3bb60c2613ca85d1983ab38ee6c392f91793818760f3b999054b"
     },
     {
       "path": "src/membrane/kernel/evidence.mjs",
@@ -84,7 +88,7 @@
     },
     {
       "path": "src/membrane/kernel/supervisor.mjs",
-      "sha256": "67de7d10b35aecc15f05c3234dae3e545a64a73663483a860c69c9b54b531ecf"
+      "sha256": "bba749b3bf1d8802ac7080270bd37016713187fa5db6982fed347124cde51a1c"
     },
     {
       "path": "src/membrane/kernel/wasmtime/backend.mjs",
@@ -119,8 +123,16 @@
       "sha256": "b395f3b8868ebbc64b4e05bb6d103fdc26808342288aeea8c098e9af2389667e"
     },
     {
+      "path": "src/membrane/policy/egress-firewall.mjs",
+      "sha256": "9eabafd52be85c15f58db4ec6303927f673ed26c7f6140a8b9fb1b7a69fa8d81"
+    },
+    {
       "path": "src/membrane/policy/group-evaluation.mjs",
       "sha256": "2cbf5981191971e1624fd3bc89e4a375d6a412243de24b3ca0d6448dfc719e3e"
+    },
+    {
+      "path": "src/membrane/policy/phantom-secret-proxy.mjs",
+      "sha256": "56ff7323265d681dfd9b9b63f9bbb1671f7e0319736471010204769717d31eca"
     },
     {
       "path": "src/membrane/policy/tool-namespace.mjs",
@@ -143,6 +155,10 @@
       "sha256": "6690f8aa6f587baa00730d1987d5b06e22e49f886850ac1ee485c9273911e432"
     },
     {
+      "path": "src/membrane/reserved-http-headers.mjs",
+      "sha256": "cfff799b4066ab8136244c3cd477d1c1265b13470d0f8286bf6c04f49a75d898"
+    },
+    {
       "path": "src/membrane/rpc/sanitize-diagnostic.mjs",
       "sha256": "074788e2bf489502efc39945d2ac05ec8c50788a33decc055be3b04f91e26226"
     },
@@ -161,6 +177,10 @@
     {
       "path": "src/membrane/sdk/errors.mjs",
       "sha256": "e9ea989bd97ba7b4219c3959538f0d00e8030c3840d4b2d23c179a74be407db2"
+    },
+    {
+      "path": "src/membrane/sdk/fetch-proxy.mjs",
+      "sha256": "d77d854bbd6a1b648e5e9a194ade89a7f4d40c591035d915fab1f04969abee85"
     },
     {
       "path": "src/membrane/sdk/json-payload.mjs",

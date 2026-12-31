@@ -13,6 +13,24 @@ import { kernelFail } from '../schema-error.mjs';
 /** Maximum guest request or host response payload, in UTF-8 bytes. */
 export const MAX_KERNEL_PAYLOAD_BYTES = 65_536;
 
+/**
+ * Bytes reserved inside the kernel envelope budget for a validated `net.fetch`
+ * response frame's envelope overhead and its `status`/`headers`/`decisionId` fields.
+ * The fetch body budget is derived from the frozen envelope bound so the schema
+ * layer and the harness can never promise a payload the envelope cannot carry
+ * (ADR 0008 decision 2); it is a deduction, never an inflation.
+ */
+export const NET_FETCH_FRAME_OVERHEAD_BYTES = 2_048;
+
+/**
+ * Maximum `net.fetch` request or response body, in UTF-8 bytes: the kernel envelope
+ * budget minus the validated frame overhead. Shared by the SDK schema layer, the
+ * Tier 2 mediator's response ceiling, and the kernel supervisor so every layer
+ * rejects an oversized body before the next layer would see it (ADR 0008 decision 2).
+ */
+export const MAX_KERNEL_FETCH_BODY_BYTES =
+  MAX_KERNEL_PAYLOAD_BYTES - NET_FETCH_FRAME_OVERHEAD_BYTES;
+
 /** The local diagnostic stage for kernel harness failures. */
 export const KERNEL_STAGE = 'kernel';
 
