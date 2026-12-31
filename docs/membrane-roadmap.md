@@ -474,6 +474,8 @@ Status (2026-12-29): the fixture-scoped Tier 0/1 quarantine admission case `PI-H
 
 Status (2026-12-31): the fixture-scoped raw-diagnostic sanitization case `PI-HOST-ADAPTER-ENV-DIAG` (host-adapter scope of `MI-ENV-002`; hostile-error-frame guest whose raw diagnostic the host must discard in favor of the exact bounded `E_CAP_DENIED` fixed text) passes on the retained targets and both backends (implementation head `4ecceef5b42056ebbb54dd3596e0ddf1d81dd050`; evidence recorded in `docs/host-adapter-spec.md` §15/§16 and `docs/bootstrap-verification-contract.md`). Network (`MI-NET-001`/`MI-NET-002`) and general guest cleanup remain `not-run`.
 
+Status (2026-12-31): ADR 0008 freezes the guest-initiated network capability contract (`net.fetch`) before any wiring work: the fifth closed guest-to-host `membrane.kernel.v1` envelope method (the frozen `membrane.v1` wire surface is unchanged), fail-closed rejection of oversized bodies against one shared kernel-envelope-derived budget (no clamping; the SDK and Tier 2 ceilings are lowered to the shared budget), the host egress firewall as the only enforcement point (two-phase target/resolution authorization, pinned connection, false-only `allowPrivateIps`, per-hop redirect re-authorization), and journaled-before-effect decisions. `MI-NET-001`/`MI-NET-002` and general guest cleanup remain `not-run` until the runtime and evidence slices land.
+
 Status (2026-12-26): ADR 0006 freezes the hooks/UI mediation boundary before any wiring
 work: a closed host-owned hook mapping (`session_end` maps to pi `session_shutdown`;
 `install`/`unload` have no pi equivalent and are denied fail-closed), observe-only

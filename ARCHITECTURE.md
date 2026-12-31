@@ -121,7 +121,7 @@ JSON schemas (see §6). Reports and scratch state are local and gitignored.
 │   ├── trace-quarantine-cli-spec.md # Phase G trace/quarantine CLI contract
 │   ├── pi-launch-policy.md / pi-canary-harness.md / dsh-protected-profile.md
 │   ├── host-entry-point-analysis.md / host-extension-discovery-map.md
-│   └── adr/                       # ADR 0001–0007 (architecture decisions)
+│   └── adr/                       # ADR 0001–0008 (architecture decisions)
 ├── src/
 │   ├── bootstrap/                 # Launch-wrapper identity, digest, trace, evidence primitives
 │   └── membrane/
