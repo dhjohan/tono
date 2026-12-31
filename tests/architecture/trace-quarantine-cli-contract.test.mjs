@@ -144,7 +144,7 @@ test('trace/quarantine contract records implementation and evidence status hones
   );
   assert.match(tier2Adr, /their minimal contracts are now frozen in ADR 0007/);
   assert.match(architecture, /trace-quarantine-cli-spec\.md/);
-  assert.match(architecture, /ADR 0001–0007/);
+  assert.match(architecture, /ADR 0001–0008/);
   assert.match(architecture, /0007-trace-and-quarantine-cli\.md/);
   assert.match(architecture, /membrane -- trace --schema/);
   assert.match(agents, /membrane -- trace --schema/);
