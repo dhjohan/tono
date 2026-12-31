@@ -108,6 +108,66 @@ test('adapter closure discovery accepts literal dynamic imports and rejects unsu
   }
 });
 
+test('adapter closure discovery admits runtime URL parsing but never a computed module asset', () => {
+  const root = mkdtempSync(join(tmpdir(), 'tono-adapter-url-'));
+  try {
+    mkdirSync(join(root, 'nested'), { recursive: true });
+    const entryPath = join(root, 'entry.mjs');
+    const payloadPath = join(root, 'nested', 'payload.mjs');
+    writeFileSync(payloadPath, 'export const payload = 1;\n', 'utf8');
+
+    // Runtime URL parsing (no module reference): accepted, payload not required.
+    writeFileSync(
+      entryPath,
+      'const base = globalThis.location ?? "https://example.com/";\nexport const parsed = new URL(base, "https://example.com/");\n',
+      'utf8',
+    );
+    assert.deepEqual(discoverAdapterClosure(entryPath), [entryPath]);
+    writeFileSync(
+      entryPath,
+      'const target = globalThis.location ?? "https://example.com/x";\nexport const parsed = new URL(target);\n',
+      'utf8',
+    );
+    assert.deepEqual(discoverAdapterClosure(entryPath), [entryPath]);
+    writeFileSync(
+      entryPath,
+      'export const parsed = new URL(`https://example.com/${1 + 1}`, "https://example.com/");\n',
+      'utf8',
+    );
+    assert.deepEqual(discoverAdapterClosure(entryPath), [entryPath]);
+
+    // The complete asset idiom still discovers the asset module.
+    writeFileSync(
+      entryPath,
+      "export const asset = new URL('./nested/payload.mjs', import.meta.url);\n",
+      'utf8',
+    );
+    assert.deepEqual(discoverAdapterClosure(entryPath).sort(), [entryPath, payloadPath].sort());
+
+    for (const source of [
+      // A computed asset path cannot be discovered; it must fail closed.
+      'const base = "./nested/payload.mjs";\nexport const asset = new URL(base, import.meta.url);\n',
+      // A template asset path with the import.meta.url base still fails closed.
+      'export const asset = new URL(`./nested/${"payload"}.mjs`, import.meta.url);\n',
+      // A literal asset path without the import.meta.url base is rejected.
+      "export const asset = new URL('./nested/payload.mjs');\n",
+      // A literal asset path with a computed base is rejected.
+      'const base = import.meta.url;\nexport const asset = new URL("./nested/payload.mjs", base);\n',
+      // A template with a comma inside the interpolation still fails closed.
+      'export const asset = new URL(`./nested/${["pay", "load"].join("")}.mjs`, import.meta.url);\n',
+    ]) {
+      writeFileSync(entryPath, source, 'utf8');
+      assert.throws(
+        () => discoverAdapterClosure(entryPath),
+        (error) => error instanceof SchemaError && error.stage === 'manifest',
+        source,
+      );
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('a manifest that omits a closure module fails closed', () => {
   const manifest = JSON.parse(readFileSync(MANIFEST_PATH, 'utf8'));
   const reduced = {

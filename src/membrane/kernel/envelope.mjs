@@ -19,12 +19,17 @@ import { MAX_KERNEL_PAYLOAD_BYTES } from './diagnostics.mjs';
 /** The kernel-harness frame version. */
 export const KERNEL_FRAME_VERSION = 'membrane.kernel.v1';
 
-/** The closed guest-to-host methods implemented by the kernel harness. */
+/**
+ * The closed guest-to-host methods implemented by the kernel harness. `net.fetch`
+ * (ADR 0008 decision 1) is a harness detail like every method here, not a
+ * `membrane.v1` wire method: the frozen `RPC_METHODS` surface is unchanged.
+ */
 export const KERNEL_METHODS = Object.freeze([
   'capability.request',
   'tool.register',
   'event.subscribe',
   'ui.commit_frame',
+  'net.fetch',
 ]);
 
 /**
@@ -47,7 +52,7 @@ const MAX_ERROR_MESSAGE_LENGTH = 256;
 /**
  * @typedef {Object} KernelRequest
  * @property {'membrane.kernel.v1'} frame
- * @property {'capability.request' | 'tool.register' | 'event.subscribe' | 'ui.commit_frame'} method
+ * @property {'capability.request' | 'tool.register' | 'event.subscribe' | 'ui.commit_frame' | 'net.fetch'} method
  * @property {Record<string, unknown>} params
  */
 

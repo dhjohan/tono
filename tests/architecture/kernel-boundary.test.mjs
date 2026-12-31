@@ -46,6 +46,10 @@ const ALLOWED_IMPORT_PREFIXES = [
   '../policy/',
   '../../schema-error.mjs',
   '../schema-error.mjs',
+  // The shared header-name grammar used by the response sanitiser; the frozen
+  // vocabulary every fetch layer must agree on.
+  '../secret-reference.mjs',
+  '../sdk/fetch-proxy.mjs',
   '../sdk/json-payload.mjs',
   '../sdk/tool-register.mjs',
   // The frozen closed UI slot vocabulary shared with the SDK schema layer; the

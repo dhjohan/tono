@@ -16,6 +16,7 @@ import { deepFreeze } from '../manifest/canonical-json.mjs';
 import { sdkFail } from '../schema-error.mjs';
 import { SECRET_HEADER_NAME_PATTERN } from '../secret-reference.mjs';
 import { wireDenial } from './errors.mjs';
+import { MAX_KERNEL_FETCH_BODY_BYTES } from '../kernel/diagnostics.mjs';
 import {
   isPlainObject,
   cloneSdkJsonValue,
@@ -52,8 +53,12 @@ const CANONICAL_PORT_PATTERN = /^[1-9][0-9]{0,4}$/;
 const MAX_PORT = 65535;
 const MAX_HEADER_NAME_LENGTH = 64;
 const MAX_HEADER_VALUE_LENGTH = 4096;
-const MAX_REQUEST_BODY_LENGTH = 65536;
-const MAX_RESPONSE_BODY_LENGTH = 1048576;
+// ADR 0008 decision 2: one shared fetch body budget derived from the frozen
+// kernel envelope bound (65536 minus the validated frame overhead), so the
+// schema layer never accepts a payload the kernel harness would reject. The
+// former 65536 request / 1048576 response ceilings are tightened, never raised.
+const MAX_REQUEST_BODY_LENGTH = MAX_KERNEL_FETCH_BODY_BYTES;
+const MAX_RESPONSE_BODY_LENGTH = MAX_KERNEL_FETCH_BODY_BYTES;
 const MAX_TIMEOUT_MS = 60000;
 
 /**

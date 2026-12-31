@@ -111,6 +111,18 @@ Batch rules:
 
 ## 4. Fetch proxy (host-provided `fetch` tool invoked via `tool.call`; no method added)
 
+> Reconciliation note (ADR 0008, decisions 1 and 2): over the kernel harness, guest-initiated
+> fetch is the `net.fetch` envelope method — a harness detail, not a `membrane.v1` wire
+> method — whose params are this same fetch request schema and whose enforcement point is the
+> host egress firewall (the pure `assertEgressAllowed` match described here is a pre-check
+> only, never an enforcement point). Over a `membrane.v1` host it remains the host-provided
+> `fetch` tool via `tool.call` described in this section. The frozen `RPC_METHODS` surface is
+> unchanged. The kernel-mediated method allowlist is `GET`, `HEAD`, `POST`; the six-method
+> vocabulary below is the `membrane.v1`-side model. Body bounds are the shared kernel-envelope
+> budget: `MAX_KERNEL_FETCH_BODY_BYTES` = 63488 UTF-8 bytes (the frozen 65536-byte
+> `MAX_KERNEL_PAYLOAD_BYTES` minus the validated frame overhead), for the request body and the
+> response body alike.
+
 The guest never opens a socket. It calls the host-provided `fetch` builtin through the frozen
 `tool.call` method with the request payload below as `params`; the host validates the payload
 against the approved `net.egress` allowlist and performs the connection in a later phase.
@@ -124,10 +136,10 @@ Request payload fields:
 | `url`       | Absolute `https://` URL; host must match an approved `net.egress` entry's DNS host and port exactly; IP literals and private ranges are denied (`allowPrivateIps` is always `false` in `membrane.v1`) |
 | `method`    | Closed enum `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD`                                                                                                                                           |
 | `headers`   | Record of `name` -> bounded string; header names `^[A-Za-z0-9-]{1,64}$`; the host injects `secrets.proxyHeaders` at the egress boundary, never into the guest                                         |
-| `body`      | Optional string, bounded by 65536 bytes                                                                                                                                                               |
+| `body`      | Optional string, bounded by the shared `net.fetch` budget (63488 UTF-8 bytes; ADR 0008 decision 2)                                                                                                    |
 | `timeoutMs` | Integer 1..60000, must be <= manifest `limits.callTimeoutMs`                                                                                                                                          |
 
-Response payload (host->guest): `{ "status": 100..599, "headers": {...allowlisted...}, "body": string <= 1 MiB, "decisionId": string }`.
+Response payload (host->guest): `{ "status": 100..599, "headers": {...allowlisted...}, "body": string <= 63488 bytes (shared `net.fetch` budget; ADR 0008 decision 2), "decisionId": string }`.
 
 ## 5. Virtual filesystem (payload schema; no disk IO in this phase)
 

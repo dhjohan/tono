@@ -36,7 +36,11 @@ import { lookup as dnsLookup } from 'node:dns/promises';
 import { request as httpsRequest } from 'node:https';
 
 import { createEgressFirewall } from '../policy/egress-firewall.mjs';
-import { createPhantomSecretProxy } from '../policy/phantom-secret-proxy.mjs';
+import {
+  createPhantomSecretProxy,
+  containsReflectedSecret,
+} from '../policy/phantom-secret-proxy.mjs';
+import { MAX_KERNEL_FETCH_BODY_BYTES } from '../kernel/diagnostics.mjs';
 import { deepFreeze } from '../manifest/canonical-json.mjs';
 import { findReservedRequestHeader, isReservedRequestHeader } from '../reserved-http-headers.mjs';
 import { policyFail } from '../schema-error.mjs';
@@ -86,6 +90,10 @@ import { wireDenial } from '../sdk/errors.mjs';
 const REQUEST_KEYS = new Set(['target', 'method', 'path', 'headers', 'body']);
 const ALLOWED_METHODS = new Set(['GET', 'HEAD', 'POST']);
 
+// The response secret-reflection check is owned by the phantom secret proxy
+// module (`containsReflectedSecret`); this consumer owns only its failure
+// semantics: a reflection is a host-local failure, never a guest-visible error
+// and never a passed response.
 /**
  * Detect C0 controls and DEL without a control-character regular expression,
  * which the lint configuration forbids.
@@ -104,8 +112,12 @@ function hasControlCharacters(text) {
 }
 const DEFAULT_TIMEOUT_MS = 10000;
 const MAX_TIMEOUT_MS = 60000;
-const DEFAULT_MAX_RESPONSE_BYTES = 65536;
-const MAX_RESPONSE_BYTES = 1048576;
+// ADR 0008 decision 2: one shared fetch body budget derived from the frozen
+// kernel envelope bound; every layer rejects an oversized body before the next
+// layer would see it. Tightening only — the former 65536 default and 1 MiB
+// option ceiling are aligned to the shared budget.
+const DEFAULT_MAX_RESPONSE_BYTES = MAX_KERNEL_FETCH_BODY_BYTES;
+const MAX_RESPONSE_BYTES = MAX_KERNEL_FETCH_BODY_BYTES;
 const MAX_REQUEST_BODY_BYTES = 65536;
 const MAX_SECRET_LENGTH = 4096;
 
@@ -347,56 +359,6 @@ function totalDeadlineFailure() {
 function throwIfDeadlineExceeded(signal) {
   if (signal.aborted) {
     throw totalDeadlineFailure();
-  }
-}
-
-/**
- * Fail closed when any resolved secret appears literally in response metadata
- * or body bytes. Body matching is byte-oriented rather than UTF-8 decoding, so
- * a match survives arbitrary binary prefixes and chunk boundaries. No response
- * content is included in the error.
- *
- * @param {Record<string, string>} headers
- * @param {Uint8Array} body
- * @param {string[]} secrets
- */
-function assertNoReflectedSecrets(headers, body, secrets) {
-  if (secrets.length === 0) {
-    return;
-  }
-  const utf8Secrets = secrets.map((secret) => Buffer.from(secret, 'utf8'));
-  // Header values use Node's latin1 wire representation; checking that literal
-  // form as well as UTF-8 also covers a non-ASCII value reflected into a body.
-  const latin1Secrets = secrets.map((secret) => Buffer.from(secret, 'latin1'));
-  const loweredSecrets = secrets.map((secret) => secret.toLowerCase());
-  const bodyBuffer = Buffer.from(body.buffer, body.byteOffset, body.byteLength);
-  // Node lowercases incoming header names, so compare names and values
-  // case-insensitively: a mixed-case reflection of a secret in a header name or
-  // value must not pass.
-  for (const [name, value] of Object.entries(headers)) {
-    const loweredName = name.toLowerCase();
-    const loweredValue = value.toLowerCase();
-    for (let index = 0; index < secrets.length; index += 1) {
-      if (
-        loweredName.includes(loweredSecrets[index]) ||
-        loweredValue.includes(loweredSecrets[index])
-      ) {
-        throw policyFail(
-          'tier2 egress response',
-          'must not return injected secret material to the guest',
-          'protected response',
-        );
-      }
-    }
-  }
-  for (let index = 0; index < secrets.length; index += 1) {
-    if (bodyBuffer.includes(utf8Secrets[index]) || bodyBuffer.includes(latin1Secrets[index])) {
-      throw policyFail(
-        'tier2 egress response',
-        'must not return injected secret material to the guest',
-        'protected response',
-      );
-    }
   }
 }
 
@@ -684,11 +646,22 @@ export function createTier2EgressMediator(options) {
     }
 
     // 5. A reflecting origin must never become a secret exfiltration path.
-    assertNoReflectedSecrets(
-      /** @type {Record<string, string>} */ (responseHeaders),
-      response.body,
-      resolvedSecrets,
-    );
+    // Body matching is byte-oriented rather than UTF-8 decoding, so a match
+    // survives arbitrary binary prefixes and chunk boundaries. No response
+    // content is included in the error.
+    if (
+      containsReflectedSecret(
+        /** @type {Record<string, string>} */ (responseHeaders),
+        response.body,
+        resolvedSecrets,
+      )
+    ) {
+      throw policyFail(
+        'tier2 egress response',
+        'must not return injected secret material to the guest',
+        'protected response',
+      );
+    }
 
     return /** @type {Tier2EgressResult} */ (
       deepFreeze({

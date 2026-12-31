@@ -12,8 +12,10 @@
  * claim.
  */
 
+import { Buffer } from 'node:buffer';
 import { createHash, randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
+import { TextDecoder } from 'node:util';
 
 import { deepFreeze } from '../manifest/canonical-json.mjs';
 import { kernelFail, sdkFail, SchemaError } from '../schema-error.mjs';
@@ -26,9 +28,16 @@ import {
   validatePolicyDecision,
 } from '../policy/decision.mjs';
 import { deriveApprovedScopes } from '../policy/group-evaluation.mjs';
+import { createEgressFirewall } from '../policy/egress-firewall.mjs';
+import {
+  createPhantomSecretProxy,
+  containsReflectedSecret,
+} from '../policy/phantom-secret-proxy.mjs';
 import { evaluateRegistrationBatchAllowed } from '../policy/tool-namespace.mjs';
 import { createUiFrameGuard } from '../policy/ui-frame-guard.mjs';
-import { isPlainObject, readSdkPayloadObject } from '../sdk/json-payload.mjs';
+import { SECRET_HEADER_NAME_PATTERN } from '../secret-reference.mjs';
+import { isPlainObject, readSdkPayloadObject, utf8ByteLength } from '../sdk/json-payload.mjs';
+import { validateFetchRequest, validateFetchResponse } from '../sdk/fetch-proxy.mjs';
 import { TOOL_NAME_PATTERN } from '../sdk/tool-register.mjs';
 import { UI_SLOTS } from '../sdk/ui-frame.mjs';
 import {
@@ -42,6 +51,8 @@ import {
 import { createKernelTrace } from './evidence.mjs';
 import {
   KERNEL_BACKENDS,
+  MAX_KERNEL_PAYLOAD_BYTES,
+  MAX_KERNEL_FETCH_BODY_BYTES,
   readKernelBackend,
   readKernelDigest,
   readKernelInteger,
@@ -109,6 +120,19 @@ import {
  * @property {string} [code]
  * @property {string} [message]
  * @property {string | null} [decisionId]
+ * @typedef {Object} NetTransportRequest the one pinned send of a mediated `net.fetch`
+ * @property {string} pinnedAddress already-authorized IP literal to connect to
+ * @property {number} port approved port
+ * @property {string} host approved DNS host (Host header / SNI identity)
+ * @property {string} method mediated method (`GET`, `HEAD`, or `POST`)
+ * @property {string} path absolute path with query, single line, no spaces
+ * @property {Record<string, string>} headers wire headers including resolved secrets
+ * @property {string | null} body request body or null (absent for `GET`/`HEAD`)
+ * @property {AbortSignal} [signal] total-deadline cancellation
+ * @typedef {Object} NetTransportResponse the one pinned response the host returns
+ * @property {number} statusCode response status 100..599
+ * @property {Record<string, string>} headers response headers with string values
+ * @property {Uint8Array} body raw response-body bytes
  * @typedef {Object} KernelEventPublish
  * @property {boolean} ok
  * @property {unknown} [result]
@@ -169,6 +193,17 @@ const UI_SLOT_SET = new Set(UI_SLOTS);
 const BRIDGEABLE_HOOKS = new Set(['session_start', 'session_end', 'tool_call', 'tool_result']);
 const EVENT_SUBSCRIBE_PARAM_KEYS = new Set(['hook', 'pluginId', 'instanceEpoch']);
 
+/** ADR 0008 decision 1: the mediated method allowlist. Other methods durably deny. */
+const NET_FETCH_MEDIATED_METHODS = new Set(['GET', 'HEAD', 'POST']);
+/** ADR 0008 decision 3: at most one re-authorized redirect hop per guest request. */
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const NET_FETCH_SCOPE = 'net.fetch';
+const MAX_FETCH_PATH_LENGTH = 2048;
+const MAX_REDIRECT_LOCATION_LENGTH = 2048;
+/** Injected secret values and response header values share one single-line bound (tier2 parity). */
+const MAX_SECRET_LENGTH = 4096;
+const MAX_RESPONSE_HEADER_VALUE_BYTES = 4096;
+
 /**
  * @typedef {Object} KernelSupervisorOptions
  * @property {KernelIdentity} identity
@@ -185,6 +220,18 @@ const EVENT_SUBSCRIBE_PARAM_KEYS = new Set(['hook', 'pluginId', 'instanceEpoch']
  * @property {(frame: Readonly<Record<string, unknown>>) => void} [onUiCommitRender]
  *   host-owned render sink invoked with a committed, validated frame before it is
  *   surfaced to the adapter; the adapter maps it to text-safe pi sinks only.
+ * @property {(host: string) => Promise<string[]>} [netResolver] host-injected DNS
+ *   resolver for the ADR 0008 mediation chain; every candidate must be a safe
+ *   well-formed address or the whole target denies. Absent resolver: every
+ *   `net.fetch` is denied with a journaled `E_CAP_DENIED` — never sent.
+ * @property {(secretRef: string) => string} [resolveSecret] host-injected secret
+ *   resolver; resolved material is scoped to the one send, never reaches the
+ *   guest, the journal, or any trace record. Absent for a plan that injects
+ *   headers: the send denies with a journaled `E_CAP_DENIED`.
+ * @property {(request: NetTransportRequest) => Promise<NetTransportResponse>} [netTransport]
+ *   host-injected single pinned sender; connects only to the already-authorized
+ *   address, never re-resolves. Absent transport: every `net.fetch` is denied
+ *   with a journaled `E_CAP_DENIED` — never sent.
  */
 
 class DeadlineExceeded extends Error {
@@ -443,6 +490,44 @@ export function createKernelSupervisor(options) {
   /** @type {((frame: Readonly<Record<string, unknown>>) => void) | null} */
   const onUiCommitRender =
     typeof options.onUiCommitRender === 'function' ? options.onUiCommitRender : null;
+
+  // ADR 0008 decision 3: the guest-initiated net.fetch mediation chain. The
+  // supervisor performs no network IO itself — the host injects the resolver,
+  // the secret resolver, and the pinned transport. The chain exists only when
+  // the manifest and lock approve the `net` capability group (an absent or
+  // empty `net.egress` derives no scope, so no key exists); without the group
+  // every net.fetch fails closed with a journaled E_CAP_DENIED before any
+  // envelope work. `deriveApprovedScopes` above already rejected
+  // `allowPrivateIps: true` at stage policy, so the firewall is built with the
+  // false-only default and no grant path exists.
+  const netEgress = Array.isArray(approvedScopes['net.egress']) ? approvedScopes['net.egress'] : [];
+  const netFirewall =
+    netEgress.length > 0
+      ? createEgressFirewall({
+          pluginId: identity.pluginId,
+          instanceEpoch: identity.instanceEpoch,
+          egress: /** @type {string[]} */ (netEgress),
+        })
+      : null;
+  const secretsCapabilities = isRecord(options.manifestCapabilities.secrets)
+    ? options.manifestCapabilities.secrets
+    : null;
+  const proxyHeaderRules = Array.isArray(secretsCapabilities?.proxyHeaders)
+    ? secretsCapabilities.proxyHeaders
+    : [];
+  // Constructed only when the net group is approved: a manifest without the
+  // capability gains no new failure modes, and a malformed secrets group fails
+  // closed at supervisor construction rather than first use.
+  const secretProxy =
+    netFirewall !== null
+      ? createPhantomSecretProxy({
+          pluginId: identity.pluginId,
+          instanceEpoch: identity.instanceEpoch,
+          proxyHeaders: /** @type {Array<{ host: string, header: string, secretRef: string }>} */ (
+            proxyHeaderRules
+          ),
+        })
+      : null;
 
   /** @type {'idle' | 'starting' | 'ready' | 'running' | 'live' | 'trapped' | 'quarantined' | 'disposed'} */
   let state = 'idle';
@@ -808,6 +893,515 @@ export function createKernelSupervisor(options) {
   }
 
   /**
+   * Emit the journaled-before-effect trace for one firewall or proxy decision.
+   * Mirrors the `capability.request` emission: granted decisions trace without a
+   * code; denied decisions carry the frozen `E_CAP_DENIED` stage `policy`.
+   *
+   * @param {import('../policy/decision.mjs').PolicyDecisionRecord} decision
+   */
+  function emitStageDecision(decision) {
+    emit(decision.decision === 'granted' ? 'capability_granted' : 'capability_denied', {
+      decisionId: decision.decisionId,
+      code: decision.decision === 'denied' ? 'E_CAP_DENIED' : null,
+      stage: 'policy',
+    });
+  }
+
+  /**
+   * Journal a bounded durable denial for a `net.fetch` outcome that is not an
+   * authorized decision: method outside the mediated allowlist, a missing
+   * manifest grant, absent host wiring, a transport that throws or returns a
+   * misshapen response, an oversized or non-UTF-8 body, a header record outside
+   * the frozen grammar, an invalid redirect target, or a reflection of an
+   * injected secret. The guest sees only the frozen bounded shape — never raw
+   * remote content, resolver errors, or secret material; the journal and trace
+   * carry only the denial record.
+   *
+   * @param {string} scope bounded scope string, at most 512 single-line characters
+   * @returns {{ code: 'E_CAP_DENIED', decisionId: string, scope: string }}
+   */
+  function denyNetFetch(scope) {
+    const denial = journal.append(createPolicyDecisionRecord('denied', scope));
+    emit('capability_denied', {
+      decisionId: denial.decisionId,
+      code: 'E_CAP_DENIED',
+      stage: 'policy',
+    });
+    return { code: 'E_CAP_DENIED', decisionId: denial.decisionId, scope };
+  }
+
+  /**
+   * Read one transport response's header record into the frozen SDK grammar:
+   * lowercased names of 1-64 header-name characters, string values of 1-4096
+   * UTF-8 bytes without line breaks. Any violation fails the whole response —
+   * never a partial header set, never a silent drop of one header.
+   *
+   * @param {unknown} value
+   * @returns {Record<string, string> | null}
+   */
+  function readResponseHeaders(value) {
+    if (!isPlainObject(value)) {
+      return null;
+    }
+    /** @type {Record<string, string>} */
+    const headers = {};
+    for (const [rawName, rawValue] of Object.entries(value)) {
+      const name = rawName.toLowerCase();
+      if (name.length < 1 || name.length > 64 || !SECRET_HEADER_NAME_PATTERN.test(name)) {
+        return null;
+      }
+      if (
+        typeof rawValue !== 'string' ||
+        rawValue.length < 1 ||
+        rawValue.includes('\r') ||
+        rawValue.includes('\n') ||
+        utf8ByteLength(rawValue) > MAX_RESPONSE_HEADER_VALUE_BYTES
+      ) {
+        return null;
+      }
+      Object.defineProperty(headers, name, {
+        value: rawValue,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
+    return headers;
+  }
+
+  /**
+   * Resolve one redirect (`Location`) into the parameters of the single
+   * re-authorized hop (ADR 0008 decision 3). Accepts absolute or relative
+   * `https:` targets; rejects non-https, credential-embedded, or over-long
+   * targets without any effect. `301`/`302`/`303` rewrite to `GET` and drop the
+   * body; `307`/`308` preserve method and body. Host authorization is never
+   * inherited from the redirector: the hop is a fresh target requiring its own
+   * target and resolution authorization.
+   *
+   * @param {string} location sanitized `location` header value
+   * @param {string} baseUrl the redirector's URL, used to resolve relative targets
+   * @param {number} status the redirector's status
+   * @param {{ method: string, headers?: Record<string, string>, body: string | null }} input
+   * @returns {{ url: string, method: string, headers?: Record<string, string>, body: string | null } | null}
+   */
+  function readRedirectHop(location, baseUrl, status, input) {
+    if (
+      typeof location !== 'string' ||
+      location.length === 0 ||
+      location.length > MAX_REDIRECT_LOCATION_LENGTH
+    ) {
+      return null;
+    }
+    /** @type {URL} */
+    let url;
+    try {
+      url = new URL(location, baseUrl);
+    } catch {
+      return null;
+    }
+    if (url.protocol !== 'https:') {
+      return null;
+    }
+    if (url.username !== '' || url.password !== '') {
+      return null;
+    }
+    const port = url.port === '' ? 443 : Number(url.port);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      return null;
+    }
+    const path = `${url.pathname}${url.search}`;
+    if (
+      !path.startsWith('/') ||
+      path.length > MAX_FETCH_PATH_LENGTH ||
+      /[\r\n]/.test(path) ||
+      path.includes(' ')
+    ) {
+      return null;
+    }
+    const rewriteToGet = status === 301 || status === 302 || status === 303;
+    /** @type {{ url: string, method: string, headers?: Record<string, string>, body: string | null }} */
+    const hop = {
+      url: url.toString(),
+      method: rewriteToGet ? 'GET' : input.method,
+      body: rewriteToGet ? null : input.body,
+    };
+    if (input.headers !== undefined) {
+      hop.headers = input.headers;
+    }
+    return hop;
+  }
+
+  /**
+   * Mediate one https request through the egress firewall, resolution
+   * authorization, phantom secret planning, and one pinned send (ADR 0008
+   * decision 3). Every decision — granted or denied — is journaled before its
+   * effect (`INV-HOST-003`); a decision outcome is returned as a bounded denial,
+   * never thrown. Unexpected host-collaborator faults (a resolver or transport
+   * that throws a non-SDK error) propagate to the caller's outer fail-closed
+   * catch, which ends the guest's request with the bounded
+   * `E_SCHEMA_INVALID` and marks the instance request-failed. Foreign content
+   * (raw resolver errors, response bytes, header values, secret material) never
+   * enters a denial, a trace, or the journal.
+   *
+   * @param {{ url: string, method: string, headers?: Record<string, string>, body: string | null, signal: AbortSignal, allowRedirect: boolean }} input
+   * @returns {Promise<{ denial: { code: 'E_CAP_DENIED', decisionId: string, scope: string } } | { effect: { status: number, headers: Record<string, string>, body: string, decisionId: string } }>}
+   */
+  async function mediateFetch(input) {
+    const firewall = netFirewall;
+    const proxy = secretProxy;
+    if (firewall === null || proxy === null) {
+      // Defense in depth behind the handleNetFetch gate: an absent capability
+      // never reaches the mediation chain.
+      return { denial: denyNetFetch(NET_FETCH_SCOPE) };
+    }
+    if (input.signal.aborted) {
+      throw new DeadlineExceeded();
+    }
+    const parsed = new URL(input.url);
+    const host = parsed.hostname;
+    const port = parsed.port === '' ? 443 : Number(parsed.port);
+    const target = `${host}:${port}`;
+    const path = `${parsed.pathname}${parsed.search}`;
+
+    // 1. Target authorization. IP literals are denied before any resolver call;
+    // the exact host:port must equal an approved net.egress entry. The decision
+    // is journaled before the resolution effect.
+    /** @type {import('../policy/egress-firewall.mjs').EgressEvaluation} */
+    let targetEvaluation;
+    try {
+      targetEvaluation = firewall.authorizeTarget(target);
+    } catch (error) {
+      if (error instanceof SchemaError) {
+        // A structurally malformed target is a bounded denial, never a
+        // guest-reachable exception: the host URL grammar or the egress grammar
+        // rejected the host (e.g. a hostile redirect target).
+        return { denial: denyNetFetch(NET_FETCH_SCOPE) };
+      }
+      throw error;
+    }
+    const targetDecision = journal.append(targetEvaluation.decision);
+    emitStageDecision(targetDecision);
+    if (targetEvaluation.denial !== null) {
+      return {
+        denial: {
+          code: 'E_CAP_DENIED',
+          decisionId: targetDecision.decisionId,
+          scope: targetDecision.scope,
+        },
+      };
+    }
+    if (targetEvaluation.permit === null) {
+      // A grant without a permit must never connect; fail closed.
+      return { denial: denyNetFetch(NET_FETCH_SCOPE) };
+    }
+    const permit = targetEvaluation.permit;
+
+    // 2. One host-side resolution, authorized as a whole. A rebinding answer or
+    // any unsafe candidate denies the whole target here, before any socket.
+    const netResolver = typeof options.netResolver === 'function' ? options.netResolver : null;
+    if (netResolver === null) {
+      // Absent host wiring fails closed: the guest sees the bounded denial,
+      // never a send and never a host-internal detail.
+      return { denial: denyNetFetch(NET_FETCH_SCOPE) };
+    }
+    /** @type {unknown} */
+    let resolvedAddresses;
+    try {
+      resolvedAddresses = await netResolver(host);
+    } catch {
+      // Resolution failure is a network condition, not guest misbehavior; the
+      // guest sees only the bounded denial and nothing about the resolver.
+      return { denial: denyNetFetch(NET_FETCH_SCOPE) };
+    }
+    if (input.signal.aborted) {
+      throw new DeadlineExceeded();
+    }
+    /** @type {import('../policy/egress-firewall.mjs').EgressEvaluation} */
+    let resolvedEvaluation;
+    try {
+      resolvedEvaluation = firewall.authorizeResolved(permit, resolvedAddresses);
+    } catch (error) {
+      if (error instanceof SchemaError) {
+        // Structurally unusable resolution data (not an array of address
+        // literals): fail closed with a journaled denial. The permit was
+        // consumed before evaluation inside the firewall, so no retry exists.
+        return { denial: denyNetFetch(NET_FETCH_SCOPE) };
+      }
+      throw error;
+    }
+    const resolvedDecision = journal.append(resolvedEvaluation.decision);
+    emitStageDecision(resolvedDecision);
+    if (resolvedEvaluation.denial !== null) {
+      return {
+        denial: {
+          code: 'E_CAP_DENIED',
+          decisionId: resolvedDecision.decisionId,
+          scope: resolvedDecision.scope,
+        },
+      };
+    }
+    const pinnedAddress = Array.isArray(resolvedAddresses) ? resolvedAddresses[0] : undefined;
+    if (typeof pinnedAddress !== 'string') {
+      // Defense in depth behind the firewall's empty-resolution denial.
+      return { denial: denyNetFetch(NET_FETCH_SCOPE) };
+    }
+
+    // 3. Phantom secret planning. Reserved, protected, and placeholder-carrying
+    // guest headers deny here — journaled before any resolver callback runs.
+    /** @type {import('../policy/phantom-secret-proxy.mjs').SecretProxyEvaluation} */
+    let proxyEvaluation;
+    try {
+      proxyEvaluation = proxy.evaluateEgressHeaders(host, input.headers ?? {});
+    } catch (error) {
+      if (error instanceof SchemaError) {
+        return { denial: denyNetFetch(`secrets.proxyHeaders ${host}`) };
+      }
+      throw error;
+    }
+    const proxyDecision = journal.append(proxyEvaluation.decision);
+    emitStageDecision(proxyDecision);
+    if (proxyEvaluation.denial !== null) {
+      return {
+        denial: {
+          code: 'E_CAP_DENIED',
+          decisionId: proxyDecision.decisionId,
+          scope: proxyDecision.scope,
+        },
+      };
+    }
+    const plan = proxyEvaluation.plan;
+    if (plan === null) {
+      // A grant without a plan must never send; fail closed.
+      return { denial: denyNetFetch(`secrets.proxyHeaders ${host}`) };
+    }
+    /** @type {Record<string, string>} */
+    const wireHeaders = { ...plan.guestHeaders };
+    /** @type {string[]} */
+    const resolvedSecrets = [];
+    if (plan.secretHeaders.length > 0) {
+      const resolveSecret =
+        typeof options.resolveSecret === 'function' ? options.resolveSecret : null;
+      if (resolveSecret === null) {
+        return { denial: denyNetFetch(`secrets.proxyHeaders ${host}`) };
+      }
+      for (const entry of plan.secretHeaders) {
+        /** @type {unknown} */
+        let value;
+        try {
+          value = resolveSecret(entry.secretRef);
+        } catch {
+          // Resolver failures carry host internals the guest must never see.
+          return { denial: denyNetFetch(`secrets.proxyHeaders ${host}`) };
+        }
+        if (
+          typeof value !== 'string' ||
+          value.length === 0 ||
+          value.length > MAX_SECRET_LENGTH ||
+          /[\r\n]/.test(value)
+        ) {
+          return { denial: denyNetFetch(`secrets.proxyHeaders ${host}`) };
+        }
+        resolvedSecrets.push(value);
+        wireHeaders[entry.header] = value;
+      }
+    }
+
+    // 4. One pinned send through the host-injected transport (ADR 0008 decision
+    // 3). The transport connects only to the already-authorized address; it
+    // never re-resolves and never sees the resolver, the journal, or the
+    // decision records.
+    const netTransport = typeof options.netTransport === 'function' ? options.netTransport : null;
+    if (netTransport === null) {
+      return { denial: denyNetFetch(NET_FETCH_SCOPE) };
+    }
+    /** @type {unknown} */
+    let transportResponse;
+    try {
+      transportResponse = await netTransport({
+        pinnedAddress,
+        port,
+        host,
+        method: input.method,
+        path,
+        headers: wireHeaders,
+        body: input.body,
+        signal: input.signal,
+      });
+    } catch {
+      // A transport failure is never guest-visible content and never more than
+      // the bounded code; journal it and fail closed.
+      return { denial: denyNetFetch(NET_FETCH_SCOPE) };
+    }
+    if (input.signal.aborted) {
+      throw new DeadlineExceeded();
+    }
+
+    // 5. Response validation before any byte crosses back to the guest: shape,
+    // the shared body budget, UTF-8 (fatal decode), the header grammar, and
+    // the reflected-secret check — in that order.
+    if (
+      !isRecord(transportResponse) ||
+      typeof transportResponse.statusCode !== 'number' ||
+      !Number.isInteger(transportResponse.statusCode) ||
+      transportResponse.statusCode < 100 ||
+      transportResponse.statusCode > 599 ||
+      !(transportResponse.body instanceof Uint8Array)
+    ) {
+      return { denial: denyNetFetch(NET_FETCH_SCOPE) };
+    }
+    const responseBytes = transportResponse.body;
+    if (responseBytes.length > MAX_KERNEL_FETCH_BODY_BYTES) {
+      return { denial: denyNetFetch(NET_FETCH_SCOPE) };
+    }
+    const responseHeaders = readResponseHeaders(transportResponse.headers ?? {});
+    if (responseHeaders === null) {
+      return { denial: denyNetFetch(NET_FETCH_SCOPE) };
+    }
+    /** @type {string} */
+    let bodyText;
+    try {
+      bodyText = new TextDecoder('utf-8', { fatal: true }).decode(responseBytes);
+    } catch {
+      // Fatal decode failure: binary bodies are a future gate; fail closed.
+      return { denial: denyNetFetch(NET_FETCH_SCOPE) };
+    }
+    if (
+      resolvedSecrets.length > 0 &&
+      containsReflectedSecret(responseHeaders, responseBytes, resolvedSecrets)
+    ) {
+      return { denial: denyNetFetch(`secrets.proxyHeaders ${host}`) };
+    }
+
+    /** @type {{ status: number, headers: Record<string, string>, body: string, decisionId: string }} */
+    const effect = {
+      status: transportResponse.statusCode,
+      headers: responseHeaders,
+      body: bodyText,
+      decisionId: targetDecision.decisionId,
+    };
+
+    // ADR 0008 decision 3: at most one re-authorized redirect hop per guest
+    // request; a second redirect response is returned to the guest as-is. The
+    // hop is a fresh target: it never inherits this authorization.
+    if (input.allowRedirect && REDIRECT_STATUSES.has(effect.status)) {
+      const location = responseHeaders['location'];
+      if (location !== undefined) {
+        const hop = readRedirectHop(location, input.url, effect.status, input);
+        if (hop === null) {
+          return { denial: denyNetFetch(NET_FETCH_SCOPE) };
+        }
+        return mediateFetch({ ...hop, signal: input.signal, allowRedirect: false });
+      }
+    }
+    return { effect };
+  }
+
+  /**
+   * Admit one `net.fetch` request (ADR 0008). The manifest must approve the
+   * `net` capability group; the params are exactly the SDK-validated fetch
+   * request; the mediated method allowlist is `GET`, `HEAD`, `POST`. Everything
+   * else fails closed with a journaled durable `E_CAP_DENIED` at stage `policy`
+   * before any resolution or connection — never a protocol trap, never a send.
+   * The hop-by-hop mediation chain lives in `mediateFetch`; this function owns
+   * the gate, the deadline, and the single bounded frame returned to the guest.
+   *
+   * @param {unknown} params
+   * @returns {Promise<string>}
+   */
+  async function handleNetFetch(params) {
+    if (netFirewall === null || secretProxy === null) {
+      return encodeKernelResponse({
+        decision: 'denied',
+        ...denyNetFetch(NET_FETCH_SCOPE),
+      });
+    }
+    // Malformed guest payloads are SDK-stage validation failures: they throw
+    // into the outer fail-closed catch (protocol trap), never a denial.
+    const request = validateFetchRequest(params);
+    if (!NET_FETCH_MEDIATED_METHODS.has(request.method)) {
+      return encodeKernelResponse({
+        decision: 'denied',
+        ...denyNetFetch(NET_FETCH_SCOPE),
+      });
+    }
+    const body = request.body ?? null;
+    if (body !== null && (request.method === 'GET' || request.method === 'HEAD')) {
+      return encodeKernelResponse({
+        decision: 'denied',
+        ...denyNetFetch(NET_FETCH_SCOPE),
+      });
+    }
+    // The URL was validated by the SDK validator (https, no credentials, DNS
+    // grammar, canonical port); parsing cannot fail here.
+    const parsed = new URL(request.url);
+    const path = `${parsed.pathname}${parsed.search}`;
+    if (path.length > MAX_FETCH_PATH_LENGTH) {
+      return encodeKernelResponse({
+        decision: 'denied',
+        ...denyNetFetch(NET_FETCH_SCOPE),
+      });
+    }
+    const controller = new globalThis.AbortController();
+    /** @type {ReturnType<typeof setTimeout> | undefined} */
+    let deadline;
+    const deadlineExpired = new Promise((_resolve, reject) => {
+      deadline = setTimeout(() => {
+        // Abort first so transport listeners see the deadline, then reject.
+        controller.abort();
+        reject(new DeadlineExceeded());
+      }, request.timeoutMs);
+    });
+    try {
+      const result = await Promise.race([
+        mediateFetch({
+          url: request.url,
+          method: request.method,
+          ...(request.headers !== undefined ? { headers: request.headers } : {}),
+          body,
+          signal: controller.signal,
+          allowRedirect: true,
+        }),
+        deadlineExpired,
+      ]);
+      if ('denial' in result) {
+        return encodeKernelResponse({
+          decision: 'denied',
+          code: result.denial.code,
+          decisionId: result.denial.decisionId,
+          scope: result.denial.scope,
+        });
+      }
+      let validated;
+      try {
+        validated = validateFetchResponse(result.effect);
+      } catch (error) {
+        if (error instanceof SchemaError) {
+          // The effect already satisfied every bound; a validator rejection
+          // here means the contract drifted. Fail closed, never clamp.
+          return encodeKernelResponse({
+            decision: 'denied',
+            ...denyNetFetch(NET_FETCH_SCOPE),
+          });
+        }
+        throw error;
+      }
+      if (Buffer.byteLength(JSON.stringify(validated), 'utf8') > MAX_KERNEL_PAYLOAD_BYTES) {
+        // An effect that cannot fit the frozen envelope is rejected whole,
+        // never truncated (ADR 0008 decision 2).
+        return encodeKernelResponse({
+          decision: 'denied',
+          ...denyNetFetch(NET_FETCH_SCOPE),
+        });
+      }
+      return encodeKernelResponse(validated);
+    } finally {
+      if (deadline !== undefined) {
+        clearTimeout(deadline);
+      }
+    }
+  }
+
+  /**
    * @param {string} text
    * @returns {Promise<string>}
    */
@@ -875,6 +1469,12 @@ export function createKernelSupervisor(options) {
       }
       if (request.method === 'ui.commit_frame') {
         return handleUiCommitFrame(request.params);
+      }
+      if (request.method === 'net.fetch') {
+        // Awaited so the outer fail-closed catch sees SDK validation failures
+        // (protocol trap) and unexpected host faults (backend trap): the
+        // guest always receives a bounded response, never a raw rejection.
+        return await handleNetFetch(request.params);
       }
 
       const params = request.params;
