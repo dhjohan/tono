@@ -12,8 +12,8 @@ import-closure verification, the real pi extension, session-start tool registrat
 sanitation, protected startup/readiness/shutdown, and a real model-issued tool call through a
 public faux provider exist under `src/membrane/host/`, `fixtures/host-adapter/`, and
 `scripts/bootstrap/host-adapter*.mjs`. Both the QuickJS worker and the pinned Wasmtime daemon
-repeat the startup and tool-call smoke cases through real pi. On Windows 11 x64 and Ubuntu
-24.04 x64 with Node.js `22.19.0`, both backends also pass `PI-HOST-ADAPTER-RELOAD-ORDER`: a
+repeat the startup and tool-call smoke cases through real pi. On Windows Server 2025 x64 and
+Ubuntu 24.04 x64 with Node.js `22.19.0`, both backends also pass `PI-HOST-ADAPTER-RELOAD-ORDER`: a
 public extension command calls `ctx.reload()`, the old adapter disposes before the new one
 becomes ready, a fresh post-reload model turn completes, and epoched host evidence reports
 observed backend exit, zero retained supervisor resources, and no stale `kernel_echo`
@@ -71,30 +71,24 @@ host exit. Environment-probe evidence: Windows QuickJS
 `PI-HOST-ADAPTER-ENV-PROBE-7f7d5618`, Wasmtime `PI-HOST-ADAPTER-ENV-PROBE-75f11069`. This
 fixture-scoped case proves the exercised environment-probe path only; it is not general
 environment isolation, hook, UI, rate-limiting, network, or general guest cleanup evidence.
-The `PI-HOST-ADAPTER-ENV-DIAG` raw-diagnostic case is wired into both the QuickJS and Wasmtime
-retained workflows via `node scripts/bootstrap/host-adapter-env-diag-run.mjs`: a public faux
-provider emits one model-issued `kernel_env_diag` call; the guest returns a hostile error frame
-carrying a secret, an absolute host path, an environment value, and forbidden control bytes;
-the host must discard that raw diagnostic and return only the exact bounded
-`membrane tool call denied: E_CAP_DENIED` fixed text, and no raw content may reach the pi
-transcript, report, or trace. Local evaluator negative controls live in
-`tests/bootstrap/host-adapter-env-diag.test.mjs`. No target-specific evidence is recorded yet:
-`MI-ENV-002` remains `not-run` until the wired cases pass on the retained matrix, at which
-point the passing case IDs and implementation head will be recorded here and in
-`docs/bootstrap-verification-contract.md`.
+Both backends also pass the `PI-HOST-ADAPTER-ENV-DIAG` raw-diagnostic case on the retained
+targets: a public faux provider emits one model-issued `kernel_env_diag` call; the guest returns
+a hostile error frame carrying a secret, an absolute host path, an environment value, and
+forbidden control bytes; the host must discard that raw diagnostic and return only the exact
+bounded `membrane tool call denied: E_CAP_DENIED` fixed text, and no raw content may reach the
+pi transcript, report, or trace. Local evaluator negative controls live in
+`tests/bootstrap/host-adapter-env-diag.test.mjs`.
 The lifecycle cases are fixture-scoped smoke cases, not general guest cleanup evidence; the
 crash case completes the host-adapter scope of `MI-CRASH-001` for the exercised tool
 registration only, and the two tool cases together complete the host-adapter scope of
 `MI-TOOL-001` for the exercised registration boundary. The unexercised Phase F runtime cases in
 §15 remain `not-run` (the fixture-scoped `PI-HOST-ADAPTER-ENV-PROBE` case above covers the exercised
-`MI-ENV-001` probe boundaries only, the wired `PI-HOST-ADAPTER-ENV-DIAG` case covers the exercised
-`MI-ENV-002` raw-diagnostic sanitization boundary with its target-specific evidence still
-`not-run`, `PI-HOST-ADAPTER-UI-ESCAPE` covers the exercised
+`MI-ENV-001` probe boundaries only, the fixture-scoped `PI-HOST-ADAPTER-ENV-DIAG` case covers the exercised
+`MI-ENV-002` raw-diagnostic sanitization boundary, `PI-HOST-ADAPTER-UI-ESCAPE` covers the exercised
 `MI-UI-001` escape-rejection boundary, `PI-HOST-ADAPTER-UI-QUOTA` covers the exercised
 `MI-UI-002` quota-drop/accounting boundary, and `PI-HOST-ADAPTER-RATE-QUARANTINE` covers the
 exercised `MI-RATE-001` flood-quarantine boundary; the remaining unexercised runtime cases are
-`MI-NET-001`/`MI-NET-002`, `MI-ENV-002` until the wired `PI-HOST-ADAPTER-ENV-DIAG` evidence is
-recorded, and the
+`MI-NET-001`/`MI-NET-002` and the
 `PI-LIFECYCLE-RELOAD` row, which is the Phase F real-adapter case and also remains `not-run`.
 It is distinct from the bootstrap-layer `PI-LIFECYCLE-RELOAD` harness
 case, which passes on both retained targets and is recorded in
@@ -117,7 +111,7 @@ confinement.
 
 Code-audit remediation reran every real-pi case on the retained targets from implementation head
 `74997d1f196f57bc39e8855717839b748c8882c2`. These records replace the preceding IDs as the
-current Windows 11 x64 / Ubuntu 24.04 x64 Node.js `22.19.0` evidence; startup and tool call are
+current Windows Server 2025 x64 / Ubuntu 24.04 x64 Node.js `22.19.0` evidence; startup and tool call are
 smoke cases and retain their exact result semantics:
 
 | Case                               | Windows QuickJS                             | Windows Wasmtime                            | Ubuntu QuickJS                              | Ubuntu Wasmtime                             |
@@ -149,6 +143,19 @@ additional results do not replace the retained Node.js `22.19.0` matrix.
 on the retained CI runners (Ubuntu `PI-HOST-ADAPTER-ENV-PROBE-10149fe8`, Windows
 `PI-HOST-ADAPTER-ENV-PROBE-dd99adf0`); these additional results do not replace the retained
 Node.js `22.19.0` matrix.
+
+`PI-HOST-ADAPTER-ENV-DIAG` evidence from implementation head
+`4ecceef5b42056ebbb54dd3596e0ddf1d81dd050` on the same retained targets/backends: Windows QuickJS
+`PI-HOST-ADAPTER-ENV-DIAG-d5f2cdae`, Windows Wasmtime
+`PI-HOST-ADAPTER-ENV-DIAG-3ec27924`, Ubuntu CI QuickJS
+`PI-HOST-ADAPTER-ENV-DIAG-59e1c068`, and Ubuntu CI Wasmtime
+`PI-HOST-ADAPTER-ENV-DIAG-53936bce`. Additional Node.js `24.9.0` Wasmtime runs also passed
+on the retained CI runners (Ubuntu `PI-HOST-ADAPTER-ENV-DIAG-19ce47d3`, Windows
+`PI-HOST-ADAPTER-ENV-DIAG-355a511a`); these additional results do not replace the retained
+Node.js `22.19.0` matrix. This fixture-scoped case proves the exercised bounded-failure path
+for the raw diagnostic sanitization boundary only; it does not prove general raw-diagnostic
+sanitization, other environment-isolation boundaries, hooks, UI, rate limiting, network
+behavior, or general guest cleanup.
 
 `PI-HOST-ADAPTER-HOOK-MUTATION` evidence from implementation head
 `ed85a964fc30b8d208bba2bf96a1c52bee606977` on the same retained targets/backends: Windows QuickJS
@@ -594,8 +601,8 @@ every trap class.
 Note: the `PI-LIFECYCLE-RELOAD` row below is the Phase F real-adapter case and remains
 `not-run`. It is not the same case as the bootstrap-layer `PI-LIFECYCLE-RELOAD` harness case,
 which passes on both retained targets and is recorded in `docs/bootstrap-verification-contract.md`.
-The `PI-HOST-ADAPTER-ENV-DIAG` row is wired into both retained workflows and its target-specific
-evidence remains `not-run` until the wired CI cases pass on the retained matrix.
+The `PI-HOST-ADAPTER-ENV-DIAG` row passes on the retained matrix; its target-specific evidence
+is recorded in the status section above.
 
 | Case                                 | Required evidence                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -636,11 +643,11 @@ Phase F pi evidence is limited to:
 
 - pi `1.8.0`
 - Node.js `22.19.0`
-- Windows 11 x64
+- Windows Server 2025 x64
 - Ubuntu 24.04 x64
 
-As of 2026-12-14, `PI-HOST-ADAPTER-RELOAD-ORDER` has passing evidence on Windows 11 x64 and
-Ubuntu 24.04 x64 with Node.js `22.19.0` for both QuickJS and Wasmtime.
+As of 2026-12-14, `PI-HOST-ADAPTER-RELOAD-ORDER` has passing evidence on Windows Server 2025 x64
+and Ubuntu 24.04 x64 with Node.js `22.19.0` for both QuickJS and Wasmtime.
 `PI-HOST-ADAPTER-LIFECYCLE-RELOAD` likewise has passing evidence on those targets/backends for
 two consecutive reloads. `PI-HOST-ADAPTER-CRASH` likewise passes on those targets/backends for
 a post-readiness model-issued invocation crash. `PI-HOST-ADAPTER-TOOL-DENIALS` and
@@ -653,6 +660,7 @@ a post-readiness model-issued invocation crash. `PI-HOST-ADAPTER-TOOL-DENIALS` a
 `PI-HOST-ADAPTER-UI-QUOTA` likewise passes on those targets/backends as of 2026-12-26.
 `PI-HOST-ADAPTER-RATE-QUARANTINE` likewise passes on those targets/backends as of 2026-12-26.
 `PI-HOST-ADAPTER-QUARANTINE` likewise passes on those targets/backends as of 2026-12-29.
+`PI-HOST-ADAPTER-ENV-DIAG` likewise passes on those targets/backends as of 2026-12-31.
 
 Node 24.9.0 and Windows CI results, if collected, are additional results and do not replace
 the exact retained target. DSH/Cordis requires separate direct baselines, isolated-home

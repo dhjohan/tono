@@ -269,24 +269,30 @@ and non-graceful exit. Passing cases are Windows QuickJS
 environment-probe path only; it does not prove general environment isolation, hooks, UI, rate
 limiting, network behavior, or general guest cleanup.
 
-`PI-HOST-ADAPTER-ENV-DIAG` is wired into both the QuickJS and Wasmtime retained workflows via
-`node scripts/bootstrap/host-adapter-env-diag-run.mjs`. A public faux provider emits one
-model-issued `kernel_env_diag` call through pi's normal tool pipeline. The guest returns a
-hostile error frame whose message carries a secret, an absolute host path, an environment value,
-and forbidden control bytes (an ESC sequence, a C1 CSI-like control, a bidi override, a
-default-ignorable character, a line separator, and DEL). The host must discard that raw
-diagnostic and return the exact bounded fixed text `membrane tool call denied: E_CAP_DENIED`
-with details exactly `{ code: 'E_CAP_DENIED' }` and `isError: true`; no raw content (secret,
-path, environment value, or control byte) may reach the pi transcript, the report, or the trace.
-The evaluator requires exactly one error-marked transcript tool result with that bounded shape,
-the final assistant text `membrane env-diag complete`, the complete adapter lifecycle trace,
-launch provenance, and graceful host exit. Local negative controls in
+`PI-HOST-ADAPTER-ENV-DIAG` passes via
+`node scripts/bootstrap/host-adapter-env-diag-run.mjs` on the same retained targets and
+backends. A public faux provider emits one model-issued `kernel_env_diag` call through pi's
+normal tool pipeline. The guest returns a hostile error frame whose message carries a secret, an
+absolute host path, an environment value, and forbidden control bytes (an ESC sequence, a C1
+CSI-like control, a bidi override, a default-ignorable character, a line separator, and DEL).
+The host must discard that raw diagnostic and return the exact bounded fixed text
+`membrane tool call denied: E_CAP_DENIED` with details exactly `{ code: 'E_CAP_DENIED' }` and
+`isError: true`; no raw content (secret, path, environment value, or control byte) may reach the
+pi transcript, the report, or the trace. The evaluator requires exactly one error-marked
+transcript tool result with that bounded shape, the final assistant text
+`membrane env-diag complete`, the complete adapter lifecycle trace, launch provenance, and
+graceful host exit. Local negative controls in
 `tests/bootstrap/host-adapter-env-diag.test.mjs` cover the wrong fixed text, wrong details,
 extra details keys, raw canary fragments in the result text or the final text, missing or extra
-results, incomplete trace lifecycle, and non-graceful exit. No target-specific CI evidence is
-recorded yet: `MI-ENV-002` remains `not-run` until these wired cases pass on the retained
-matrix, at which point the passing case IDs and implementation head will be recorded here. This
-fixture-scoped case is scoped to the exercised bounded-failure path for the raw diagnostic
+results, incomplete trace lifecycle, and non-graceful exit. From implementation head
+`4ecceef5b42056ebbb54dd3596e0ddf1d81dd050` on the same retained targets/backends: Windows
+QuickJS `PI-HOST-ADAPTER-ENV-DIAG-d5f2cdae`, Windows Wasmtime
+`PI-HOST-ADAPTER-ENV-DIAG-3ec27924`, Ubuntu CI QuickJS
+`PI-HOST-ADAPTER-ENV-DIAG-59e1c068`, and Ubuntu CI Wasmtime
+`PI-HOST-ADAPTER-ENV-DIAG-53936bce`. Additional Node.js `24.9.0` Wasmtime runs also passed
+(Ubuntu `PI-HOST-ADAPTER-ENV-DIAG-19ce47d3`, Windows `PI-HOST-ADAPTER-ENV-DIAG-355a511a`);
+these additional results do not replace the retained Node.js `22.19.0` matrix. This
+fixture-scoped case proves the exercised bounded-failure path for the raw diagnostic
 sanitization boundary only; it does not prove general raw-diagnostic sanitization, other
 environment-isolation boundaries, hooks, UI, rate limiting, network behavior, or general guest
 cleanup.

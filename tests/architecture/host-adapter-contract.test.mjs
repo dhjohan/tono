@@ -122,6 +122,23 @@ test('Phase F records refreshed implementation-head case IDs on all retained tar
       'refreshed environment-probe records missing PI-HOST-ADAPTER-ENV-PROBE',
     );
   }
+  const envDiagHead = '4ecceef5b42056ebbb54dd3596e0ddf1d81dd050';
+  for (const source of [spec, contract]) {
+    assert.match(source, new RegExp(`implementation head\\s*\\\`?${envDiagHead}`));
+    const refreshedRecords = source.split(envDiagHead).slice(1).join('');
+    assert.ok(
+      refreshedRecords.includes('PI-HOST-ADAPTER-ENV-DIAG'),
+      'refreshed env-diag records missing PI-HOST-ADAPTER-ENV-DIAG',
+    );
+    for (const caseId of [
+      'PI-HOST-ADAPTER-ENV-DIAG-d5f2cdae',
+      'PI-HOST-ADAPTER-ENV-DIAG-3ec27924',
+      'PI-HOST-ADAPTER-ENV-DIAG-59e1c068',
+      'PI-HOST-ADAPTER-ENV-DIAG-53936bce',
+    ]) {
+      assert.ok(refreshedRecords.includes(caseId), `refreshed env-diag records missing ${caseId}`);
+    }
+  }
   const hookMutationHead = 'ed85a964fc30b8d208bba2bf96a1c52bee606977';
   for (const source of [spec, contract]) {
     assert.match(source, new RegExp(`implementation head\\s*\\\`?${hookMutationHead}`));
