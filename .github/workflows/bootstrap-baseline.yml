@@ -54,6 +54,8 @@ jobs:
         run: node scripts/bootstrap/host-adapter-result-bound-run.mjs
       - name: Run real pi environment-probe evidence
         run: node scripts/bootstrap/host-adapter-env-probe-run.mjs
+      - name: Run real pi environment-diagnostic evidence
+        run: node scripts/bootstrap/host-adapter-env-diag-run.mjs
       - name: Run real pi hook-mutation evidence
         run: node scripts/bootstrap/host-adapter-hook-mutation-run.mjs
       - name: Run real pi hook-forged-sender evidence

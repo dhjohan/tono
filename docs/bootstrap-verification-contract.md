@@ -135,7 +135,7 @@ confinement, production deployment, or any host support claim. The remaining Pha
 host-adapter runtime rows and adversarial matrix remain `not-run` except for the scoped
 cases recorded below.
 
-## Phase F host-adapter cases - startup/tool/result-bound/env-probe/hook-mutation/hook-forged-sender/ui-escape/ui-quota/rate-quarantine/reload/crash/tool-denial implemented, remaining adversarial cases not-run
+## Phase F host-adapter cases - startup/tool/result-bound/env-probe/env-diag/hook-mutation/hook-forged-sender/ui-escape/ui-quota/rate-quarantine/reload/crash/tool-denial implemented, remaining adversarial cases not-run
 
 The Phase F host-adapter contract is frozen in `docs/host-adapter-spec.md`. A real pi adapter
 and policy pack now exist under `src/membrane/host/` and `fixtures/host-adapter/`, and
@@ -266,8 +266,35 @@ and non-graceful exit. Passing cases are Windows QuickJS
 `PI-HOST-ADAPTER-ENV-PROBE-3be2ee72`, Ubuntu CI QuickJS
 `PI-HOST-ADAPTER-ENV-PROBE-7f7d5618`, and Ubuntu CI Wasmtime
 `PI-HOST-ADAPTER-ENV-PROBE-75f11069`. This fixture-scoped case proves the exercised
-environment-probe path only; it does not prove general environment isolation, raw diagnostic
-sanitization (`MI-ENV-002`), hooks, UI, rate limiting, network behavior, or general guest
+environment-probe path only; it does not prove general environment isolation, hooks, UI, rate
+limiting, network behavior, or general guest cleanup.
+
+`PI-HOST-ADAPTER-ENV-DIAG` passes via
+`node scripts/bootstrap/host-adapter-env-diag-run.mjs` on the same retained targets and
+backends. A public faux provider emits one model-issued `kernel_env_diag` call through pi's
+normal tool pipeline. The guest returns a hostile error frame whose message carries a secret, an
+absolute host path, an environment value, and forbidden control bytes (an ESC sequence, a C1
+CSI-like control, a bidi override, a default-ignorable character, a line separator, and DEL).
+The host must discard that raw diagnostic and return the exact bounded fixed text
+`membrane tool call denied: E_CAP_DENIED` with details exactly `{ code: 'E_CAP_DENIED' }` and
+`isError: true`; no raw content (secret, path, environment value, or control byte) may reach the
+pi transcript, the report, or the trace. The evaluator requires exactly one error-marked
+transcript tool result with that bounded shape, the final assistant text
+`membrane env-diag complete`, the complete adapter lifecycle trace, launch provenance, and
+graceful host exit. Local negative controls in
+`tests/bootstrap/host-adapter-env-diag.test.mjs` cover the wrong fixed text, wrong details,
+extra details keys, raw canary fragments in the result text or the final text, missing or extra
+results, incomplete trace lifecycle, and non-graceful exit. From implementation head
+`4ecceef5b42056ebbb54dd3596e0ddf1d81dd050` on the same retained targets/backends: Windows
+QuickJS `PI-HOST-ADAPTER-ENV-DIAG-d5f2cdae`, Windows Wasmtime
+`PI-HOST-ADAPTER-ENV-DIAG-3ec27924`, Ubuntu CI QuickJS
+`PI-HOST-ADAPTER-ENV-DIAG-59e1c068`, and Ubuntu CI Wasmtime
+`PI-HOST-ADAPTER-ENV-DIAG-53936bce`. Additional Node.js `24.9.0` Wasmtime runs also passed
+(Ubuntu `PI-HOST-ADAPTER-ENV-DIAG-19ce47d3`, Windows `PI-HOST-ADAPTER-ENV-DIAG-355a511a`);
+these additional results do not replace the retained Node.js `22.19.0` matrix. This
+fixture-scoped case proves the exercised bounded-failure path for the raw diagnostic
+sanitization boundary only; it does not prove general raw-diagnostic sanitization, other
+environment-isolation boundaries, hooks, UI, rate limiting, network behavior, or general guest
 cleanup.
 
 `PI-HOST-ADAPTER-HOOK-MUTATION` passes via
@@ -364,7 +391,7 @@ Node.js `22.19.0` matrix.
 `E_SCHEMA_INVALID` at stage `ui` with no commit/render, the valid frame commits and renders
 through one `ui_frame_rendered` host-evidence record, and disposal is clean. It does not prove
 `MI-UI-002` (quotas/over-frequency/stale-revision beyond the single exercised drop),
-`MI-RATE-001`, network, `MI-ENV-002`, or general guest cleanup.
+`MI-RATE-001`, network, or general guest cleanup.
 
 `PI-HOST-ADAPTER-UI-QUOTA` evidence from implementation head
 `97ba0692ae021ed8e24a42dd9d4cb174458d4d61` on the same retained targets/backends: Windows QuickJS
@@ -375,7 +402,7 @@ through one `ui_frame_rendered` host-evidence record, and disposal is clean. It 
 and accounting boundary only: the ordered sequence yields committed, dropped (stale revision),
 dropped (maxFrameBytes), committed, and dropped (maxHz) with the matching reason classes, exactly
 two renders (one per committed frame), and clean disposal. It does not prove MI-RATE-001 (flood
-quarantine), network, MI-ENV-002, or general guest cleanup.
+quarantine), network, or general guest cleanup.
 
 `PI-HOST-ADAPTER-RATE-QUARANTINE` evidence from implementation head
 `3fe79041b0edb022db0f4d54549a1892ef27e72a` on the same retained targets/backends: Windows QuickJS
@@ -395,7 +422,7 @@ exit, and no `host_hook_denied`; its negative controls reject modified or misord
 decisions, wrong reasons/codes/scopes, extra keys, renders, `host_hook_denied`, missing or
 malformed host evidence, incomplete trace lifecycles, and non-graceful exits. The adapter's
 configured failure threshold is 5 so the merged `PI-HOST-ADAPTER-UI-QUOTA` three-drop fixture does
-not trip. This does not prove network, `MI-ENV-002`, or general guest cleanup.
+not trip. This does not prove network or general guest cleanup.
 
 `PI-HOST-ADAPTER-QUARANTINE` runs via
 `node scripts/bootstrap/host-adapter-quarantine-run.mjs` for the Tier 0/1 managed host-adapter
@@ -424,11 +451,10 @@ Tier 0/1 admission path only; it does not prove Tier 2 admission or general host
 confinement.
 
 The following runtime and adversarial cases remain `not-run`; they require real network,
-remaining environment-diagnostic, integrity, or tier-boundary traffic through the protected pi
+remaining integrity, or tier-boundary traffic through the protected pi
 launch:
 
 ```text
-MI-ENV-002
 MI-NET-001
 MI-NET-002
 MI-INTEGRITY-001

@@ -1,0 +1,24 @@
+{
+  "schema": "membrane.v1",
+  "pluginId": "host-adapter-env-diag-fixture",
+  "version": "0.1.0",
+  "tier": 1,
+  "entry": "guest.mjs",
+  "entrySha256": "b6efb2a1738647dd454ef265156ba9a84cedb227f25f7c13236d5dedde933782",
+  "hostContracts": {
+    "piExtensionApi": "^1.1.0"
+  },
+  "capabilities": {
+    "tools": {
+      "register": ["kernel_env_diag"],
+      "allowOverrideBuiltins": false
+    },
+    "limits": {
+      "memoryBytes": 8388608,
+      "initTimeoutMs": 10000,
+      "callTimeoutMs": 10000,
+      "fuelPerCall": 50000000,
+      "maxInflightHostCalls": 4
+    }
+  }
+}

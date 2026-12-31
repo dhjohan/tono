@@ -48,13 +48,14 @@ test('Phase F records all host invariants and runtime case boundaries', () => {
     'MI-NET-001',
     'MI-NET-002',
     'MI-ENV-001',
+    'MI-ENV-002',
   ]) {
     assert.ok(spec.includes(caseId), `host-adapter spec missing ${caseId}`);
     assert.ok(contract.includes(caseId), `contract missing ${caseId}`);
   }
   assert.match(
     contract,
-    /Phase F host-adapter cases - startup\/tool\/result-bound\/env-probe\/hook-mutation\/hook-forged-sender\/ui-escape\/ui-quota\/rate-quarantine\/reload\/crash\/tool-denial implemented, remaining adversarial cases not-run/,
+    /Phase F host-adapter cases - startup\/tool\/result-bound\/env-probe\/env-diag\/hook-mutation\/hook-forged-sender\/ui-escape\/ui-quota\/rate-quarantine\/reload\/crash\/tool-denial implemented, remaining adversarial cases not-run/,
   );
   assert.match(contract, /PI-HOST-ADAPTER-RELOAD-ORDER/);
   assert.match(spec, /PI-HOST-ADAPTER-RELOAD-ORDER/);
@@ -70,6 +71,8 @@ test('Phase F records all host invariants and runtime case boundaries', () => {
   assert.match(spec, /PI-HOST-ADAPTER-RESULT-BOUND/);
   assert.match(contract, /PI-HOST-ADAPTER-ENV-PROBE/);
   assert.match(spec, /PI-HOST-ADAPTER-ENV-PROBE/);
+  assert.match(contract, /PI-HOST-ADAPTER-ENV-DIAG/);
+  assert.match(spec, /PI-HOST-ADAPTER-ENV-DIAG/);
   assert.match(contract, /PI-HOST-ADAPTER-UI-ESCAPE/);
   assert.match(spec, /PI-HOST-ADAPTER-UI-ESCAPE/);
   assert.match(contract, /PI-HOST-ADAPTER-UI-QUOTA/);
@@ -118,6 +121,23 @@ test('Phase F records refreshed implementation-head case IDs on all retained tar
       refreshedRecords.includes('PI-HOST-ADAPTER-ENV-PROBE'),
       'refreshed environment-probe records missing PI-HOST-ADAPTER-ENV-PROBE',
     );
+  }
+  const envDiagHead = '4ecceef5b42056ebbb54dd3596e0ddf1d81dd050';
+  for (const source of [spec, contract]) {
+    assert.match(source, new RegExp(`implementation head\\s*\\\`?${envDiagHead}`));
+    const refreshedRecords = source.split(envDiagHead).slice(1).join('');
+    assert.ok(
+      refreshedRecords.includes('PI-HOST-ADAPTER-ENV-DIAG'),
+      'refreshed env-diag records missing PI-HOST-ADAPTER-ENV-DIAG',
+    );
+    for (const caseId of [
+      'PI-HOST-ADAPTER-ENV-DIAG-d5f2cdae',
+      'PI-HOST-ADAPTER-ENV-DIAG-3ec27924',
+      'PI-HOST-ADAPTER-ENV-DIAG-59e1c068',
+      'PI-HOST-ADAPTER-ENV-DIAG-53936bce',
+    ]) {
+      assert.ok(refreshedRecords.includes(caseId), `refreshed env-diag records missing ${caseId}`);
+    }
   }
   const hookMutationHead = 'ed85a964fc30b8d208bba2bf96a1c52bee606977';
   for (const source of [spec, contract]) {
@@ -187,4 +207,5 @@ test('Phase F runtime cases remain explicitly not-run', () => {
   assert.match(roadmap, /Ubuntu 24\.04 x64/);
   assert.match(roadmap, /22\.19\.0/);
   assert.match(agents, /tool-call smoke case is not `MI-TOOL-001`/);
+  assert.match(agents, /PI-HOST-ADAPTER-ENV-DIAG/);
 });

@@ -1,0 +1,17 @@
+{
+  "lockVersion": 1,
+  "entries": [
+    {
+      "pluginId": "host-adapter-env-diag-fixture",
+      "version": "0.1.0",
+      "tier": 1,
+      "entrySha256": "b6efb2a1738647dd454ef265156ba9a84cedb227f25f7c13236d5dedde933782",
+      "manifestSha256": "8132989d1dae8c81a6173550f0fbece3a7edff8aa9c31fa4afebea66e71d94c9",
+      "capabilitiesSha256": "a7335f94b105bc7744d4554809e99327e01e3f775e6f1b17c2f031effd278220",
+      "hostContracts": {
+        "piExtensionApi": "^1.1.0"
+      },
+      "approvalId": "host-adapter-env-diag-fixture-0001"
+    }
+  ]
+}

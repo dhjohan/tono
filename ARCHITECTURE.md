@@ -27,9 +27,9 @@ directly. All dependencies are pinned exactly; lifecycle scripts are disabled.
 | Node.js               | `>=22.19.0` (`engines`); CI matrix 22.19.0, 24.9.0 | Native ESM, `node:test`, `node:assert/strict`                      |
 | npm                   | Locked by committed `package-lock.json`            | `.npmrc`: `save-exact=true`, `ignore-scripts=true`, `audit=true`   |
 | JavaScript            | ESM `.mjs`, `"type": "module"`                     | No CommonJS, no build output                                       |
-| Type checking         | TypeScript `7.0.2`                                 | `tsc --noEmit`; `allowJs`, `checkJs`, `strict`, `target: ES2023`   |
+| Type checking         | TypeScript `7.1.2`                                 | `tsc --noEmit`; `allowJs`, `checkJs`, `strict`, `target: ES2023`   |
 | Lint                  | ESLint `10.17.0`, `@eslint/js` `10.0.1`            | Flat config `eslint.config.mjs`; `no-console: error` in all `.mjs` |
-| Formatting            | Prettier `3.10.2`                                  | `printWidth: 100`, `singleQuote: true`, `trailingComma: "all"`     |
+| Formatting            | Prettier `3.10.3`                                  | `printWidth: 100`, `singleQuote: true`, `trailingComma: "all"`     |
 | Node type definitions | `@types/node` `26.6.12`                            | Dev dependency                                                     |
 | Rust toolchain        | `1.100.1`                                          | Pinned in `rust-toolchain.toml`; `clippy` and `rustfmt` components |
 

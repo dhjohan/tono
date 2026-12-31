@@ -472,6 +472,8 @@ Status (2026-12-26): `PI-HOST-ADAPTER-RESULT-BOUND`, the fixture-scoped `MI-ENV-
 
 Status (2026-12-29): the fixture-scoped Tier 0/1 quarantine admission case `PI-HOST-ADAPTER-QUARANTINE` passes on the retained targets and both backends (evidence recorded in `docs/host-adapter-spec.md` §15/§16 and `docs/trace-quarantine-cli-spec.md` §4.4). Raw-diagnostic `MI-ENV-002`, network (`MI-NET-001`/`MI-NET-002`), and general guest cleanup remain `not-run`.
 
+Status (2026-12-31): the fixture-scoped raw-diagnostic sanitization case `PI-HOST-ADAPTER-ENV-DIAG` (host-adapter scope of `MI-ENV-002`; hostile-error-frame guest whose raw diagnostic the host must discard in favor of the exact bounded `E_CAP_DENIED` fixed text) passes on the retained targets and both backends (implementation head `4ecceef5b42056ebbb54dd3596e0ddf1d81dd050`; evidence recorded in `docs/host-adapter-spec.md` §15/§16 and `docs/bootstrap-verification-contract.md`). Network (`MI-NET-001`/`MI-NET-002`) and general guest cleanup remain `not-run`.
+
 Status (2026-12-26): ADR 0006 freezes the hooks/UI mediation boundary before any wiring
 work: a closed host-owned hook mapping (`session_end` maps to pi `session_shutdown`;
 `install`/`unload` have no pi equivalent and are denied fail-closed), observe-only
