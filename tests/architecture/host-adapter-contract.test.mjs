@@ -48,13 +48,14 @@ test('Phase F records all host invariants and runtime case boundaries', () => {
     'MI-NET-001',
     'MI-NET-002',
     'MI-ENV-001',
+    'MI-ENV-002',
   ]) {
     assert.ok(spec.includes(caseId), `host-adapter spec missing ${caseId}`);
     assert.ok(contract.includes(caseId), `contract missing ${caseId}`);
   }
   assert.match(
     contract,
-    /Phase F host-adapter cases - startup\/tool\/result-bound\/env-probe\/hook-mutation\/hook-forged-sender\/ui-escape\/ui-quota\/rate-quarantine\/reload\/crash\/tool-denial implemented, remaining adversarial cases not-run/,
+    /Phase F host-adapter cases - startup\/tool\/result-bound\/env-probe\/env-diag\/hook-mutation\/hook-forged-sender\/ui-escape\/ui-quota\/rate-quarantine\/reload\/crash\/tool-denial implemented, remaining adversarial cases not-run/,
   );
   assert.match(contract, /PI-HOST-ADAPTER-RELOAD-ORDER/);
   assert.match(spec, /PI-HOST-ADAPTER-RELOAD-ORDER/);
@@ -70,6 +71,8 @@ test('Phase F records all host invariants and runtime case boundaries', () => {
   assert.match(spec, /PI-HOST-ADAPTER-RESULT-BOUND/);
   assert.match(contract, /PI-HOST-ADAPTER-ENV-PROBE/);
   assert.match(spec, /PI-HOST-ADAPTER-ENV-PROBE/);
+  assert.match(contract, /PI-HOST-ADAPTER-ENV-DIAG/);
+  assert.match(spec, /PI-HOST-ADAPTER-ENV-DIAG/);
   assert.match(contract, /PI-HOST-ADAPTER-UI-ESCAPE/);
   assert.match(spec, /PI-HOST-ADAPTER-UI-ESCAPE/);
   assert.match(contract, /PI-HOST-ADAPTER-UI-QUOTA/);
@@ -187,4 +190,5 @@ test('Phase F runtime cases remain explicitly not-run', () => {
   assert.match(roadmap, /Ubuntu 24\.04 x64/);
   assert.match(roadmap, /22\.19\.0/);
   assert.match(agents, /tool-call smoke case is not `MI-TOOL-001`/);
+  assert.match(agents, /PI-HOST-ADAPTER-ENV-DIAG/);
 });
